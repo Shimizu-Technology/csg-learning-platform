@@ -70,7 +70,7 @@ interface Confirmed { key: string; category: Category; signer_role_key: string; 
  * carries that confirmation. Changing the title, body or cohort afterwards
  * needs a fresh confirmation.
  */
-export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, status, disabled, reload = 0, onChange }: {
+export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, status, disabled, reload = 0, submittedEmail = false, onChange }: {
   /** The update's cohort, or null for everyone or staff. */
   cohortId: number | null
   /** The title and body exactly as the save sends them. */
@@ -83,6 +83,8 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   disabled: boolean
   /** Bumped when a save is refused because activation, the email or its confirmation changed: drop the confirmation, reload and ask for a new one. */
   reload?: number
+  /** True after an uncertain create with email enabled so unchecking emits an explicit opt-out on replay. */
+  submittedEmail?: boolean
   onChange: (choice: UpdateEmailChoice) => void
 }) {
   // Only school admins can email a cohort; instructors keep in-app updates.
@@ -144,7 +146,7 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
     if (unavailable) return NO_EMAIL_CHOICE
     // A posted update without email, or whose email is finished, only shows its state.
     if (posted && (!status || status.state === 'sent' || status.state === 'stopped' || status.state === 'off')) return NO_EMAIL_CHOICE
-    if (!checked) return stored ? { request: { enabled: false }, problem: '' } : NO_EMAIL_CHOICE
+    if (!checked) return stored || submittedEmail ? { request: { enabled: false }, problem: '' } : NO_EMAIL_CHOICE
     if (fresh) {
       const { category: chosen, signer_role_key, preview_digest, activation_version } = fresh
       return { request: { enabled: true, category: chosen, signer_role_key, preview_digest, activation_version }, problem: '' }
@@ -220,7 +222,7 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
       </label>
       {status && status.state !== 'off' && <p className="text-sm text-ink-secondary" data-testid="update-email-status">{updateEmailStatusLabel(status)}</p>}
       {loadError && <p role="alert" className="text-sm text-danger-ink">{loadError}</p>}
-      {!checked && stored && (
+      {!checked && (stored || submittedEmail) && (
         <p role="status" className="text-sm text-ink-secondary">
           {posted ? 'Saving stops email that hasn’t gone out yet.' : 'Saving turns email off for this update.'}
         </p>

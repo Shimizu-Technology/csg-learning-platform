@@ -7,11 +7,14 @@ import type { Announcement, CohortSummary } from '../../../types/api'
 
 const mocks = vi.hoisted(() => ({
   user: { is_admin: true, is_staff: true } as { is_admin: boolean; is_staff: boolean },
-  options: vi.fn(), preview: vi.fn(), create: vi.fn(), update: vi.fn(), confirm: vi.fn(async () => true),
+  options: vi.fn(), preview: vi.fn(), create: vi.fn(), update: vi.fn(), get: vi.fn(), confirm: vi.fn(async () => true),
 }))
 vi.mock('../../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: mocks.user }) }))
 vi.mock('../../../lib/api', () => ({
-  api: { getCohortUpdateEmail: mocks.options, previewCohortUpdateEmail: mocks.preview, createAnnouncement: mocks.create, updateAnnouncement: mocks.update },
+  api: {
+    getCohortUpdateEmail: mocks.options, previewCohortUpdateEmail: mocks.preview,
+    createAnnouncement: mocks.create, updateAnnouncement: mocks.update, getAnnouncement: mocks.get,
+  },
 }))
 vi.mock('../../../contexts/ConfirmContext', () => ({ useConfirm: () => mocks.confirm }))
 vi.mock('../../shared/LazyMarkdownEditor', () => ({ LazyMarkdownEditor: () => null }))
@@ -137,7 +140,10 @@ it('shows a posted Update’s email and asks to confirm new words again', async 
 
 it('lets the composer post with the confirmed email', async () => {
   const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
-  mocks.create.mockImplementation(async (data) => ({ data: { announcement: { ...data, id: 31, status: 'published' } as unknown as Announcement }, error: null }))
+  mocks.create.mockImplementation(async (data) => ({
+    data: { announcement: { ...data, id: 31, status: 'published', cohort_email: status({ state: 'queued', counts: { queued: 12, sent: 0, needs_review: 0, not_sent: 0 } }) } as unknown as Announcement },
+    error: null,
+  }))
   function Harness() {
     const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9' })
     return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={vi.fn()} />
@@ -165,7 +171,10 @@ it('asks for a new preview with the current settings when a save is refused beca
   const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
   mocks.create
     .mockResolvedValueOnce({ data: null, error: 'Cohort email activation changed. Preview the email again.', errorCode: 'activation_changed', status: 409 })
-    .mockImplementation(async (data) => ({ data: { announcement: { ...data, id: 31, status: 'published' } as unknown as Announcement }, error: null }))
+    .mockImplementation(async (data) => ({
+      data: { announcement: { ...data, id: 31, status: 'published', cohort_email: status({ state: 'queued', counts: { queued: 12, sent: 0, needs_review: 0, not_sent: 0 } }) } as unknown as Announcement },
+      error: null,
+    }))
   mocks.options.mockResolvedValueOnce({ data: options }).mockResolvedValue({ data: { ...options, activation_version: 4 } })
   mocks.preview.mockResolvedValueOnce({ data: preview }).mockResolvedValue({ data: { ...preview, activation_version: 4, preview_digest: 'digest-2' } })
   function Harness() {
@@ -301,4 +310,190 @@ it('keeps the email choice and asks for a new confirmation after a confirmed dra
   await act(async () => post().click())
   expect(mocks.update).toHaveBeenCalledTimes(1)
   expect(host.querySelector('[role="alert"]')!.textContent).toBe('Preview and confirm the email again, or turn off “Also email”.')
+})
+
+it('preserves an explicit opt-out after an uncertain email-enabled create and reconciles on replay', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  const onSaved = vi.fn()
+  const queued = status({ state: 'queued', counts: { queued: 12, sent: 0, needs_review: 0, not_sent: 0 } })
+  const stopped = status({ state: 'stopped', consent: false, confirmed_by: null, counts: { queued: 0, sent: 0, needs_review: 0, not_sent: 12 } })
+  mocks.create
+    .mockRejectedValueOnce(new Error('Network error'))
+    .mockResolvedValueOnce({
+      data: { announcement: { id: 51, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'published', cohort_email: queued } as unknown as Announcement },
+      error: null,
+    })
+  mocks.update.mockResolvedValueOnce({
+    data: { announcement: { id: 51, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'published', cohort_email: stopped } as unknown as Announcement },
+    error: null,
+  })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={onSaved} />
+  }
+  await act(async () => root.render(<Harness />))
+  const post = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Post update')!
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+
+  await act(async () => emailBox().click())
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => post().click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Network error')
+  expect(onSaved).not.toHaveBeenCalled()
+
+  // Unchecking after the uncertain create emits an explicit opt-out and reconciles the replayed Update via PATCH.
+  await act(async () => emailBox().click())
+  await act(async () => post().click())
+  expect(mocks.create).toHaveBeenCalledTimes(2)
+  expect(mocks.create.mock.calls[1][0].cohort_email).toEqual({ enabled: false })
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.update.mock.calls[0]).toEqual([51, expect.objectContaining({ cohort_email: { enabled: false } })])
+  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 51, cohort_email: stopped }), 'posted')
+})
+
+it('shows server refusal instead of reporting success when retrying a lost-response post with Also email enabled', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  const onSaved = vi.fn()
+  mocks.create
+    .mockRejectedValueOnce(new Error('Network error'))
+    .mockResolvedValueOnce({
+      data: { announcement: { id: 61, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'published' } as unknown as Announcement },
+      error: null,
+    })
+  mocks.update.mockResolvedValueOnce({
+    data: null,
+    error: 'This Update was posted without email. Post a new Update to email it.',
+    errorCode: 'already_posted',
+    status: 422,
+  })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={onSaved} />
+  }
+  await act(async () => root.render(<Harness />))
+  const post = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Post update')!
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+
+  await act(async () => post().click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Network error')
+
+  await act(async () => emailBox().click())
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => post().click())
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.update.mock.calls[0][1]).toMatchObject({ cohort_email: { enabled: true } })
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('This Update was posted without email. Post a new Update to email it.')
+  expect(onSaved).not.toHaveBeenCalled()
+})
+
+it('keeps an identical-confirmation create replay as a no-op without calling PATCH', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  const onSaved = vi.fn()
+  const queued = status({ state: 'queued', counts: { queued: 12, sent: 0, needs_review: 0, not_sent: 0 } })
+  mocks.create
+    .mockRejectedValueOnce(new Error('Network error'))
+    .mockResolvedValueOnce({
+      data: { announcement: { id: 62, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'published', cohort_email: queued } as unknown as Announcement },
+      error: null,
+    })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={onSaved} />
+  }
+  await act(async () => root.render(<Harness />))
+  const post = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Post update')!
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+
+  await act(async () => emailBox().click())
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => post().click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Network error')
+
+  await act(async () => post().click())
+  expect(mocks.update).not.toHaveBeenCalled()
+  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 62, cohort_email: queued }), 'posted')
+})
+
+it('reconciles email-only changes on a replayed draft while keeping unchanged draft replays as no-ops', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  const onSaved = vi.fn()
+  const confirmed = status({ state: 'confirmed', consent: true })
+  mocks.create
+    .mockRejectedValueOnce(new Error('Network error'))
+    .mockResolvedValueOnce({
+      data: { announcement: { id: 71, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'draft', scheduled_for: null } as unknown as Announcement },
+      error: null,
+    })
+    .mockRejectedValueOnce(new Error('Network error'))
+    .mockResolvedValueOnce({
+      data: { announcement: { id: 72, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'draft', scheduled_for: null, cohort_email: confirmed } as unknown as Announcement },
+      error: null,
+    })
+  mocks.update.mockResolvedValueOnce({
+    data: { announcement: { id: 71, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'draft', scheduled_for: null, cohort_email: confirmed } as unknown as Announcement },
+    error: null,
+  })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={onSaved} />
+  }
+  await act(async () => root.render(<Harness />))
+  const saveDraft = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Save draft')!
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+
+  // Draft without email commits (response lost), then admin confirms email and saves draft again.
+  await act(async () => saveDraft().click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Network error')
+
+  await act(async () => emailBox().click())
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => saveDraft().click())
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.update.mock.calls[0]).toEqual([71, expect.objectContaining({ status: 'draft', cohort_email: expect.objectContaining({ enabled: true }) })])
+  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 71, cohort_email: confirmed }), 'draft')
+
+  // Unchanged draft replay with matching confirmation stays a no-op (no PATCH).
+  await act(async () => saveDraft().click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Network error')
+  await act(async () => saveDraft().click())
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(onSaved).toHaveBeenLastCalledWith(expect.objectContaining({ id: 72, cohort_email: confirmed }), 'draft')
+})
+
+it('refreshes email status on update_email_closed and allows an ordinary in-app edit once email finished', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  const onSaved = vi.fn()
+  const queued = status({ state: 'queued', counts: { queued: 1, sent: 11, needs_review: 0, not_sent: 0 } })
+  const finished = status({ state: 'sent', consent: false, confirmed_by: null, counts: { queued: 0, sent: 12, needs_review: 0, not_sent: 0 } })
+  const editing = {
+    id: 81, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, status: 'published', pinned: false,
+    updated_at: '2027-03-15T08:30:00Z', cohort_email: queued,
+  } as unknown as Announcement
+  mocks.update
+    .mockResolvedValueOnce({ data: null, error: 'No copy of this Update’s email is still waiting to go out.', errorCode: 'update_email_closed', status: 422 })
+    .mockResolvedValueOnce({ data: { announcement: { ...editing, body: 'Class meets in room 5.', cohort_email: finished } }, error: null })
+  mocks.get.mockResolvedValueOnce({ data: { announcement: { ...editing, cohort_email: finished } }, error: null })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 5.', cohort_id: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" editing={editing} onSaved={onSaved} />
+  }
+  await act(async () => root.render(<Harness />))
+  const save = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Save changes')!
+
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => save().click())
+  expect(mocks.get).toHaveBeenCalledWith(81)
+  expect(host.querySelector('[data-testid="update-email-status"]')?.textContent).toBe('Email sent to 12 learners')
+  expect(host.querySelector('[data-testid="update-email-option"]')).toBeNull()
+
+  // Saving again now sends the ordinary in-app edit without cohort_email.
+  await act(async () => save().click())
+  expect(mocks.update).toHaveBeenCalledTimes(2)
+  expect(mocks.update.mock.calls[1][1]).not.toHaveProperty('cohort_email')
+  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 81, body: 'Class meets in room 5.' }), 'edited')
 })

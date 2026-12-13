@@ -22410,6 +22410,8 @@ export interface components {
             requires_duplicate_ack: boolean;
             can_reapprove: boolean;
             can_reconfirm_one_off: boolean;
+            can_reconfirm_update: boolean;
+            announcement_id: number | null;
             can_resolve_separately: boolean;
             can_record_replacement: boolean;
             outcome_version: string | null;

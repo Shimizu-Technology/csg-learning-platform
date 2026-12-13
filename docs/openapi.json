@@ -51362,6 +51362,8 @@
           "requires_duplicate_ack",
           "can_reapprove",
           "can_reconfirm_one_off",
+          "can_reconfirm_update",
+          "announcement_id",
           "can_resolve_separately",
           "can_record_replacement",
           "outcome_version"
@@ -51419,6 +51421,15 @@
           },
           "can_reconfirm_one_off": {
             "type": "boolean"
+          },
+          "can_reconfirm_update": {
+            "type": "boolean"
+          },
+          "announcement_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "can_resolve_separately": {
             "type": "boolean"

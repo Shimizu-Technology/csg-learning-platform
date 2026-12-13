@@ -149,7 +149,9 @@ module Api
                 recipient_cohort: (target if posting))
             end
             @announcement.lock!
-            retry_with_update_email!(email) unless email_mode
+            retry_with_update_email!(email, email_mode:,
+              posting: (@announcement.draft? || @announcement.published_at.nil?) && params[:status].to_s == "published",
+              target_cohort_id: (@announcement.draft? ? announcement_params[:cohort_id].presence : nil) || @announcement.cohort_id)
             refresh_management_authorization!
             # A draft or scheduled update in a cohort these staff can no longer
             # act on (their assignment went, or it moved to a cohort they don't
@@ -227,7 +229,7 @@ module Api
           Announcement.transaction do
             email.lock_prefix!(@announcement, cohort_ids: [ @announcement.cohort_id ]) if email_mode
             @announcement.lock!
-            retry_with_update_email!(email) unless email_mode
+            retry_with_update_email!(email, email_mode:)
             refresh_management_authorization!
             if hidden_draft?(@announcement)
               :not_found
@@ -370,17 +372,31 @@ module Api
       end
 
       # Runs the save once, with the email locks when the Update's email is
-      # involved. A confirmation that appears between the unlocked read and
-      # the row lock runs it once more with them.
+      # involved. If email involvement, the stored confirmer/signer, or the
+      # locked cohort changes between the unlocked read and the row lock,
+      # restarts from L1 in documented lock order rather than locking late.
       def with_update_email(email)
-        yield email.involved?(@announcement)
-      rescue CohortEmails::UpdateEmail::Retry
-        @announcement.reload
-        email.involve!
-        yield true
+        attempts = 0
+        email_mode = email.involved?(@announcement)
+        begin
+          yield email_mode
+        rescue CohortEmails::UpdateEmail::Retry
+          attempts += 1
+          if attempts > 2
+            raise CohortEmails::UpdateEmail::Conflict.new("update_email_reconfirm", "Confirm the email again, or turn it off, before posting.")
+          end
+          @announcement.reload
+          email.involve!
+          email_mode = true
+          retry
+        end
       end
 
-      def retry_with_update_email!(email)
+      def retry_with_update_email!(email, email_mode:, posting: false, target_cohort_id: nil)
+        if email_mode
+          email.verify_locked_prefix!(@announcement, posting:, target_cohort_id:)
+          return
+        end
         return unless CohortEmails::UpdateEmail.enabled_for?(current_school_context) && @announcement.cohort_email_options.present?
 
         raise CohortEmails::UpdateEmail::Retry

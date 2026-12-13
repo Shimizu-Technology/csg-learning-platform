@@ -174,3 +174,27 @@ it('uses the one-off label only when there is no saved email name', async () => 
     expect(named.textContent).not.toContain('One-off email')
   }
 })
+
+it('labels Update emails from announcement rows even when email_name is stored', async () => {
+  const updateMail = {
+    ...accepted,
+    source_kind: 'announcement' as const,
+    template_key: '_ad_hoc',
+    occurrence_key: 'announcement:42',
+    variant_key: null,
+    variant_label: null,
+  }
+  vi.spyOn(api, 'getCohortEmailHistory').mockResolvedValue({
+    data: { deliveries: [{ ...updateMail, email_name: 'Room change' }, { ...updateMail, email_name: null }], next_cursor: null },
+    error: null,
+  })
+  await mount(true)
+  for (const selector of ['tbody tr', '[aria-label="Email deliveries"] ul > li']) {
+    const [named, unnamed] = host.querySelectorAll(selector)
+    expect(named.textContent).toContain('Update email · Room change')
+    expect(named.textContent).not.toContain('announcement:42')
+    expect(named.textContent).not.toContain('Sent by staff')
+    expect(unnamed.textContent).toContain('Update email')
+    expect(unnamed.textContent).not.toContain('Update email ·')
+  }
+})

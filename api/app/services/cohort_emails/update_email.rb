@@ -30,10 +30,12 @@ module CohortEmails
     SOURCE_KIND = "announcement".freeze
     OPEN = OneOffEmail::OPEN
     REPLANNABLE = OneOffEmail::REPLANNABLE
+    PENDING_AND_AUTHORIZED = (ScheduleReconciler::PENDING_DELIVERIES + %w[authorized]).freeze
     REVIEW_ITEMS = OneOffEmail::REVIEW_ITEMS
     HOLD_ITEM = "required_mail_held".freeze
     STOPPED_REVIEW_ITEMS = (REVIEW_ITEMS + [ HOLD_ITEM ]).freeze
     HELD_REASON = "reapproval_required".freeze
+    AMBIGUOUS_HELD_REASON = "reapproval_after_ambiguous_attempt".freeze
     STOPPED_REASON = "update_archived".freeze
     AUDIENCE = { "students" => true, "staff" => false }.freeze
     # Who still has a stake in a stored confirmation: DeletionHandler scrubs these.
@@ -190,9 +192,29 @@ module CohortEmails
         recipients, = AdHocIntent.candidate_ids(recipient_cohort, context: @context, now: @now, students: true, staff: false)
       end
       ids = ([ @actor.id ] + stored.values_at(*PERSON_KEYS).compact.map(&:to_i) + recipients).uniq
+      @locked_user_ids = ids.to_set
+      @locked_cohort_ids = cohort_ids.compact.map(&:to_i).uniq.to_set
+      @locked_recipient_cohort_id = recipient_cohort&.id
       @users = User.where(id: ids).order(:id).lock("FOR SHARE").to_a # L4
       @memberships = @context.memberships.where(user_id: @users.map(&:id)).order(:id).lock("FOR SHARE").to_a # L5
-      @cohorts = @context.cohorts.where(id: cohort_ids.compact.uniq).order(:id).lock("FOR SHARE").to_a # L6
+      @cohorts = @context.cohorts.where(id: @locked_cohort_ids.to_a).order(:id).lock("FOR SHARE").to_a # L6
+    end
+
+    # Under the Update's row lock (L6a): verify that every confirmer/signer and
+    # cohort needed by the locked row was already included in L4-L6. If a
+    # concurrent writer changed them before L6a, restart from L1.
+    def verify_locked_prefix!(announcement, posting: false, target_cohort_id: nil)
+      return unless @enabled
+
+      stored = announcement.cohort_email_options || {}
+      people = stored.values_at(*PERSON_KEYS).compact.map(&:to_i)
+      raise Retry if people.any? { |id| !@locked_user_ids.include?(id) }
+
+      cohort_id = announcement.cohort_id&.to_i
+      raise Retry if cohort_id && !@locked_cohort_ids.include?(cohort_id)
+
+      target_id = target_cohort_id&.to_i
+      raise Retry if posting && target_id && @locked_recipient_cohort_id != target_id
     end
 
     # L7, L8, after the Update's row lock.
@@ -282,22 +304,53 @@ module CohortEmails
       end
     end
 
-    # Archiving a posted Update stops its unsent email.
+    # Archiving a posted Update or turning its email off stops any new provider
+    # attempt, including retries on ambiguous attempts, while preserving
+    # in-flight authorized attempts so their receipts can still settle.
     def stop!(announcement)
       return unless @enabled
 
       occurrence = occurrence_for(announcement, announcement.cohort_email_options || {}, lock: true)
       return unless occurrence && occurrence.state.in?(OPEN)
 
-      deliveries, private_deliveries = partition_deliveries(occurrence) # L11
-      retire_private_deliveries(private_deliveries)
-      deliveries.each do |delivery|
-        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "cancelled", reason_code: STOPPED_REASON, settled_at: @now)
+      pending, private_ids = pending_deliveries(occurrence) # L11
+      stopped_count = 0
+      changed_ids = []
+      private_retired = []
+      issues = []
+      pending.each do |delivery|
+        private_skip = private_ids.include?(delivery.id)
+        if delivery.state == "authorized"
+          if !delivery.retry_invalidated? || delivery.reason_code == HELD_REASON
+            delivery.update!(reason_code: STOPPED_REASON)
+          end
+          next
+        end
+        if ScheduleReconciler.ambiguous_attempt?(delivery)
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", settled_at: @now,
+            reason_code: private_skip ? "not_eligible_for_email" : STOPPED_REASON)
+          if private_skip
+            private_retired << delivery
+          else
+            stopped_count += 1
+            changed_ids << delivery.id
+            issues << [ delivery, "required_mail_uncertain" ] if required_delivery?(occurrence, delivery)
+          end
+        elsif private_skip
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "skipped", reason_code: "not_eligible_for_email", settled_at: @now)
+          private_retired << delivery
+        else
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "cancelled", reason_code: STOPPED_REASON, settled_at: @now)
+          stopped_count += 1
+          changed_ids << delivery.id
+        end
       end
-      occurrence.update!(state: "cancelled") unless pending_attempts?(occurrence)
-      resolve_reviews(occurrence, deliveries.map(&:id), "no_longer_applicable", nil, private_deliveries:, reasons: STOPPED_REVIEW_ITEMS)
-      announcement.update_columns(cohort_email_options: cleared(announcement.cohort_email_options, "archived")) if self.class.consented?(announcement.cohort_email_options)
-      audit("cohort_email.update_email_stopped", occurrence, details: { announcement_id: announcement.id, stopped: deliveries.size })
+      occurrence.update!(state: "cancelled")
+      resolve_reviews(occurrence, changed_ids, "no_longer_applicable", nil, private_deliveries: private_retired, reasons: STOPPED_REVIEW_ITEMS)
+      create_attention_items(cohort_for_record(announcement), occurrence, issues)
+      cleared_options = cleared(announcement.cohort_email_options || {}, "archived")
+      announcement.update_columns(cohort_email_options: cleared_options) unless cleared_options == announcement.cohort_email_options
+      audit("cohort_email.update_email_stopped", occurrence, details: { announcement_id: announcement.id, stopped: stopped_count })
     end
 
     # ---- what the Update's JSON shows its admins ------------------------
@@ -312,23 +365,31 @@ module CohortEmails
       counts = occurrences.empty? ? {} : AdHocIntent.counts(occurrences.keys, school_id: context.school_id)
       names = User.where(id: rows.filter_map { |row| row.cohort_email_options["actor_id"] }).pluck(:id, :first_name, :last_name)
         .to_h { |id, first, last| [ id, [ first, last ].compact_blank.join(" ") ] }
+      activation_version = SchoolSetting.for_context(context)&.cohort_email_activation_version
       now = Time.current
       rows.to_h do |announcement|
         options = announcement.cohort_email_options
         occurrence = occurrences[options["occurrence_id"]]
-        [ announcement.id, status_json(options, occurrence, occurrence && counts[occurrence.id], names[options["actor_id"]],
-          fingerprint_of(announcement), now) ]
+        [ announcement.id, status_json(announcement, options, occurrence, occurrence && counts[occurrence.id], names[options["actor_id"]],
+          fingerprint_of(announcement), activation_version, now) ]
       end
     end
 
-    def self.status_json(options, occurrence, counts, actor_name, fingerprint, now)
+    def self.status_json(announcement, options, occurrence, counts, actor_name, fingerprint, activation_version, now)
+      unscheduled_draft = announcement.draft? && announcement.scheduled_for.nil?
+      active_consent = consented?(options) && (occurrence.present? || unscheduled_draft)
       state = if occurrence then delivery_state(occurrence, counts, now)
-      elsif consented?(options) then options["fingerprint"] == fingerprint ? "confirmed" : "needs_confirmation"
+      elsif active_consent
+        if options["fingerprint"] == fingerprint && options["activation_version"] == activation_version
+          "confirmed"
+        else
+          "needs_confirmation"
+        end
       else "off"
       end
       {
-        state:, consent: consented?(options), category: options["category"], signer_role_key: options["signer_role_key"],
-        confirmed_by: (actor_name if consented?(options)), confirmed_at: (options["confirmed_at"] if consented?(options)),
+        state:, consent: active_consent, category: options["category"], signer_role_key: options["signer_role_key"],
+        confirmed_by: (actor_name if active_consent), confirmed_at: (options["confirmed_at"] if active_consent),
         cleared_reason: options["cleared_reason"], counts:
       }
     end
@@ -337,8 +398,8 @@ module CohortEmails
       counts ||= { "queued" => 0, "sent" => 0, "needs_review" => 0, "not_sent" => 0 }
       expired = occurrence.expires_at && occurrence.expires_at <= now
       if counts["needs_review"].positive? && occurrence.state.in?(OPEN) && !expired then "needs_confirmation"
-      elsif occurrence.state == "cancelled" && counts["queued"].zero? then "stopped"
-      elsif counts["queued"].positive? && !expired then "queued"
+      elsif occurrence.state == "cancelled" then "stopped"
+      elsif counts["queued"].positive? && occurrence.state.in?(%w[planned active]) && !expired then "queued"
       elsif counts["sent"].positive? then "sent"
       else "stopped"
       end
@@ -412,9 +473,12 @@ module CohortEmails
       raise SchoolContext::Denied.new("Only school admins can email a cohort.", code: "forbidden")
     end
 
+    def cohort_for_record(announcement)
+      @cohorts.find { |row| row.id == announcement.cohort_id } || raise(ActiveRecord::RecordNotFound)
+    end
+
     def cohort_for(announcement)
-      cohort = @cohorts.find { |row| row.id == announcement.cohort_id }
-      raise ActiveRecord::RecordNotFound unless cohort
+      cohort = cohort_for_record(announcement)
       raise Unavailable.new("archived_cohort", "Archived cohorts cannot send email.") if cohort.archived?
 
       cohort
@@ -524,12 +588,15 @@ module CohortEmails
         raise Unavailable.new("update_email_closed", "This Update's email can no longer be sent.")
       end
 
-      deliveries, private_deliveries = partition_deliveries(occurrence) # L11
+      pending, private_ids = pending_deliveries(occurrence) # L11
+      unattempted, attempted = pending.partition { |delivery| !ScheduleReconciler.attempted?(delivery) && delivery.state.in?(REPLANNABLE) }
+      deliveries, private_deliveries = unattempted.partition { |delivery| !private_ids.include?(delivery.id) }
       # Every copy already went out or is going now: nothing to confirm, and
       # the stored copy and its audit stay as they were. The save rolls back.
       if deliveries.empty?
         raise Unavailable.new("update_email_closed", "No copy of this Update's email is still waiting to go out.")
       end
+      copy_changed = occurrence.message_snapshot["message_digest"] != @snapshot["message_digest"]
       policy = EnrollmentPolicy.new(@snapshot, cohort:, now: @now)
       occurrence.update!(message_snapshot: @snapshot, created_by_id: @actor.id, state: "active", scheduled_at: @now,
         expires_at: policy.cutoff_at)
@@ -546,52 +613,122 @@ module CohortEmails
         raise Unavailable.new("update_email_closed", "No waiting copy of this Update's email can go out before it expires. Turn email off to save.")
       end
       retire_private_deliveries(private_deliveries)
+      retired_public_ids = []
+      issues = []
+      if copy_changed
+        attempted.each do |delivery|
+          private_skip = private_ids.include?(delivery.id)
+          outcome = retire_attempted_for_edit(occurrence, delivery, private_skip:)
+          if outcome == :private
+            private_deliveries << delivery
+          elsif outcome
+            retired_public_ids << delivery.id
+            issues << [ delivery, outcome ] if outcome.is_a?(String)
+          end
+        end
+      end
       resolve_reviews(occurrence, replanned, "reapproved", @actor, private_deliveries:) # L12
+      if retired_public_ids.any?
+        resolve_reviews(occurrence, retired_public_ids, "no_longer_applicable", nil, reasons: STOPPED_REVIEW_ITEMS)
+      end
+      create_attention_items(cohort, occurrence, issues)
       audit("cohort_email.update_email_reconfirmed", occurrence, details: { announcement_id: announcement.id,
         signer_role_key: @draft.signer_role_key, recipients: replanned.size })
     end
 
     # The Update's words changed after its email was confirmed. Unsent copies
-    # wait for review, with the usual alert, until an admin confirms again.
+    # wait for review, attempted copies stop retrying against the old copy, and
+    # in-flight attempts stay settleable while retries are fenced.
     def hold!(announcement)
-      cohort = cohort_for(announcement)
       occurrence = occurrence_for(announcement, announcement.cohort_email_options, lock: true) # L10
       return unless occurrence && occurrence.state.in?(OPEN)
 
-      deliveries, private_deliveries = partition_deliveries(occurrence) # L11
-      retire_private_deliveries(private_deliveries)
-      deliveries.each do |delivery|
-        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: HELD_REASON, settled_at: nil)
+      cohort = cohort_for_record(announcement)
+      pending, private_ids = pending_deliveries(occurrence) # L11
+      return if pending.empty?
+
+      private_retired = []
+      held_ids = []
+      retired_public_ids = []
+      issues = []
+      pending.each do |delivery|
+        private_skip = private_ids.include?(delivery.id)
+        if delivery.state == "authorized" || ScheduleReconciler.attempted?(delivery)
+          outcome = retire_attempted_for_edit(occurrence, delivery, private_skip:)
+          if outcome == :private
+            private_retired << delivery
+          elsif outcome
+            retired_public_ids << delivery.id
+            issues << [ delivery, outcome ] if outcome.is_a?(String)
+          end
+        elsif private_skip
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "skipped", reason_code: "not_eligible_for_email", settled_at: @now)
+          private_retired << delivery
+        elsif delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= @now
+          next
+        else
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: HELD_REASON, settled_at: nil)
+          held_ids << delivery.id
+          issues << [ delivery, HELD_REASON ]
+        end
       end
-      occurrence.update!(state: "review_required") if deliveries.any?
-      resolve_reviews(occurrence, deliveries.map(&:id), "no_longer_applicable", nil, private_deliveries:, reasons: [ HOLD_ITEM ]) # L12
-      deliveries.each do |delivery|
-        CohortEmailAttentionItem.create_or_find_open!(cohort:, dedupe_key: "#{HELD_REASON}:delivery:#{delivery.id}",
-          reason_code: HELD_REASON, occurrence_id: occurrence.id, recipient_delivery_id: delivery.id, cohort_locked: true)
+      occurrence.update!(state: "review_required") unless occurrence.state == "review_required"
+      resolve_reviews(occurrence, held_ids, "no_longer_applicable", nil, private_deliveries: private_retired,
+        reasons: [ HOLD_ITEM, AdHocIntent::REVIEW ]) # L12
+      if retired_public_ids.any?
+        resolve_reviews(occurrence, retired_public_ids, "no_longer_applicable", nil, reasons: STOPPED_REVIEW_ITEMS)
+      end
+      create_attention_items(cohort, occurrence, issues)
+    end
+
+    def pending_deliveries(occurrence)
+      rows = CohortEmailRecipientDelivery.where(school_id: occurrence.school_id, occurrence_id: occurrence.id, scrubbed: false,
+        state: PENDING_AND_AUTHORIZED).order(:id).lock("FOR NO KEY UPDATE").to_a
+      private_ids = AttentionManager.private_deliveries(occurrence.school_id).where(id: rows.map(&:id)).ids.to_set
+      [ rows, private_ids ]
+    end
+
+    def retire_attempted_for_edit(occurrence, delivery, private_skip:)
+      if delivery.state == "authorized"
+        delivery.update!(reason_code: HELD_REASON) unless delivery.retry_invalidated?
+        return nil
+      end
+      required = required_delivery?(occurrence, delivery)
+      if ScheduleReconciler.ambiguous_attempt?(delivery)
+        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", settled_at: @now,
+          reason_code: private_skip ? "not_eligible_for_email" : AMBIGUOUS_HELD_REASON)
+        return :private if private_skip
+
+        required ? "required_mail_uncertain" : true
+      elsif private_skip
+        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "skipped", reason_code: "not_eligible_for_email", settled_at: @now)
+        :private
+      elsif delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= @now
+        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "expired", settled_at: @now, reason_code: "cutoff_expired_after_attempt")
+        required ? "required_mail_at_cutoff" : true
+      else
+        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "failed", settled_at: @now, reason_code: HELD_REASON)
+        required ? "required_mail_failed" : true
       end
     end
 
-    def unsent(occurrence)
-      CohortEmailRecipientDelivery.where(school_id: occurrence.school_id, occurrence_id: occurrence.id, scrubbed: false,
-        state: REPLANNABLE, first_attempted_at: nil, attempt_number: 0, ever_ambiguous: false)
-        .order(:id).lock("FOR NO KEY UPDATE")
+    def required_delivery?(occurrence, delivery)
+      return delivery.attempt_required_logistics != false if ScheduleReconciler.attempted?(delivery)
+
+      occurrence.message_snapshot.dig("rules", "category") == "required_logistics"
     end
 
-    def partition_deliveries(occurrence)
-      deliveries = unsent(occurrence).to_a
-      private_ids = AttentionManager.private_deliveries(occurrence.school_id).where(id: deliveries.map(&:id)).ids.to_set
-      deliveries.partition { |delivery| !private_ids.include?(delivery.id) }
+    def create_attention_items(cohort, occurrence, issues)
+      issues.each do |delivery, code|
+        CohortEmailAttentionItem.create_or_find_open!(cohort:, dedupe_key: "#{code}:delivery:#{delivery.id}",
+          reason_code: code, occurrence_id: occurrence.id, recipient_delivery_id: delivery.id, cohort_locked: true)
+      end
     end
 
     def retire_private_deliveries(deliveries)
       deliveries.each do |delivery|
         delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "skipped", reason_code: "not_eligible_for_email", settled_at: @now)
       end
-    end
-
-    def pending_attempts?(occurrence)
-      CohortEmailRecipientDelivery.where(school_id: occurrence.school_id, occurrence_id: occurrence.id,
-        state: %w[authorized retryable_uncertain]).exists?
     end
 
     def resolve_reviews(occurrence, delivery_ids, code, actor, private_deliveries: [], reasons: REVIEW_ITEMS)

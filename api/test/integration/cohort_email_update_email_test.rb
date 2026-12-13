@@ -294,6 +294,8 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     item = CohortEmails::AttentionResolution.payload(items.first, actionable: true)
     assert item.fetch(:can_resolve_separately), "The usual resolution action is offered"
     assert item.fetch(:can_record_replacement)
+    refute item.fetch(:can_reconfirm_update)
+    assert_nil item.fetch(:announcement_id)
     travel_to(cutoff + 2.hours) do
       patch_update(@admin, @update.id, pinned: true)
       assert_equal "stopped", payload.dig("announcement", "cohort_email", "state")
@@ -384,6 +386,7 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
       items = payload.fetch("items")
       assert_equal learners.size, items.size
       assert items.none? { |item| item.fetch("can_reconfirm_one_off") || item.fetch("can_reapprove") }
+      assert items.all? { |item| item.fetch("can_reconfirm_update") && item.fetch("announcement_id") == @update.id }
 
       as(@backup) do |headers|
         post "/api/v1/cohorts/#{@cohort.id}/email_one_offs/#{occurrence.id}/confirm", headers:, as: :json,
@@ -546,6 +549,12 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
 
     # Another admin confirms the held email again from the Update.
     travel_to(TICK + 1.day + 10.minutes) do
+      as(@backup) { |headers| get "/api/v1/cohorts/#{@cohort.id}/email_attention_items", headers: }
+      assert_response :ok
+      alerts = payload.fetch("items").select { |item| item["resolved_at"].nil? }
+      assert_equal learners.size, alerts.size
+      assert alerts.all? { |item| item.fetch("can_reconfirm_update") && item.fetch("announcement_id") == @second.id }
+
       request = confirmation(email_preview(@backup, title: "Second", signer_role_key: "school"), user: @backup)
       patch_update(@backup, @second.id, cohort_email: request)
       assert_response :ok
@@ -1117,17 +1126,27 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
       edit = ->(headers) { travel_to(TICK) { patch_in_session(id, { title: "Race #{order}", body: "Class meets in room 5 tonight." }, headers) } }
       as(@instructor) do |headers|
         if order == :edit_first
-          worker = nil
+          editor = dispatcher = nil
           race_transaction do
-            Announcement.lock("FOR UPDATE").find(id)
+            # Hold L11 so the edit acquires L10 (occurrence) and blocks on L11,
+            # while dispatch blocks behind the edit on L10 (true overlap).
+            CohortEmailRecipientDelivery.lock("FOR UPDATE").find(row.id)
             editor = in_thread { edit.call(headers) }
             wait_until_blocked_or_done(editor)
-            worker = editor
+            assert editor.alive?, "#{order}: the edit holds the occurrence and waits on the delivery"
+            dispatcher = in_thread do
+              attempt(row, transport: accepting_transport(sent), confirmer: @admin) do
+                JSON.generate(to: ada.email, subject: "Synthetic")
+              end
+            end
+            wait_until_blocked_or_done(dispatcher)
+            assert dispatcher.alive?, "#{order}: dispatch overlaps and waits on the edit's occurrence lock"
           end
-          assert_equal 200, Timeout.timeout(20) { worker.value }.first
-          dispatch(TICK, [], transport: accepting_transport(sent))
+          assert_equal 200, Timeout.timeout(20) { editor.value }.first
+          assert_nil Timeout.timeout(20) { dispatcher.value }
           assert_equal 0, sent.size, "#{order}: held mail is not sent"
           assert_equal [ "review_required", "reapproval_required" ], row.reload.values_at(:state, :reason_code), order
+          dispatch(TICK, [], transport: refusing_transport)
         else
           locked, release = Queue.new, Queue.new
           worker = in_thread do
@@ -1152,6 +1171,271 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
       dispatch(TICK + 1.minute, [], transport: refusing_transport)
       assert_equal 1, CohortEmailOccurrence.where(school: @school, occurrence_key: "announcement:#{id}").count, order
     end
+  end
+
+  test "stopping an Update fences retryable, attempted, and in-flight deliveries while allowing receipts to settle" do
+    retryable_user, attempted_user, in_flight_accept, in_flight_fail, private_retryable =
+      %w[Ada Grace Lee Mo Sam].map { |name| learner(name) }
+    travel_to(NOW) do
+      @update = Announcement.find(post_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id"))
+    end
+    occurrence = update_occurrence(@update)
+    by_user = deliveries(occurrence).index_by(&:recipient_user_id)
+    approval_digest = CohortEmails::DeliveryAttempt.new(transport: refusing_transport, clock: -> { TICK })
+      .send(:approval_digest, occurrence, by_user.fetch(retryable_user.id))
+    body_for = ->(user) { JSON.generate(to: user.email, subject: TITLE, html: "<div>room 4</div>") }
+
+    by_user.fetch(retryable_user.id).update!(state: "retryable_uncertain", ever_ambiguous: true, attempt_number: 1,
+      first_attempted_at: TICK, next_eligible_at: TICK + 15.minutes, replay_deadline_at: TICK + 23.hours,
+      replay_body: body_for.call(retryable_user), attempt_approval_digest: approval_digest, attempt_required_logistics: true)
+    by_user.fetch(attempted_user.id).update!(state: "planned", ever_ambiguous: false, attempt_number: 1,
+      first_attempted_at: TICK, next_eligible_at: TICK + 15.minutes, replay_deadline_at: TICK + 23.hours,
+      replay_body: body_for.call(attempted_user), attempt_approval_digest: approval_digest, attempt_required_logistics: true)
+    accept_attempt = by_user.fetch(in_flight_accept.id).tap do |delivery|
+      delivery.update!(state: "authorized", attempt_number: 1, first_attempted_at: TICK, attempt_token: SecureRandom.uuid,
+        attempt_lease_expires_at: TICK + 2.minutes, replay_deadline_at: TICK + 23.hours,
+        replay_body: body_for.call(in_flight_accept), attempt_approval_digest: approval_digest, attempt_required_logistics: true)
+    end
+    fail_attempt = by_user.fetch(in_flight_fail.id).tap do |delivery|
+      delivery.update!(state: "authorized", attempt_number: 1, first_attempted_at: TICK, attempt_token: SecureRandom.uuid,
+        attempt_lease_expires_at: TICK + 2.minutes, replay_deadline_at: TICK + 23.hours,
+        replay_body: body_for.call(in_flight_fail), attempt_approval_digest: approval_digest, attempt_required_logistics: true)
+    end
+    by_user.fetch(private_retryable.id).update!(state: "retryable_uncertain", ever_ambiguous: true, attempt_number: 1,
+      first_attempted_at: TICK, next_eligible_at: TICK + 15.minutes, replay_deadline_at: TICK + 23.hours,
+      replay_body: body_for.call(private_retryable), attempt_approval_digest: approval_digest, attempt_required_logistics: true)
+    DataDeletionRequest.create!(user: private_retryable)
+
+    travel_to(TICK + 1.minute) do
+      as(@admin) { |headers| delete "/api/v1/announcements/#{@update.id}", headers: }
+      assert_response :ok
+      assert_equal "stopped", payload.dig("announcement", "cohort_email", "state")
+    end
+
+    assert_equal "cancelled", occurrence.reload.state
+    assert_equal [ "uncertain", "update_archived", nil ],
+      by_user.fetch(retryable_user.id).reload.values_at(:state, :reason_code, :replay_body)
+    assert_equal [ "cancelled", "update_archived", nil ],
+      by_user.fetch(attempted_user.id).reload.values_at(:state, :reason_code, :replay_body)
+    assert_equal [ "uncertain", "not_eligible_for_email", nil ],
+      by_user.fetch(private_retryable.id).reload.values_at(:state, :reason_code, :replay_body)
+    assert_equal [ "authorized", "update_archived" ], accept_attempt.reload.values_at(:state, :reason_code)
+    assert_equal [ "authorized", "update_archived" ], fail_attempt.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: by_user.fetch(retryable_user.id).id,
+      reason_code: "required_mail_uncertain")
+    refute CohortEmailAttentionItem.open.exists?(recipient_delivery_id: by_user.fetch(private_retryable.id).id)
+
+    # Committed in-flight attempt can still settle as accepted.
+    settlement = CohortEmails::Settlement.new(clock: -> { TICK + 90.seconds }, live_clock: -> { TICK + 90.seconds })
+    settlement.call(accept_attempt, CohortEmails::Transport::Response.new(status: 200, body: JSON.generate(id: "accepted-after-stop"), headers: ""))
+    assert_equal "accepted", accept_attempt.reload.state
+
+    # Transient failure within the lease on the other fenced in-flight attempt cancels rather than retrying.
+    settlement.call(fail_attempt, :transient)
+    assert_equal [ "cancelled", "update_archived", nil ], fail_attempt.reload.values_at(:state, :reason_code, :replay_body)
+
+    # No subsequent tick can authorize any new provider attempt.
+    dispatch(TICK + 1.hour, [], transport: refusing_transport)
+  end
+
+  test "turning Update email off stops an only-remaining retryable_uncertain copy and blocks retries" do
+    ada = learner("Ada")
+    travel_to(NOW) do
+      @update = Announcement.find(post_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id"))
+    end
+    occurrence = update_occurrence(@update)
+    row = deliveries(occurrence).sole
+    approval_digest = CohortEmails::DeliveryAttempt.new(transport: refusing_transport, clock: -> { TICK })
+      .send(:approval_digest, occurrence, row)
+    row.update!(state: "retryable_uncertain", ever_ambiguous: true, attempt_number: 1, first_attempted_at: TICK,
+      next_eligible_at: TICK + 15.minutes, replay_deadline_at: TICK + 23.hours,
+      replay_body: JSON.generate(to: ada.email, subject: TITLE, html: "<div>room 4</div>"),
+      attempt_approval_digest: approval_digest, attempt_required_logistics: true)
+
+    travel_to(TICK + 1.minute) do
+      patch_update(@admin, @update.id, cohort_email: { enabled: false })
+      assert_response :ok
+      assert_equal "stopped", payload.dig("announcement", "cohort_email", "state")
+    end
+
+    assert_equal "cancelled", occurrence.reload.state
+    assert_equal [ "uncertain", "update_archived", nil ], row.reload.values_at(:state, :reason_code, :replay_body)
+    alert = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: row.id, reason_code: "required_mail_uncertain")
+    item = CohortEmails::AttentionResolution.payload(alert, actionable: true)
+    assert item.fetch(:can_resolve_separately)
+    assert item.fetch(:can_record_replacement)
+    dispatch(TICK + 1.hour, [], transport: refusing_transport)
+  end
+
+  test "material body edit fences retries even when no never-attempted delivery remains" do
+    ada, grace, lee = %w[Ada Grace Lee].map { |name| learner(name) }
+    travel_to(NOW) do
+      @update = Announcement.find(post_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id"))
+    end
+    occurrence = update_occurrence(@update)
+    by_user = deliveries(occurrence).index_by(&:recipient_user_id)
+    approval_digest = CohortEmails::DeliveryAttempt.new(transport: refusing_transport, clock: -> { TICK })
+      .send(:approval_digest, occurrence, by_user.fetch(ada.id))
+    body_for = ->(user) { JSON.generate(to: user.email, subject: TITLE, html: "<div>room 4</div>") }
+
+    by_user.fetch(ada.id).update!(state: "retryable_uncertain", ever_ambiguous: true, attempt_number: 1,
+      first_attempted_at: TICK, next_eligible_at: TICK + 15.minutes, replay_deadline_at: TICK + 23.hours,
+      replay_body: body_for.call(ada), attempt_approval_digest: approval_digest, attempt_required_logistics: true)
+    by_user.fetch(grace.id).update!(state: "planned", ever_ambiguous: false, attempt_number: 1,
+      first_attempted_at: TICK, next_eligible_at: TICK + 15.minutes, replay_deadline_at: TICK + 23.hours,
+      replay_body: body_for.call(grace), attempt_approval_digest: approval_digest, attempt_required_logistics: true)
+    in_flight = by_user.fetch(lee.id).tap do |delivery|
+      delivery.update!(state: "authorized", attempt_number: 1, first_attempted_at: TICK, attempt_token: SecureRandom.uuid,
+        attempt_lease_expires_at: TICK + 2.minutes, replay_deadline_at: TICK + 23.hours,
+        replay_body: body_for.call(lee), attempt_approval_digest: approval_digest, attempt_required_logistics: true)
+    end
+
+    travel_to(TICK + 1.minute) do
+      patch_update(@admin, @update.id, body: "Class meets in room 5 tonight.")
+      assert_response :ok
+    end
+
+    assert_equal "review_required", occurrence.reload.state
+    assert_equal [ "uncertain", "reapproval_after_ambiguous_attempt", nil ],
+      by_user.fetch(ada.id).reload.values_at(:state, :reason_code, :replay_body)
+    assert_equal [ "failed", "reapproval_required", nil ],
+      by_user.fetch(grace.id).reload.values_at(:state, :reason_code, :replay_body)
+    assert_equal [ "authorized", "reapproval_required" ], in_flight.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: by_user.fetch(ada.id).id, reason_code: "required_mail_uncertain")
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: by_user.fetch(grace.id).id, reason_code: "required_mail_failed")
+
+    # Reclaiming the expired in-flight authorization quarantines it rather than replaying old copy.
+    dispatch(TICK + 10.minutes, [], transport: refusing_transport)
+    assert_equal [ "uncertain", "reapproval_required", nil ], in_flight.reload.values_at(:state, :reason_code, :replay_body)
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: in_flight.id, reason_code: "required_mail_uncertain")
+  end
+
+  test "in-app edits stay allowed after the cohort is archived and its Update email was cancelled" do
+    ada = learner("Ada")
+    travel_to(NOW) do
+      @update = Announcement.find(post_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id"))
+    end
+    occurrence = update_occurrence(@update)
+    @cohort.transaction do
+      @cohort.lock!
+      @cohort.update!(status: :archived)
+      CohortEmails::CohortLifecycleHandler.new([ @cohort ], now: NOW + 5.minutes).stop!("cohort_archived")
+    end
+    assert_equal "cancelled", occurrence.reload.state
+
+    travel_to(NOW + 10.minutes) do
+      patch_update(@admin, @update.id, title: TITLE, body: "Class meets in room 5 tonight.")
+      assert_response :ok
+      assert_equal "Class meets in room 5 tonight.", payload.dig("announcement", "body")
+      assert_equal "stopped", payload.dig("announcement", "cohort_email", "state")
+      assert_equal "Class meets in room 5 tonight.", Notification.find_by!(notifiable: @update, user_id: ada.id).body
+
+      # Actions that would start or resume email in an archived cohort remain refused.
+      post_update(@admin, title: "New in archived", cohort_email: { enabled: true, category: "required_logistics",
+        signer_role_key: "school", preview_digest: "x", activation_version: @setting.cohort_email_activation_version })
+      assert_equal [ 422, "archived_cohort" ], [ response.status, payload.fetch("code") ]
+    end
+  end
+
+  test "a published or scheduled Update without an email occurrence never reports confirmed" do
+    learner("Ada")
+    draft_id = travel_to(NOW) do
+      post_update(@admin, title: "Scheduled while off", status: "draft",
+        cohort_email: confirmation(email_preview(@admin, title: "Scheduled while off", signer_role_key: "school"))).dig("announcement", "id")
+    end
+    version_draft_id = travel_to(NOW) do
+      post_update(@admin, title: "Stale activation", status: "draft",
+        cohort_email: confirmation(email_preview(@admin, title: "Stale activation", signer_role_key: "school"))).dig("announcement", "id")
+    end
+
+    # Cohort email goes off, the draft is scheduled and published in-app by the tick, then cohort email returns.
+    @setting.reload.update!(features: { "cohort_emails" => false })
+    travel_to(NOW + 1.minute) do
+      patch_update(@admin, draft_id, scheduled_for: (NOW + 1.hour).iso8601)
+      assert_response :ok
+    end
+    ScheduledAnnouncementPublisher.new.call(now: NOW + 1.hour)
+    assert_equal "published", Announcement.find(draft_id).status
+    assert_nil update_occurrence(Announcement.find(draft_id))
+
+    @setting.reload.update!(features: { "cohort_emails" => true }, cohort_email_activation_version: @setting.cohort_email_activation_version + 1)
+    travel_to(NOW + 2.hours) do
+      as(@admin) { |headers| get "/api/v1/announcements/#{draft_id}", headers: }
+      assert_response :ok
+      assert_equal [ "off", false, nil ], payload.dig("announcement", "cohort_email").values_at("state", "consent", "confirmed_by")
+
+      as(@admin) { |headers| get "/api/v1/announcements/#{version_draft_id}", headers: }
+      assert_response :ok
+      assert_equal [ "needs_confirmation", true ], payload.dig("announcement", "cohort_email").values_at("state", "consent")
+    end
+  end
+
+  # Admin C starts posting a draft whose unlocked confirmation named A while
+  # admin B commits a fresh confirmation of the same copy before C locks the
+  # Update. C detects the unlocked confirmer and retries from L1 cleanly.
+  def test_posting_retries_from_l1_when_confirmer_changes_before_row_lock
+    learner("Ada")
+    third = person("Tess-Third", @school, :admin)
+    id = travel_to(NOW) do
+      post_update(@admin, title: "Retried confirmer", status: "draft",
+        cohort_email: confirmation(email_preview(@admin, title: "Retried confirmer", signer_role_key: "school"))).dig("announcement", "id")
+    end
+    backup_preview = travel_to(NOW) { email_preview(@backup, title: "Retried confirmer", signer_role_key: "school") }
+    fingerprint = CohortEmails::UpdateEmail.fingerprint(title: "Retried confirmer", body: BODY, audience: "cohort", cohort_id: @cohort.id)
+    backup_options = Announcement.find(id).cohort_email_options.merge(
+      "consent" => true, "fingerprint" => fingerprint, "digest" => backup_preview.fetch("preview_digest"),
+      "actor_id" => @backup.id, "signer_role_key" => "school", "signer_user_id" => nil,
+      "activation_version" => backup_preview.fetch("activation_version")
+    )
+
+    status, body = travel_to(NOW) do
+      as(third) do |headers|
+        poster = nil
+        race_transaction do
+          locked = Announcement.lock("FOR UPDATE").find(id)
+          poster = in_thread { patch_in_session(id, { status: "published" }, headers) }
+          wait_until_blocked_or_done(poster)
+          assert poster.alive?, "Poster locked [third, admin] and now waits on the Update row"
+          locked.update_columns(cohort_email_options: backup_options)
+        end
+        Timeout.timeout(20) { poster.value }
+      end
+    end
+    assert_equal 200, status, "Poster retried from L1 and locked backup: #{body}"
+    assert_equal "queued", body.dig("announcement", "cohort_email", "state")
+    assert_equal @backup.id, update_occurrence(Announcement.find(id)).created_by_id
+  end
+
+  # Revocation while another admin moves a confirmed Update to everyone
+  # (cohort_id = nil) with cohort email off still clears the revoked admin's
+  # confirmation under the row lock.
+  def test_revocation_clears_update_moved_to_everyone_concurrently
+    learner("Ada")
+    revoked = person("Remy-Move", @school, :admin)
+    id = travel_to(NOW) do
+      post_update(revoked, title: "Moving to global", status: "draft",
+        cohort_email: confirmation(email_preview(revoked, title: "Moving to global", signer_role_key: "school"), user: revoked))
+        .dig("announcement", "id")
+    end
+    @setting.reload.update!(features: { "cohort_emails" => false })
+
+    revoker = nil
+    race_transaction do
+      locked = Announcement.lock("FOR UPDATE").find(id)
+      revoker = in_thread do
+        SchoolDirectory.new(admin_context(@backup)).revoke(revoked.id)
+      end
+      wait_until_blocked_or_done(revoker)
+      assert revoker.alive?, "Revocation read the cohort id unlocked and now waits on the Update row"
+      locked.update!(audience: :global, cohort_id: nil)
+    end
+    Timeout.timeout(20) { revoker.value }
+
+    update = Announcement.find(id)
+    assert_equal [ "global", nil ], [ update.audience, update.cohort_id ]
+    assert_equal [ false, nil, nil, "authority_lost" ],
+      update.cohort_email_options.values_at("consent", "actor_id", "signer_user_id", "cleared_reason")
+    assert_empty attributed_to(revoked)
   end
 
   private

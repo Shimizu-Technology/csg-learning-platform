@@ -229,9 +229,10 @@ module CohortEmails
       else
         lost = scoped(signer.where(cohort_id: @lost_cohort_ids))
         lost = lost.or(scoped(actor.where.not(cohort_id: nil))) unless @approver
-        if @uncohorted
-          uncohorted = @scrub ? actor.or(signer) : actor
-          lost = lost.or(scoped(uncohorted.where(cohort_id: nil)))
+        if !@cohort_id && (!@approver || @scrub)
+          # Evaluate uncohorted rows under the lock so an Update moved to no
+          # cohort after the unlocked authority_references read is still cleared.
+          lost = lost.or(scoped(actor.or(signer).where(cohort_id: nil)))
         end
         lost
       end
