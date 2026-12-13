@@ -116,6 +116,10 @@ module CohortEmails
     # and Updates whose stored email options name them but whose audience is
     # no longer one cohort.
     def references
+      updates = <<~SQL.squish if UpdateEmail.storage_ready?
+        UNION SELECT cohort_id FROM announcements
+          WHERE #{UPDATE_OPTIONS} AND (#{UPDATE_ACTOR} OR #{UPDATE_SIGNER})
+      SQL
       sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { user_id: @user_id, **patterns } ])
         SELECT occurrence.cohort_id FROM cohort_email_recipient_deliveries delivery
           JOIN cohort_email_occurrences occurrence
@@ -129,8 +133,7 @@ module CohortEmails
         UNION SELECT cohort_id FROM cohort_email_occurrences
           WHERE created_by_id = :user_id OR message_snapshot -> 'signer_inputs' @> CAST(:signers AS jsonb)
         UNION SELECT cohort_id FROM cohort_email_attention_items WHERE resolved_by_id = :user_id
-        UNION SELECT cohort_id FROM announcements
-          WHERE #{UPDATE_OPTIONS} AND (#{UPDATE_ACTOR} OR #{UPDATE_SIGNER})
+        #{updates}
         UNION SELECT NULL FROM learning_skip_dates WHERE created_by_id = :user_id
       SQL
       ids = ApplicationRecord.with_connection { |connection| connection.select_values(sql, "CohortEmailDeletion References") }
@@ -150,7 +153,14 @@ module CohortEmails
       SQL
       # Updates whose audience is no longer one cohort keep the person's id
       # until it goes; a cohort-scoped change (an assignment) leaves them.
-      uncohorted = <<~SQL.squish unless @cohort_id
+      update_storage = UpdateEmail.storage_ready?
+      updates = <<~SQL.squish if update_storage
+        UNION SELECT 'named', cohort_id FROM announcements
+          WHERE #{scope} AND cohort_id IS NOT NULL AND #{UPDATE_OPTIONS} AND #{UPDATE_SIGNER}
+        UNION SELECT 'approved', cohort_id FROM announcements
+          WHERE #{scope} AND cohort_id IS NOT NULL AND #{UPDATE_OPTIONS} AND #{UPDATE_ACTOR}
+      SQL
+      uncohorted = <<~SQL.squish if update_storage && !@cohort_id
         UNION SELECT 'uncohorted', NULL FROM announcements
           WHERE school_id = :school_id AND cohort_id IS NULL AND #{UPDATE_OPTIONS} AND (#{UPDATE_ACTOR} OR #{UPDATE_SIGNER})
       SQL
@@ -162,10 +172,7 @@ module CohortEmails
           WHERE #{scope} AND approved_by_id = :user_id AND superseded_at IS NULL
         UNION SELECT 'approved', cohort_id FROM cohort_email_occurrences
           WHERE #{scope} AND created_by_id = :user_id AND source_kind IN (:confirmed) AND state IN (:open)
-        UNION SELECT 'named', cohort_id FROM announcements
-          WHERE #{scope} AND cohort_id IS NOT NULL AND #{UPDATE_OPTIONS} AND #{UPDATE_SIGNER}
-        UNION SELECT 'approved', cohort_id FROM announcements
-          WHERE #{scope} AND cohort_id IS NOT NULL AND #{UPDATE_OPTIONS} AND #{UPDATE_ACTOR}
+        #{updates}
         #{uncohorted}
         #{named}
       SQL
@@ -211,6 +218,8 @@ module CohortEmails
     # leaves the options either way. Email an Update already queued is handled
     # with the other occurrences below.
     def update_email_options
+      return unless UpdateEmail.storage_ready?
+
       named = Announcement.where(UPDATE_OPTIONS)
       binds = patterns.slice(:update_actor, :update_signer)
       actor = named.where(UPDATE_ACTOR, binds)

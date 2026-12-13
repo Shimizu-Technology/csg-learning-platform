@@ -381,7 +381,7 @@ module Api
       end
 
       def retry_with_update_email!(email)
-        return unless @announcement.cohort_email_options.present? && CohortEmails::UpdateEmail.enabled_for?(current_school_context)
+        return unless CohortEmails::UpdateEmail.enabled_for?(current_school_context) && @announcement.cohort_email_options.present?
 
         raise CohortEmails::UpdateEmail::Retry
       end

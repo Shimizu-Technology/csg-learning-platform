@@ -143,8 +143,8 @@ module CohortEmails
         @context.scope(CohortEmailDispatchControl).where(cohort_id: cohort.id).lock("FOR SHARE").load # L7
         configuration = @context.scope(CohortEmailConfiguration).where(cohort_id: cohort.id).lock("FOR SHARE").first # L8
         assignments = SignerResolver.assignments_for(cohort).order(:id).lock("FOR SHARE").to_a # L8
-        occurrence = AdHocIntent.occurrences(@context.scope(CohortEmailOccurrence).where(cohort_id: cohort.id))
-          .lock("FOR NO KEY UPDATE").find(occurrence_id) # L10
+        scope = @context.scope(CohortEmailOccurrence).where(cohort_id: cohort.id, source_kind: "manual")
+        occurrence = AdHocIntent.occurrences(scope).lock("FOR NO KEY UPDATE").find(occurrence_id) # L10
         now = @clock.call
         unless occurrence.state.in?(OPEN) && occurrence.activation_version == setting.cohort_email_activation_version &&
             !(occurrence.expires_at && occurrence.expires_at <= now) && !cohort.archived?

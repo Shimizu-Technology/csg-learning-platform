@@ -8,7 +8,7 @@ module CohortEmails
     def self.payload(item, actionable:)
       delivery = item.recipient_delivery
       cutoff = delivery&.resolved_cutoff_at || item.occurrence&.expires_at
-      one_off = item.occurrence.present? && AdHocIntent.occurrence?(item.occurrence)
+      ad_hoc = item.occurrence.present? && AdHocIntent.occurrence?(item.occurrence)
       review_actionable = actionable && item.resolved_at.nil? &&
         item.reason_code.in?(%w[reapproval_required signer_needs_reassignment]) &&
         (cutoff.nil? || cutoff > Time.current)
@@ -19,8 +19,8 @@ module CohortEmails
         recipient_name: delivery&.recipient_user&.full_name, template_name: item.occurrence&.message_snapshot&.fetch("name", nil) ||
           item.occurrence&.template_key,
         requires_duplicate_ack: delivery.present? && (delivery.state == "uncertain" || delivery.ever_ambiguous?),
-        can_reapprove: review_actionable && !one_off,
-        can_reconfirm_one_off: review_actionable && one_off,
+        can_reapprove: review_actionable && !ad_hoc,
+        can_reconfirm_one_off: review_actionable && ad_hoc && item.occurrence.source_kind == "manual",
         can_resolve_separately: actionable && item.resolved_at.nil? &&
           (delivery ? delivery.state != "authorized" : item.occurrence_id.present?),
         can_record_replacement: actionable && item.resolved_at.nil? && delivery&.state.in?(REPLACEABLE_STATES),

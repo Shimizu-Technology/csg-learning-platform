@@ -1,5 +1,6 @@
 require "test_helper"
 require "minitest/mock"
+require_relative "../../db/migrate/20261213031346_add_cohort_email_options_to_announcements"
 require_relative "../support/row_lock_race_helpers"
 
 # "Also email" on a cohort Update. A school admin confirms the email an Update
@@ -330,6 +331,11 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     end
     occurrence = update_occurrence(@update)
     travel_to(NOW + 5.minutes) do
+      patch_update(@instructor, @update.id, cohort_email: { enabled: false })
+      assert_response :forbidden
+      assert @update.reload.cohort_email_options.fetch("consent")
+      assert_equal %w[planned], deliveries(occurrence).map(&:state).uniq
+
       patch_update(@instructor, @update.id, title: TITLE, body: "Class meets in room 5 tonight.")
       assert_response :ok
     end
@@ -338,6 +344,23 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal deliveries(occurrence).map { |row| "reapproval_required:delivery:#{row.id}" }.sort,
       CohortEmailAttentionItem.open.where(cohort: @cohort).pluck(:dedupe_key).sort
     assert_equal [ false, "material_edit" ], @update.reload.cohort_email_options.values_at("consent", "cleared_reason")
+    travel_to(NOW + 5.minutes) do
+      as(@admin) do |headers|
+        get "/api/v1/cohorts/#{@cohort.id}/email_attention_items", headers:
+      end
+      assert_response :ok
+      items = payload.fetch("items")
+      assert_equal learners.size, items.size
+      assert items.none? { |item| item.fetch("can_reconfirm_one_off") || item.fetch("can_reapprove") }
+
+      as(@backup) do |headers|
+        post "/api/v1/cohorts/#{@cohort.id}/email_one_offs/#{occurrence.id}/confirm", headers:, as: :json,
+          params: { signer_role_key: "school", message_digest: occurrence.message_snapshot.fetch("message_digest"),
+            activation_version: @setting.reload.cohort_email_activation_version }
+      end
+      assert_response :not_found
+      assert_equal "review_required", occurrence.reload.state
+    end
     sent = []
     dispatch(TICK, sent, transport: refusing_transport)
 
@@ -357,6 +380,33 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal learners.map(&:email).sort, sent.pluck("to").sort
     assert sent.all? { |mail| mail.fetch("html").include?("room 5") && mail.fetch("html").include?("North School") }
     assert_equal 1, SchoolAuditEvent.where(school_id: @school.id, action: "cohort_email.update_email_reconfirmed").count
+  end
+
+  test "editing an Update retires privately excluded copies and closes their old alerts" do
+    recipient = learner("Ada")
+    travel_to(NOW) do
+      posted = post_update(@admin, cohort_email: confirmation(email_preview(@admin)))
+      assert_response :created
+      @update = Announcement.find(posted.dig("announcement", "id"))
+    end
+    occurrence = update_occurrence(@update)
+    delivery = deliveries(occurrence).sole
+    assert_equal recipient.id, delivery.recipient_user_id
+    issue = CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, dedupe_key: "required_mail_held:delivery:#{delivery.id}",
+      reason_code: "required_mail_held", occurrence_id: occurrence.id, recipient_delivery_id: delivery.id)
+    hold = DataDeletionRequest.create!(user: recipient)
+
+    travel_to(NOW + 5.minutes) do
+      patch_update(@admin, @update.id, body: "Use the downstairs classroom tonight.")
+      assert_response :ok
+      assert_equal "stopped", payload.dig("announcement", "cohort_email", "state")
+      assert_equal [ "skipped", "not_eligible_for_email" ], delivery.reload.values_at(:state, :reason_code)
+      assert_equal "no_longer_applicable", issue.reload.resolution_code
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery.id)
+      hold.update!(status: :declined, resolved_by: @backup, resolved_at: Time.current, retention_note: "Synthetic")
+      refute CohortEmails::AttentionManager.visible_scope(@cohort).exists?(issue.id)
+    end
+    dispatch(TICK, [], transport: refusing_transport)
   end
 
   test "learners with a pending or processing deletion request are left out of the estimates and the send alike" do
@@ -552,6 +602,32 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal "draft", Announcement.find(id).status
     assert_nil update_occurrence(Announcement.find(id))
     assert_empty CohortEmailOccurrence.where(created_by_id: @admin.id)
+  end
+
+  test "ordinary writes and account cleanup work before the Update email migration" do
+    migration = AddCohortEmailOptionsToAnnouncements.new
+    migration.migrate(:down)
+    Announcement.reset_column_information
+    refute CohortEmails::UpdateEmail.storage_ready?
+
+    created = post_update(@admin)
+    assert_response :created
+    id = created.dig("announcement", "id")
+    patch_update(@admin, id, title: "Updated without email storage")
+    assert_response :ok
+    as(@admin) { |headers| delete "/api/v1/announcements/#{id}", headers: }
+    assert_response :ok
+    assert Announcement.find(id).archived?
+
+    SchoolDirectory.new(admin_context(@backup)).revoke(@instructor.id)
+    assert SchoolMembership.find_by!(school: @school, user: @instructor).revoked?
+
+    deleted = DataDeletionRequest.create!(user: @admin, status: :processing)
+    deleted.update!(status: :completed, resolved_by: @backup, resolved_at: Time.current, retention_note: "Synthetic")
+    assert deleted.reload.status_completed?
+  ensure
+    migration&.migrate(:up)
+    Announcement.reset_column_information
   end
 
   test "with cohort email off everywhere Updates post as before and nothing is written or sent" do
