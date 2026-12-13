@@ -65,6 +65,62 @@ module CohortEmails
       :locked
     end
 
+    # Fenced L4->L5->L6->L11->L12 recheck for an unattempted pre-cutoff
+    # signer-review row previously marked signer_review_ineligible whose
+    # recipient appeared eligible again on a subsequent authority loss.
+    def recheck_signer_review(candidate)
+      Transport.require_committed_transaction!
+      with_delivery(candidate, nonblocking: true) do |delivery, user, membership, cohort|
+        next false if delivery.scrubbed?
+        next false unless delivery.dispatch_timing.is_a?(Hash) && delivery.dispatch_timing["signer_review_recheck"] == true
+
+        now = @clock.call
+        occurrence = delivery.occurrence
+        if delivery.state != "review_required" || delivery.reason_code != DeletionHandler::REVIEW ||
+            ScheduleReconciler.attempted?(delivery) || occurrence.state == "cancelled" ||
+            occurrence.resolved_separately? || cohort.archived?
+          delivery.update!(dispatch_timing: delivery.dispatch_timing.except("signer_review_recheck"))
+          next true
+        end
+        next false if delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= now
+
+        ineligible = DeletionHandler.recipient_ineligible?(
+          delivery:, occurrence:, cohort:, user:, membership:, now:,
+          excluded: excluded?(user), check_optional_opt_out: false
+        )
+        if ineligible
+          timing = delivery.dispatch_timing.except("signer_review_recheck").merge("signer_review_ineligible" => true)
+          delivery.update!(dispatch_timing: timing)
+          AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now)
+        else
+          timing = delivery.dispatch_timing.except("signer_review_ineligible", "signer_review_recheck")
+          delivery.update!(dispatch_timing: timing)
+          if DeletionHandler.definite_required_unattempted?(occurrence)
+            CohortEmailAttentionItem.create_or_find_open!(
+              cohort:,
+              dedupe_key: "#{DeletionHandler::REVIEW}:delivery:#{delivery.id}",
+              reason_code: DeletionHandler::REVIEW,
+              schedule_revision_id: occurrence.schedule_revision_id,
+              occurrence_id: occurrence.id,
+              recipient_delivery_id: delivery.id,
+              cohort_locked: true
+            )
+          elsif occurrence.schedule_revision_id.nil?
+            CohortEmailAttentionItem.create_or_find_open!(
+              cohort:,
+              dedupe_key: "#{DeletionHandler::REVIEW}:occurrence:#{occurrence.id}",
+              reason_code: DeletionHandler::REVIEW,
+              occurrence_id: occurrence.id,
+              cohort_locked: true
+            )
+          end
+        end
+        true
+      end || false
+    rescue ActiveRecord::LockWaitTimeout
+      :locked
+    end
+
     private
 
     def with_delivery(candidate, nonblocking: false)
@@ -163,7 +219,8 @@ module CohortEmails
             locked AS MATERIALIZED (
               SELECT d.id, d.school_id, d.occurrence_id, d.state, d.scrubbed,
                      d.recipient_user_id, d.attempt_number, d.attempt_token, d.ever_ambiguous,
-                     (COALESCE(d.dispatch_timing ->> 'signer_invalidated', 'false') = 'true') AS signer_attributed
+                     (COALESCE(d.dispatch_timing ->> 'signer_invalidated', 'false') = 'true'
+                       OR COALESCE(d.dispatch_timing ->> 'signer_review_ineligible', 'false') = 'true') AS signer_attributed
               FROM cohort_email_recipient_deliveries d
               WHERE d.id = :id AND d.school_id = :school_id AND d.occurrence_id = :occurrence_id
                 AND EXISTS (SELECT 1 FROM l6)
@@ -276,19 +333,19 @@ module CohortEmails
 
         now = @clock.call
         ineligible = delivery.reason_code == "not_eligible_for_email" ||
-          (DeletionHandler.signer_attributed?(delivery) &&
+          ((DeletionHandler.signer_attributed?(delivery) || AttentionManager.signer_review_ineligible_hidden?(delivery)) &&
             DeletionHandler.recipient_ineligible?(
               delivery:, occurrence: delivery.occurrence, cohort:, user:, membership:, now:,
               excluded: excluded?(user)
             ))
         attrs = closed_attributes(now).merge(state: "accepted", reason_code: nil, provider_id:)
         if ineligible
-          unless AttentionManager.signer_review_ineligible_hidden?(delivery)
-            attrs[:dispatch_timing] = (delivery.dispatch_timing || {}).merge("signer_review_ineligible" => true)
-          end
+          timing = (delivery.dispatch_timing || {}).except(*DeletionHandler::EPHEMERAL_SIGNER_TIMING_KEYS)
+            .merge("signer_review_ineligible" => true)
+          attrs[:dispatch_timing] = timing unless timing == delivery.dispatch_timing
         elsif delivery.dispatch_timing.is_a?(Hash) &&
-            (delivery.dispatch_timing.key?("signer_invalidated") || delivery.dispatch_timing.key?("signer_review_ineligible"))
-          attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_invalidated", "signer_review_ineligible")
+            DeletionHandler::SIGNER_TIMING_KEYS.any? { |key| delivery.dispatch_timing.key?(key) }
+          attrs[:dispatch_timing] = delivery.dispatch_timing.except(*DeletionHandler::SIGNER_TIMING_KEYS)
         end
         delivery.update!(attrs)
         AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now, resolution: "cleared_automatically")
@@ -425,7 +482,7 @@ module CohortEmails
       DeletionHandler.recipient_ineligible?(
         delivery:, occurrence: delivery.occurrence, cohort:, user:, membership:, now:,
         excluded: excluded?(user),
-        check_optional_opt_out: !ScheduleReconciler.attempted?(delivery)
+        check_optional_opt_out: check_optional_opt_out?(delivery)
       )
     end
 
@@ -436,19 +493,30 @@ module CohortEmails
       !DeletionHandler.recipient_ineligible?(
         delivery:, occurrence: delivery.occurrence, cohort:, user:, membership:, now:,
         excluded: false,
-        check_optional_opt_out: !ScheduleReconciler.attempted?(delivery)
+        check_optional_opt_out: check_optional_opt_out?(delivery)
       )
+    end
+
+    def check_optional_opt_out?(delivery)
+      !ScheduleReconciler.attempted?(delivery) &&
+        !(delivery.dispatch_timing.is_a?(Hash) && delivery.dispatch_timing["signer_cutoff_required"] == true)
     end
 
     def terminal(delivery, now, state, reason, excluded: false, clear_signer_flags: false)
       state = "uncertain" if delivery.ever_ambiguous?
+      # Capture classification before update! clears signer flags/reason_code.
+      required = !excluded && required_for_terminal_alert?(delivery)
       attrs = closed_attributes(now).merge(state:, reason_code: reason)
-      if excluded && DeletionHandler.signer_attributed?(delivery) &&
-          !AttentionManager.signer_review_ineligible_hidden?(delivery)
-        attrs[:dispatch_timing] = (delivery.dispatch_timing || {}).merge("signer_review_ineligible" => true)
+      if excluded && DeletionHandler.signer_attributed?(delivery)
+        timing = (delivery.dispatch_timing || {}).except(*DeletionHandler::EPHEMERAL_SIGNER_TIMING_KEYS)
+          .merge("signer_review_ineligible" => true)
+        attrs[:dispatch_timing] = timing unless timing == delivery.dispatch_timing
       elsif !excluded && clear_signer_flags && delivery.dispatch_timing.is_a?(Hash) &&
-          (delivery.dispatch_timing.key?("signer_invalidated") || delivery.dispatch_timing.key?("signer_review_ineligible"))
-        attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_invalidated", "signer_review_ineligible")
+          DeletionHandler::SIGNER_TIMING_KEYS.any? { |key| delivery.dispatch_timing.key?(key) }
+        attrs[:dispatch_timing] = delivery.dispatch_timing.except(*DeletionHandler::SIGNER_TIMING_KEYS)
+      elsif delivery.dispatch_timing.is_a?(Hash) &&
+          DeletionHandler::EPHEMERAL_SIGNER_TIMING_KEYS.any? { |key| delivery.dispatch_timing.key?(key) }
+        attrs[:dispatch_timing] = delivery.dispatch_timing.except(*DeletionHandler::EPHEMERAL_SIGNER_TIMING_KEYS)
       end
       delivery.update!(attrs)
       if excluded
@@ -458,7 +526,7 @@ module CohortEmails
 
       AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now, reasons: STALE_TERMINAL_ATTENTION)
       return if reason == "resolved_separately" || delivery.occurrence.resolved_separately?
-      return unless required_for_terminal_alert?(delivery)
+      return unless required
 
       code = { "uncertain" => "required_mail_uncertain", "expired" => "required_mail_at_cutoff",
         "failed" => "required_mail_failed" }[state]
@@ -471,7 +539,22 @@ module CohortEmails
     end
 
     def required_for_terminal_alert?(delivery)
-      DeletionHandler.required_for_signer_review?(delivery)
+      return delivery.attempt_required_logistics != false if ScheduleReconciler.attempted?(delivery)
+
+      if DeletionHandler.unattempted_signer_review?(delivery)
+        if delivery.dispatch_timing.is_a?(Hash) && delivery.dispatch_timing.key?("signer_cutoff_required")
+          return delivery.dispatch_timing["signer_cutoff_required"] == true
+        end
+        return DeletionHandler.definite_required_unattempted?(delivery.occurrence)
+      end
+
+      required_by_snapshot?(delivery)
+    end
+
+    def required_by_snapshot?(delivery)
+      rules = delivery.occurrence.message_snapshot["rules"]
+      variant = rules&.fetch("variants", [])&.find { |item| item["key"] == delivery.variant_key }
+      (variant || rules)&.fetch("category", nil) == "required_logistics"
     end
 
     def closed_attributes(now)

@@ -41,6 +41,8 @@ module CohortEmails
       ))
     SQL
     REVIEW = "signer_needs_reassignment".freeze
+    EPHEMERAL_SIGNER_TIMING_KEYS = %w[signer_cutoff_required signer_review_recheck].freeze
+    SIGNER_TIMING_KEYS = (%w[signer_invalidated signer_review_ineligible] + EPHEMERAL_SIGNER_TIMING_KEYS).freeze
     SCRUBBED_DELIVERY = {
       scrubbed: true, recipient_user_id: nil, variant_key: nil, reason_code: nil, provider_id: nil,
       school_mail_delivery_id: nil, replay_body: nil, dispatch_timing: {}, next_eligible_at: nil,
@@ -76,7 +78,7 @@ module CohortEmails
     end
 
     def self.preserve_signer_timing(delivery, dispatch_timing)
-      base = dispatch_timing.is_a?(Hash) ? dispatch_timing : {}
+      base = dispatch_timing.is_a?(Hash) ? dispatch_timing.except(*EPHEMERAL_SIGNER_TIMING_KEYS) : {}
       extras = {}
       extras["signer_invalidated"] = true if unattempted_signer_review?(delivery)
       extras["signer_review_ineligible"] = true if AttentionManager.signer_review_ineligible_hidden?(delivery)
@@ -643,7 +645,7 @@ module CohortEmails
           # Persist signer attribution regardless of prior generic row reason
           # and hide/close stale alerts if currently ineligible without clearing
           # existing hide flags on advisory L11 reads.
-          timing = (delivery.dispatch_timing || {}).merge("signer_invalidated" => true)
+          timing = (delivery.dispatch_timing || {}).except("signer_review_recheck").merge("signer_invalidated" => true)
           if ineligible
             timing = timing.merge("signer_review_ineligible" => true)
             closed_delivery_ids << delivery.id
@@ -652,8 +654,10 @@ module CohortEmails
           next
         else
           had_hidden = AttentionManager.signer_review_ineligible_hidden?(delivery)
-          timing = (delivery.dispatch_timing || {}).merge("signer_invalidated" => true)
+          recheck = had_hidden && !ineligible && delivery.resolved_cutoff_at.present?
+          timing = (delivery.dispatch_timing || {}).except(*EPHEMERAL_SIGNER_TIMING_KEYS).merge("signer_invalidated" => true)
           timing = timing.merge("signer_review_ineligible" => true) if ineligible
+          timing = timing.merge("signer_review_recheck" => true) if recheck
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: REVIEW, settled_at: nil,
             dispatch_timing: timing)
           if ineligible || had_hidden

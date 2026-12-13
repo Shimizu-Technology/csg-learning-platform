@@ -177,17 +177,18 @@ module CohortEmails
     def authorize(candidate, token, deadline, ids, on_handled:, on_transport_error: nil)
       approved_signers = signer_inputs(candidate.occurrence)
       confirmed_by = confirmer(candidate.occurrence)
+      remaining = -> { deadline - @monotonic.call }
       @attempt.call(candidate, queue_token: token, signer_ids: ids,
         approved_signer_ids: [ *approved_signers.pluck("staff_user_id"), confirmed_by ].compact.uniq,
-        remaining: -> { deadline - @monotonic.call }, admit: method(:admit), on_handled:, on_transport_error:) do |delivery, locks|
+        remaining:, admit: method(:admit), on_handled:, on_transport_error:) do |delivery, locks|
         if people_role_keys(locks.occurrence).to_set == ids.keys.to_set && signer_inputs(locks.occurrence) == approved_signers &&
             confirmer(locks.occurrence) == confirmed_by
-          prepare(delivery, locks, approved_signers)
+          prepare(delivery, locks, approved_signers, remaining:)
         end
       end
     end
 
-    def prepare(delivery, locks, approved_signers)
+    def prepare(delivery, locks, approved_signers, remaining: nil)
       occurrence = locks.occurrence
       ad_hoc = AdHocIntent.occurrence?(occurrence)
       return unless ad_hoc || (DueWorkSelector.scheduled?(occurrence) && occurrence.schedule_revision_id)
@@ -195,7 +196,7 @@ module CohortEmails
       now = @clock.call
       user = locks.users.find { |record| record.id == delivery.recipient_user_id }
       membership = locks.memberships.find { |record| record.user_id == delivery.recipient_user_id }
-      return exclude(delivery, now) unless user && !user.archived? && SchoolSetting.valid_cohort_email_address?(user.email) && membership
+      return exclude(delivery, now, remaining:) unless user && !user.archived? && SchoolSetting.valid_cohort_email_address?(user.email) && membership
 
       membership.association(:school).target = locks.school
       context = SchoolContext.from_membership(membership)
@@ -210,7 +211,7 @@ module CohortEmails
         resolve_learner(delivery, locks, user, membership, context, now, template:, rules:, replay:)
       end
       staff = !membership.student? && SignerResolver.staff_for(locks.cohort).exists?(id: user.id)
-      return exclude(delivery, now) unless learner || staff
+      return exclude(delivery, now, remaining:) unless learner || staff
 
       unless rules.is_a?(Hash) && TemplateRules.new(rules).errors.empty? && template
         return review(delivery, now, "missing_required_field")
@@ -221,7 +222,7 @@ module CohortEmails
       if learner&.pending && !(membership.pending? &&
         EnrollmentPolicy.pending_allowed?(locks.cohort, rules, target: occurrence.anchor_date, template:) &&
         now.in_time_zone(inputs.school_zone).to_date < locks.cohort.start_date)
-        return exclude(delivery, now)
+        return exclude(delivery, now, remaining:)
       end
       fields = inputs.field_names(template, rules)
       keys = inputs.role_keys(fields, rules)
@@ -246,8 +247,8 @@ module CohortEmails
       projection = @progress&.projection(learner.enrollment.id, now:, school_features: inputs.school_features) if learner && !replay
       copy = preview.dispatch(recipient: learner, user:, variant_key: delivery.variant_key, replay:,
         dispatch_timing: delivery.dispatch_timing, projection:)
-      return exclude(delivery, now) unless copy
-      return exclude(delivery, now, reason: "optional_opt_out") if copy[:category] == "optional" && !membership.effective_optional_cohort_email_enabled?(user)
+      return exclude(delivery, now, remaining:) unless copy
+      return exclude(delivery, now, reason: "optional_opt_out", remaining:) if copy[:category] == "optional" && !membership.effective_optional_cohort_email_enabled?(user)
 
       if replay
         original = JSON.parse(delivery.replay_body)
@@ -454,10 +455,19 @@ module CohortEmails
       (variant || rules)["category"] == "required_logistics"
     end
 
-    def exclude(delivery, now, reason: "not_eligible_for_email")
+    def exclude(delivery, now, reason: "not_eligible_for_email", remaining: nil)
       close(delivery, now, delivery.ever_ambiguous? ? "uncertain" : "skipped", reason)
-      AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now)
+      AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now, lock_timeout_ms: lock_timeout_ms(remaining))
       false
+    end
+
+    def lock_timeout_ms(remaining)
+      return nil unless remaining
+
+      ms = (remaining.call * 1000).floor
+      raise ActiveRecord::LockWaitTimeout, "Pass deadline exhausted before attention lock" unless ms.positive?
+
+      [ ms, 100 ].min
     end
 
     def review(delivery, now, reason)
@@ -491,8 +501,11 @@ module CohortEmails
       attrs = { state:, reason_code: reason, replay_body: nil, settled_at: (now unless state == "review_required"), next_eligible_at: nil,
         queue_lease_token: nil, queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil }
       if clear_signer_flags && delivery.dispatch_timing.is_a?(Hash) &&
-          (delivery.dispatch_timing.key?("signer_invalidated") || delivery.dispatch_timing.key?("signer_review_ineligible"))
-        attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_invalidated", "signer_review_ineligible")
+          DeletionHandler::SIGNER_TIMING_KEYS.any? { |key| delivery.dispatch_timing.key?(key) }
+        attrs[:dispatch_timing] = delivery.dispatch_timing.except(*DeletionHandler::SIGNER_TIMING_KEYS)
+      elsif state != "review_required" && delivery.dispatch_timing.is_a?(Hash) &&
+          DeletionHandler::EPHEMERAL_SIGNER_TIMING_KEYS.any? { |key| delivery.dispatch_timing.key?(key) }
+        attrs[:dispatch_timing] = delivery.dispatch_timing.except(*DeletionHandler::EPHEMERAL_SIGNER_TIMING_KEYS)
       end
       delivery.update!(attrs)
       false

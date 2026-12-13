@@ -32,11 +32,17 @@ module CohortEmails
           end
 
           seen << candidate.id
-          outcome = @settlement.expire(candidate)
-          if outcome == :locked
-            more = true
-          elsif outcome
-            expired += 1
+          bool = ActiveModel::Type::Boolean.new
+          if bool.cast(candidate[:is_expiry])
+            outcome = @settlement.expire(candidate)
+            if outcome == :locked
+              more = true
+            elsif outcome
+              expired += 1
+            end
+          elsif bool.cast(candidate[:is_recheck])
+            outcome = @settlement.recheck_signer_review(candidate)
+            more = true if outcome == :locked
           end
         end
         if page.size < PAGE_SIZE
@@ -86,27 +92,40 @@ module CohortEmails
       binds = { school_id:, now:, live_now:, limit: PAGE_SIZE }
       binds[:seen] = seen if seen.any?
       sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, binds ])
-        SELECT id, school_id, occurrence_id, recipient_user_id, MIN(due_at) AS due_at
+        SELECT id, school_id, occurrence_id, recipient_user_id, MIN(due_at) AS due_at,
+               BOOL_OR(is_expiry) AS is_expiry, BOOL_OR(is_recheck) AS is_recheck
         FROM (
-          (SELECT id, school_id, occurrence_id, recipient_user_id, replay_deadline_at AS due_at
+          (SELECT id, school_id, occurrence_id, recipient_user_id, replay_deadline_at AS due_at,
+                  TRUE AS is_expiry, FALSE AS is_recheck
            FROM cohort_email_recipient_deliveries
            WHERE school_id = :school_id AND scrubbed = FALSE
              AND replay_body IS NOT NULL AND replay_deadline_at <= :live_now #{exclude_sql}
            ORDER BY replay_deadline_at ASC, id ASC LIMIT :limit)
           UNION ALL
-          (SELECT id, school_id, occurrence_id, recipient_user_id, resolved_cutoff_at AS due_at
+          (SELECT id, school_id, occurrence_id, recipient_user_id, resolved_cutoff_at AS due_at,
+                  TRUE AS is_expiry, FALSE AS is_recheck
            FROM cohort_email_recipient_deliveries
            WHERE school_id = :school_id AND scrubbed = FALSE
              AND state IN ('planned', 'held', 'retryable_uncertain', 'review_required')
              AND resolved_cutoff_at IS NOT NULL AND resolved_cutoff_at <= :now #{exclude_sql}
            ORDER BY resolved_cutoff_at ASC, id ASC LIMIT :limit)
           UNION ALL
-          (SELECT id, school_id, occurrence_id, recipient_user_id, attempt_lease_expires_at AS due_at
+          (SELECT id, school_id, occurrence_id, recipient_user_id, attempt_lease_expires_at AS due_at,
+                  TRUE AS is_expiry, FALSE AS is_recheck
            FROM cohort_email_recipient_deliveries
            WHERE school_id = :school_id AND scrubbed = FALSE
              AND state = 'authorized'
              AND resolved_cutoff_at <= :now AND attempt_lease_expires_at <= :live_now #{exclude_sql}
            ORDER BY attempt_lease_expires_at ASC, id ASC LIMIT :limit)
+          UNION ALL
+          (SELECT id, school_id, occurrence_id, recipient_user_id, resolved_cutoff_at AS due_at,
+                  FALSE AS is_expiry, TRUE AS is_recheck
+           FROM cohort_email_recipient_deliveries
+           WHERE school_id = :school_id AND scrubbed = FALSE
+             AND state IN ('planned', 'held', 'retryable_uncertain', 'review_required')
+             AND resolved_cutoff_at IS NOT NULL
+             AND dispatch_timing ->> 'signer_review_recheck' = 'true' #{exclude_sql}
+           ORDER BY resolved_cutoff_at ASC, id ASC LIMIT :limit)
         ) candidates
         GROUP BY id, school_id, occurrence_id, recipient_user_id
         ORDER BY MIN(due_at) ASC, id ASC

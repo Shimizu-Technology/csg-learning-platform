@@ -94,7 +94,7 @@ module CohortEmails
     # occurrence's open signer review summary in one ascending id query (L12),
     # preventing lock-order inversions when the summary id is lower than a
     # delivery alert id while serializing concurrent expiries.
-    def resolve_delivery_attention_and_summary!(delivery, now, resolution: "no_longer_applicable", reasons: nil)
+    def resolve_delivery_attention_and_summary!(delivery, now, resolution: "no_longer_applicable", reasons: nil, lock_timeout_ms: nil)
       occurrence = delivery.occurrence
       scope = CohortEmailAttentionItem.open.where(
         school_id: delivery.school_id,
@@ -114,6 +114,7 @@ module CohortEmails
         scope = scope.or(summary_scope)
       end
 
+      apply_local_lock_timeout!(lock_timeout_ms)
       summary = nil
       scope.order(:id).lock("FOR NO KEY UPDATE").each do |item|
         if item.recipient_delivery_id.nil?
@@ -130,9 +131,10 @@ module CohortEmails
 
     # Closes an ad-hoc occurrence-level signer review summary at L12 when no
     # other L12 attention items are locked in the transaction.
-    def close_exhausted_signer_summary!(occurrence, now)
+    def close_exhausted_signer_summary!(occurrence, now, lock_timeout_ms: nil)
       return unless occurrence && occurrence?(occurrence)
 
+      apply_local_lock_timeout!(lock_timeout_ms)
       summary = CohortEmailAttentionItem.open.where(
         school_id: occurrence.school_id,
         cohort_id: occurrence.cohort_id,
@@ -145,6 +147,15 @@ module CohortEmails
       return if has_actionable_signer_review_work?(occurrence.school_id, occurrence.id, exclude_private: true)
 
       summary.update!(resolved_at: now, resolution_code: "no_longer_applicable")
+    end
+
+    def apply_local_lock_timeout!(lock_timeout_ms)
+      return if lock_timeout_ms.nil?
+
+      ms = lock_timeout_ms.to_i
+      raise ActiveRecord::LockWaitTimeout, "Attention lock budget exhausted" unless ms.positive?
+
+      CohortEmailAttentionItem.connection.execute("SET LOCAL lock_timeout = '#{ms}ms'")
     end
 
     # The confirmed copy as a template Preview can render. Never saved.

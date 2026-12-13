@@ -223,7 +223,8 @@ module CohortEmails
         if plan.fetch(:timing_changed) || delivery.reason_code == "no_eligible_tick"
           attributes.merge!(revised_timing(delivery, plan))
         end
-        if !attributes.key?(:state) && signer_review && delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= @now
+        effective_cutoff = attributes.key?(:resolved_cutoff_at) ? attributes[:resolved_cutoff_at] : delivery.resolved_cutoff_at
+        if !attributes.key?(:state) && signer_review && effective_cutoff && effective_cutoff <= @now
           attributes.merge!(state: "expired", reason_code: "cutoff_expired", next_eligible_at: nil, settled_at: @now)
         elsif !attributes.key?(:state) && (delivery.state == "cancelled" || REVIEW_REASONS.include?(delivery.reason_code))
           attributes.merge!(state: "planned", reason_code: nil)
@@ -233,29 +234,32 @@ module CohortEmails
       lapsing = (attributes[:state] || delivery.state) == "expired"
       deferred_signer_expiry = false
       if signer_review && lapsing && !excluded?(delivery)
-        effective_cutoff = attributes[:resolved_cutoff_at] || delivery.resolved_cutoff_at
-        if effective_cutoff && effective_cutoff <= @now
-          # ScheduleApprover fences actor/signers, not all recipients. Defer
-          # terminal expiry/skip adjudication to MaintenancePass (Settlement#expire)
-          # under L4->L5->L6->L11->L12 instead of deciding from advisory L11 reads.
-          attributes[:state] = "review_required"
-          attributes[:reason_code] = delivery.reason_code.presence || DeletionHandler::REVIEW
-          attributes[:resolved_cutoff_at] = effective_cutoff
-          attributes[:next_eligible_at] = nil
-          attributes[:settled_at] = nil
-          deferred_signer_expiry = true
+        effective_cutoff = (attributes.key?(:resolved_cutoff_at) ? attributes[:resolved_cutoff_at] : delivery.resolved_cutoff_at) ||
+          plan.fetch(:occurrence).expires_at || @now
+        # ScheduleApprover fences actor/signers, not all recipients. Defer
+        # terminal expiry/skip adjudication to MaintenancePass (Settlement#expire)
+        # under L4->L5->L6->L11->L12 instead of deciding from advisory L11 reads
+        # or making cutoff-only work sendable via DueWorkSelector.
+        attributes[:state] = "review_required"
+        attributes[:reason_code] = if effective_cutoff > @now
+          "no_eligible_tick"
         else
-          # No eligible tick remains before a future cutoff: let fenced
-          # DeliveryAttempt adjudicate eligibility and expiry under L4->L5->L6->L11.
-          attributes[:state] = "planned"
-          attributes[:reason_code] = nil
-          attributes[:next_eligible_at] = @now
-          attributes[:settled_at] = nil
+          delivery.reason_code.presence || DeletionHandler::REVIEW
         end
+        attributes[:resolved_cutoff_at] = effective_cutoff
+        attributes[:next_eligible_at] = nil
+        attributes[:settled_at] = nil
+        deferred_signer_expiry = true
       end
-      if signer_review || had_signer_hidden
+      if signer_review || had_signer_hidden ||
+          (delivery.dispatch_timing.is_a?(Hash) &&
+            DeletionHandler::EPHEMERAL_SIGNER_TIMING_KEYS.any? { |key| delivery.dispatch_timing.key?(key) })
         raw_timing = attributes[:dispatch_timing] || delivery.dispatch_timing
         timing = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
+        if deferred_signer_expiry
+          target_entry = plan[:entry] || plan[:prior] || plan.fetch(:occurrence).message_snapshot.presence
+          timing = timing.merge("signer_cutoff_required" => DeletionHandler.definite_required_unattempted?(target_entry))
+        end
         attributes[:dispatch_timing] = timing unless timing == raw_timing
       end
       delivery.assign_attributes(attributes)

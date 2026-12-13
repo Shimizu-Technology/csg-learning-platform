@@ -140,14 +140,28 @@ module CohortEmails
       end
 
       item.update!(resolved_at: now, resolved_by: actor, resolution_code: outcome)
+      hidden_delivery_ids = if covered
+        sibling_ids = locked_items.filter_map(&:recipient_delivery_id).uniq
+        if sibling_ids.any?
+          AttentionManager.hidden_deliveries(cohort.school_id).where(id: sibling_ids).ids.to_set
+        else
+          Set.new
+        end
+      end
       summary = nil
       locked_items.each do |issue|
         next if issue.id == item.id || issue.resolved_at.present?
 
         if ad_hoc_summary_key && issue.recipient_delivery_id.nil? && issue.dedupe_key == ad_hoc_summary_key
           summary = issue
-        elsif (delivery && issue.recipient_delivery_id == delivery.id) || covered
+        elsif delivery && issue.recipient_delivery_id == delivery.id
           issue.update!(resolved_at: now, resolved_by: actor, resolution_code: outcome)
+        elsif covered
+          if issue.recipient_delivery_id && hidden_delivery_ids.include?(issue.recipient_delivery_id)
+            issue.update!(resolved_at: now, resolution_code: "no_longer_applicable")
+          else
+            issue.update!(resolved_at: now, resolved_by: actor, resolution_code: outcome)
+          end
         end
       end
       if summary && !AdHocIntent.has_actionable_signer_review_work?(occurrence.school_id, occurrence.id, exclude_private: true)
