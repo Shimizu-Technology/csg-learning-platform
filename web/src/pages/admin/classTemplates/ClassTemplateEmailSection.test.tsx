@@ -180,6 +180,37 @@ it('shows purchase-start timing for a self-paced template and keeps live phases'
   expect(defaults.cohort_email?.sequence.map(entry => entry.template_version_id)).toEqual([11, 13])
 })
 
+it('repairs excluded module selections in saved live phases without leaving self-paced delivery', async () => {
+  const unrelatedPhase = { label: 'Live', start_anchor: { kind: 'module_start' as const, module_id: 3 } }
+  await renderEditor({
+    ...baseDefaults,
+    course_delivery: 'self_paced',
+    cohort_email: {
+      ...stored,
+      phase_bindings: {
+        prework: { ...stored.phase_bindings.prework, progress_module_ids: [2, 3] },
+        live: unrelatedPhase,
+      },
+    },
+  }, options)
+  const email = section()!
+  email.open = true
+  expect(button('Clear unavailable module selections', email)).toBeUndefined()
+  await act(async () => container.querySelector<HTMLInputElement>('[aria-label="Include Prework"]')!.click())
+  expect(email.textContent).toContain('Saved live phases reference modules that this template no longer includes.')
+  expect(email.textContent).not.toContain('Email phases')
+  await act(async () => button('Clear unavailable module selections', email).click())
+  expect(button('Clear unavailable module selections', email)).toBeUndefined()
+
+  const defaults = await save()
+  expect(defaults.course_delivery).toBe('self_paced')
+  expect(defaults.modules.find(module => module.module_id === 2)?.assigned).toBe(false)
+  expect(defaults.cohort_email?.phase_bindings).toEqual({
+    prework: { ...stored.phase_bindings.prework, end_anchor: null, progress_module_ids: [3] },
+    live: unrelatedPhase,
+  })
+})
+
 it('hides the section while cohort email is off and passes saved email defaults through', async () => {
   await renderEditor({ ...baseDefaults, cohort_email: stored })
   expect(section()).toBeUndefined()

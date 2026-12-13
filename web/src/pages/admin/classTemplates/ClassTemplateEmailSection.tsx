@@ -106,11 +106,38 @@ export function sanitizeEmailPhaseModules(
   )
 }
 
-export function ClassTemplateEmailSection({ value, options, delivery, modules, onRemovePhase, onChange }: {
+function repairUnavailablePhaseModules(
+  bindings: EmailDefaults['phase_bindings'],
+  modules: { id: number }[],
+) {
+  const included = new Set(modules.map(module => module.id))
+  const unavailable = (anchor: Phase['start_anchor']) =>
+    isModuleAnchor(anchor) && anchor.module_id != null && !included.has(anchor.module_id)
+  let changed = false
+  const repaired = Object.fromEntries(Object.entries(bindings).map(([key, phase]) => {
+    const clearStart = unavailable(phase.start_anchor)
+    const clearEnd = unavailable(phase.end_anchor)
+    const progress = phase.progress_module_ids?.filter(id => included.has(id))
+    const clearProgress = progress?.length !== phase.progress_module_ids?.length
+    if (!clearStart && !clearEnd && !clearProgress) return [key, phase]
+
+    changed = true
+    return [key, {
+      ...phase,
+      ...(clearStart ? { start_anchor: null } : {}),
+      ...(clearEnd ? { end_anchor: null } : {}),
+      ...(clearProgress ? { progress_module_ids: progress } : {}),
+    }]
+  }))
+  return changed ? repaired : null
+}
+
+export function ClassTemplateEmailSection({ value, options, delivery, modules, modulesReady, onRemovePhase, onChange }: {
   value: EmailDefaults | undefined
   options: EmailOptions
   delivery: Delivery
   modules: { id: number; name: string }[]
+  modulesReady: boolean
   onRemovePhase?: (key: string) => void
   onChange: (value: EmailDefaults) => void
 }) {
@@ -123,6 +150,7 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
   const selected = email.sequence.map(entry => options.templates.find(option => option.id === entry.template_version_id))
   const selfPaced = delivery === 'self_paced'
   const phases = Object.entries(email.phase_bindings)
+  const repairedPhases = selfPaced && modulesReady ? repairUnavailablePhaseModules(email.phase_bindings, modules) : null
   const neededPhases = [...new Set(selected.flatMap(option => option?.trigger.phase_key ? [option.trigger.phase_key] : []))]
   const missingPhases = neededPhases.filter(key => !Object.hasOwn(email.phase_bindings, key))
   const dateBased = selected.filter((option): option is Option => !!option && usesCohortDates(option.trigger))
@@ -240,6 +268,10 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
         {dateBased.map(option => option.name).join(', ')} {dateBased.length === 1 ? 'uses' : 'use'} cohort dates. Choose an email that follows each learner’s start, or review the date on each cohort.
       </p>}
       {phases.length > 0 && <p className="text-sm text-ink-muted">{plural(phases.length, 'phase')} saved for live delivery {phases.length === 1 ? 'stays' : 'stay'} with the template.</p>}
+      {repairedPhases && <div className="space-y-1">
+        <p className="text-sm text-warning-ink">Saved live phases reference modules that this template no longer includes.</p>
+        <Button variant="quiet" onClick={() => change({ phase_bindings: repairedPhases })}>Clear unavailable module selections</Button>
+      </div>}
     </div> : <fieldset className="min-w-0 space-y-3">
       <legend className="text-sm font-bold text-ink">Email phases</legend>
       <p className="text-sm text-ink-secondary">Each cohort’s dates come from its own start, end and module schedule. Calendar dates and sessions are chosen on each cohort.</p>
