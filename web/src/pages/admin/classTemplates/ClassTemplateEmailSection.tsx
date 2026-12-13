@@ -87,7 +87,7 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
   const selfPaced = delivery === 'self_paced'
   const phases = Object.entries(email.phase_bindings)
   const neededPhases = [...new Set(selected.flatMap(option => option?.trigger.phase_key ? [option.trigger.phase_key] : []))]
-  const missingPhases = neededPhases.filter(key => !email.phase_bindings[key])
+  const missingPhases = neededPhases.filter(key => !Object.hasOwn(email.phase_bindings, key))
   const dateBased = selected.filter((option): option is Option => !!option && usesCohortDates(option.trigger))
   const roleKeys = [...new Set([
     ...Object.keys(options.roles), ...Object.keys(email.roles),
@@ -315,7 +315,7 @@ function AnchorField({ name, value, phases, modules, onChange }: {
       {value.relative_to?.startsWith('phase_') && <label className={label}>Reference phase
         <select className={control} value={value.phase_key ?? ''} onChange={event => onChange({ ...value, phase_key: event.target.value || null })}>
           <option value="">Choose a phase</option>
-          {value.phase_key && !phases[value.phase_key] && <option value={value.phase_key}>Phase unavailable</option>}
+          {value.phase_key && !Object.hasOwn(phases, value.phase_key) && <option value={value.phase_key}>Phase unavailable</option>}
           {Object.entries(phases).map(([key, phase]) => <option key={key} value={key}>{phase.label}</option>)}
         </select>
       </label>}

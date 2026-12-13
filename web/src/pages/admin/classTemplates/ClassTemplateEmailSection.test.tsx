@@ -272,3 +272,26 @@ it('clears and disables Email to add when the chosen email is used to replace an
     ['live-kickoff', 'live-kickoff', 12],
   ])
 })
+
+it.each([false, true])('only treats an explicitly saved constructor phase as available (%s)', async saved => {
+  const constructorOptions: EmailOptions = {
+    ...options,
+    templates: options.templates.map(option => option.id === 11
+      ? { ...option, trigger: { ...option.trigger, phase_key: 'constructor' } }
+      : option),
+  }
+  const phaseBindings: NonNullable<Template['defaults']['cohort_email']>['phase_bindings'] = {
+    prework: {
+      label: 'Prework',
+      start_anchor: { kind: 'offset', relative_to: 'phase_start', phase_key: 'constructor', days: 0 },
+    },
+    ...(saved ? { constructor: { label: 'Orientation', start_anchor: { kind: 'cohort_start' as const } } } : {}),
+  }
+  await renderEditor({ ...baseDefaults, cohort_email: { ...stored, phase_bindings: phaseBindings } }, constructorOptions)
+  const email = section()!
+  email.open = true
+
+  expect(email.textContent?.includes('Selected emails also use constructor')).toBe(!saved)
+  const reference = field('Reference phase', email) as HTMLSelectElement
+  expect(reference.selectedOptions[0].textContent).toBe(saved ? 'Orientation' : 'Phase unavailable')
+})
