@@ -332,19 +332,20 @@ export function DraftSetupSummary({ cohortId, cohortName, setup, copiedWithEmail
           )}
         </div>
       )}
-      {setup.email && <div className="space-y-1">
-        <p>
+      {(setup.email || copiedWithEmail) && <div className="space-y-1">
+        {setup.email ? <p>
           <strong className="text-ink">Cohort email</strong> · {setup.email.emails === 1 ? '1 email' : `${setup.email.emails} emails`} from the template, saved as a draft.
           Choose signers and approve the schedule before anything is sent.
-        </p>
+        </p> : <p>
+          <strong className="text-ink">Cohort email</strong> · {setup.source
+            ? 'Review the email defaults saved with the source’s class template.'
+            : 'An ordinary cohort can inherit the school’s default emails.'}
+        </p>}
         {copiedWithEmail && <p>The copied cohort’s own email edits weren’t copied.</p>}
         <RecordLink record={{ type: 'cohort', id: cohortId, tab: 'communication' }} variant="app" touchTarget className="font-semibold">
           Review cohort email
         </RecordLink>
       </div>}
-      {copiedWithEmail && !setup.email && <p>
-        <strong className="text-ink">Cohort email</strong> · No emails were copied. The source cohort’s saved template defaults contain no email sequence, and the copied cohort’s own emails stay with it.
-      </p>}
       {setup.meetings && <p><strong className="text-ink">Meetings</strong> · {setup.meetings.duration_minutes ? `${setup.meetings.duration_minutes} min · ` : ''}{setup.meetings.weeks ? `${setup.meetings.weeks} weeks · ` : ''}Host needed</p>}
       {setup.attendance.attendance_absence_threshold !== undefined &&
         <p><strong className="text-ink">Attendance</strong> · Absence threshold {setup.attendance.attendance_absence_threshold}</p>}

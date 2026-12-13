@@ -412,6 +412,42 @@ it.each([false, true])('restores curriculum-specific selections when switching b
   expect(savedBackOnFirst.cohort_email?.roles).toEqual({ lead_instructor: { label: 'Lead instructor', title: 'Program lead' } })
 })
 
+it('does not restore ordinary phase modules after deleting and reusing the setup key', async () => {
+  const secondCurriculum: CurriculumResponse['curriculum'] = {
+    ...curriculum, id: 2, name: 'Web Dev', modules: [{ ...moduleRow(20, 'Intro', 0), curriculum_id: 2 }],
+  }
+  vi.mocked(api.getCurriculum).mockImplementation(async id => ({
+    data: { curriculum: id === 2 ? secondCurriculum : curriculum }, error: null, status: 200,
+  }))
+  const template: Template = {
+    id: 3, template_key: 'bootcamp', version: 1, name: 'Bootcamp template', curriculum_id: 1,
+    defaults: { ...baseDefaults, phases: [
+      { key: 'orientation', label: 'Original orientation', start: null, end: null, module_ids: [2] },
+      { key: 'live', label: 'Live', start: null, end: null, module_ids: [3] },
+    ] },
+  }
+  await act(async () => root.render(
+    <MemoryRouter>
+      <ClassTemplateEditor template={template} curricula={[curriculum, secondCurriculum]} onClose={vi.fn()} onSaved={vi.fn()} />
+    </MemoryRouter>,
+  ))
+
+  const curriculumSelect = container.querySelector<HTMLSelectElement>('select[required]')!
+  await choose(curriculumSelect, '2')
+  await act(async () => button('Remove phase').click())
+  await act(async () => button('Add phase').click())
+  const phases = [...container.querySelectorAll('fieldset')].filter(el => el.firstElementChild?.textContent === 'Phase')
+  const replacement = phases.at(-1)!
+  await type(field('Label', replacement) as HTMLInputElement, 'New orientation')
+  await type(field('Setup key', replacement) as HTMLInputElement, 'orientation')
+  await choose(curriculumSelect, '1')
+
+  const saved = await save()
+  expect(saved.phases.map(({ key, label, module_ids }) => [key, label, module_ids])).toEqual([
+    ['live', 'Live', [3]], ['orientation', 'New orientation', []],
+  ])
+})
+
 it('does not restore deleted phase module bindings when a phase with the same key is recreated before switching back', async () => {
   const secondCurriculum: CurriculumResponse['curriculum'] = {
     ...curriculum,

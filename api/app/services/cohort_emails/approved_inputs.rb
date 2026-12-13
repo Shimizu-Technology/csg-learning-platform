@@ -57,6 +57,20 @@ module CohortEmails
       PhaseBindingValidator::BOUNDARIES.all? { |boundary| used.include?([ key, boundary ]) }
     end
 
+    def expand_contradictory_boundaries(affected, template:, rules:, changed_only: false)
+      phases = contradictory_phase_keys
+      phases = phases & affected.map(&:first) if changed_only
+      return affected if phases.empty?
+
+      expanded = affected.dup
+      phases.each do |key|
+        next unless contradictory_phase_dates?(key, template:, rules:, strict: template.nil?)
+
+        PhaseBindingValidator::BOUNDARIES.each { |boundary| expanded.add([ key, boundary ]) }
+      end
+      expanded == affected ? affected : phase_validator.propagate_affected_boundaries(expanded)
+    end
+
     def field_names(template, rules)
       texts(template, rules).flat_map { |text| text.scan(TemplateValidator::MERGE_FIELD).flatten }.uniq
     end
@@ -200,6 +214,13 @@ module CohortEmails
     end
 
     private
+
+    def contradictory_phase_keys
+      @contradictory_phase_keys ||= resolve_phases.fetch(:resolved_phases).filter_map do |key, dates|
+        start_date, end_date = dates.values_at(:start_date, :end_date)
+        key if start_date && end_date && end_date < start_date
+      end
+    end
 
     def texts(template, rules)
       [ template.subject, template.body, *enabled_variants(rules).flat_map { |variant| variant.values_at("subject", "body") } ]

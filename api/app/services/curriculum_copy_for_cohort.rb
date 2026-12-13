@@ -944,7 +944,8 @@ class CurriculumCopyForCohort
     affected_progress_phases = Set.new
     before_resolved = before[:before_phase_result].fetch(:resolved_phases)
     after_resolved = after_phase_result.fetch(:resolved_phases)
-    after_errors_by_path = after_phase_result.fetch(:validation_errors).group_by { |e| e[:path] }
+    after_errors_by_path = after_phase_result.fetch(:validation_errors)
+      .reject { |error| error[:code] == "contradictory_dates" }.group_by { |error| error[:path] }
     after_bindings = after_inputs.bindings
 
     (before[:before_bindings].keys | after_bindings.keys).each do |key|
@@ -962,11 +963,6 @@ class CurriculumCopyForCohort
         unresolved_after = before_anchor && after_errors_by_path.key?("phase_bindings.#{key}.#{boundary}")
 
         affected_boundaries.add([ key, boundary ]) if unmapped || date_changed || unresolved_after
-      end
-
-      if after_errors_by_path.fetch("phase_bindings.#{key}.end_anchor", []).any? { |e| e[:code] == "contradictory_dates" }
-        affected_boundaries.add([ key, "start_anchor" ])
-        affected_boundaries.add([ key, "end_anchor" ])
       end
 
       if before_phase.key?("progress_module_ids")
@@ -998,6 +994,7 @@ class CurriculumCopyForCohort
       return [ true, updated, updated != snapshot ]
     end
 
+    affected_boundaries = after_inputs.expand_contradictory_boundaries(affected_boundaries, template:, rules:)
     timing_affected = rules.values_at("trigger", "validity").any? do |rule|
       affected_boundaries.include?(CohortEmails::TimelineDates.phase_dependency(rule))
     end

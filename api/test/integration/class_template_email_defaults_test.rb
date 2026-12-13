@@ -387,6 +387,31 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
     assert_equal "cohort_email_unavailable", response.parsed_body.fetch("code")
   end
 
+  test "switch-off copies never persist email options from plain or email-bearing class templates" do
+    templates = [ create_template(base_defaults), create_template(live_defaults) ]
+    sources = templates.each_with_index.map do |template, index|
+      create_cohort(template, name: "Source #{index}", request_id: "off-source-#{index}").tap { |cohort| cohort.update!(status: :active) }
+    end
+    @setting.update!(features: @setting.features.merge("cohort_emails" => false))
+
+    queries = capture_queries do
+      sources.each_with_index do |source, index|
+        post "/api/v1/cohorts/#{source.id}/clone", params: {
+          name: "Off copy #{index}", client_request_id: "off-draft-#{index}",
+          start_date: (LearningCalendar.today(school_id: @school.id) + 60).iso8601,
+          staff_ids: [], staff_confirmed: true
+        }, headers: auth, as: :json
+        assert_response :created
+        assert_not response.parsed_body.dig("clone", "class_setup").key?("email")
+        copy = Cohort.find(response.parsed_body.dig("clone", "id"))
+        assert_not copy.class_setup_snapshot.fetch("applied_defaults").key?("cohort_email")
+        assert_no_email_rows(copy)
+      end
+    end
+
+    assert_empty queries.grep(/\b(?:INSERT INTO|UPDATE|DELETE FROM) "cohort_email_/), queries.join("\n")
+  end
+
   test "converting a live template with an unresolved phase to self-paced does not block a personal-start-only draft" do
     travel_to Time.utc(2027, 1, 4, 15) do
       unresolved_live = { "live" => { "label" => "Live class", "start_anchor" => nil, "end_anchor" => nil } }

@@ -89,6 +89,17 @@ export function ClassTemplateEditor({ template, curricula, email, onClose, onSav
     release_pattern: mod.schedule_days || '', day_offset: 0, start: null,
   })
   const update = <Key extends keyof Defaults>(key: Key, value: Defaults[Key]) => setDefaults(current => ({ ...current, [key]: value }))
+  function updatePhases(phases: Defaults['phases']) {
+    const keys = new Set(phases.map(phase => phase.key))
+    for (const [id, cached] of savedCurriculumModules.current) {
+      const phaseModuleIds = new Map([...cached.phaseModuleIds].filter(([key]) => keys.has(key)))
+      if (phaseModuleIds.size !== cached.phaseModuleIds.size) {
+        savedCurriculumModules.current.set(id, { ...cached, phaseModuleIds })
+      }
+    }
+    update('phases', phases)
+  }
+
   const duplicateChatLabels = (() => {
     const counts = new Map<string, { label: string; count: number }>()
     for (const row of defaults.chat) {
@@ -245,7 +256,7 @@ export function ClassTemplateEditor({ template, curricula, email, onClose, onSav
                 {row.assigned && <DateBinding label="Module start" empty="Curriculum offset" anchors={anchors.filter(anchor => !anchor.key.startsWith(`module:${row.module_id}:`))} value={row.start} setValue={value => set({ ...row, start: value })} />}
               </div>
             })}
-            <Rows title="Phase" rows={defaults.phases} add={() => ({ key: '', label: '', start: null, end: null, module_ids: [] })} update={value => update('phases', value)}>
+            <Rows title="Phase" rows={defaults.phases} add={() => ({ key: '', label: '', start: null, end: null, module_ids: [] })} update={updatePhases}>
               {(row, set) => <>
                 <KeyLabel row={row} set={set} />
                 <div className="grid gap-3 sm:grid-cols-2">
