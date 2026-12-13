@@ -6,9 +6,9 @@ import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Announcement, NotificationEntry } from '../../types/api'
 
-const mocks = vi.hoisted(() => ({ pushConfig: vi.fn(), confirm: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), updateEmailOptions: vi.fn(), updateEmailPreview: vi.fn(), cohorts: [{ id: 4, name: 'Python' }] as { id: number; name: string; enrolled_count?: number }[], list: vi.fn(), detail: vi.fn(), inbox: vi.fn(), read: vi.fn(), all: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, user: { id: 1, is_staff: false, is_admin: false, role: 'instructor' }, cohort: { selectedCohortId: 4, setSelectedCohort: vi.fn() } }))
+const mocks = vi.hoisted(() => ({ pushConfig: vi.fn(), confirm: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), updateEmailOptions: vi.fn(), updateEmailPreview: vi.fn(), getCohorts: vi.fn(), cohorts: [{ id: 4, name: 'Python' }] as { id: number; name: string; enrolled_count?: number }[], list: vi.fn(), detail: vi.fn(), inbox: vi.fn(), read: vi.fn(), all: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, user: { id: 1, is_staff: false, is_admin: false, role: 'instructor' }, cohort: { selectedCohortId: 4, setSelectedCohort: vi.fn() } }))
 vi.mock('../../components/shared/LazyMarkdownEditor', async () => ({ LazyMarkdownEditor: (await import('../../components/shared/MarkdownEditor')).MarkdownEditor }))
-vi.mock('../../lib/api', () => ({ api: { getPushConfig: mocks.pushConfig, getAnnouncements: mocks.list, getAnnouncement: mocks.detail, getNotifications: mocks.inbox, markNotificationRead: mocks.read, markAllNotificationsRead: mocks.all, getCohorts: async () => ({ data: { cohorts: mocks.cohorts } }), createAnnouncement: mocks.create, updateAnnouncement: mocks.update, archiveAnnouncement: mocks.archive, getCohortUpdateEmail: mocks.updateEmailOptions, previewCohortUpdateEmail: mocks.updateEmailPreview } }))
+vi.mock('../../lib/api', () => ({ api: { getPushConfig: mocks.pushConfig, getAnnouncements: mocks.list, getAnnouncement: mocks.detail, getNotifications: mocks.inbox, markNotificationRead: mocks.read, markAllNotificationsRead: mocks.all, getCohorts: mocks.getCohorts, createAnnouncement: mocks.create, updateAnnouncement: mocks.update, archiveAnnouncement: mocks.archive, getCohortUpdateEmail: mocks.updateEmailOptions, previewCohortUpdateEmail: mocks.updateEmailPreview } }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: mocks.user }) }))
 vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => mocks.cohort }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => mocks.toast }))
@@ -34,6 +34,7 @@ describe('Updates reader', () => {
     mocks.updateEmailPreview.mockResolvedValue({ data: null, error: 'unavailable' })
     mocks.cohort.selectedCohortId = 4
     mocks.cohorts = [{ id: 4, name: 'Python' }]
+    mocks.getCohorts.mockImplementation(async () => ({ data: { cohorts: mocks.cohorts } }))
     mocks.confirm.mockResolvedValue(true)
     mocks.update.mockImplementation(async (id, data) => ({ data: { announcement: { ...announcement, id, ...data } }, error: null }))
     mocks.create.mockResolvedValue({ data: { announcement }, error: null })
@@ -750,6 +751,8 @@ describe('Drafts and edits (U-3.6)', () => {
       scheduled_for: '2099-03-17T10:00:00Z',
     } as unknown as Announcement
 
+    let resolveCohorts!: (value: { data: { cohorts: typeof mocks.cohorts } }) => void
+    mocks.getCohorts.mockImplementationOnce(() => new Promise((resolve) => { resolveCohorts = resolve }))
     let resolveFirst!: (value: { data: { announcement: Announcement }; error: null }) => void
     mocks.detail.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
     mocks.update.mockImplementation(async (id, data) => ({
@@ -763,6 +766,8 @@ describe('Drafts and edits (U-3.6)', () => {
 
     await act(async () => resolveFirst({ data: { announcement: confirmedDraft }, error: null }))
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Title"]')!.value).toBe('Scheduled room update')
+    // The detail response can render while the options request is still waiting on the cohort list.
+    await act(async () => resolveCohorts({ data: { cohorts: mocks.cohorts } }))
     expect(container.querySelector('[data-testid="update-email-option"]')).not.toBeNull()
 
     // Untouched "Save schedule" succeeds without requiring a fresh confirmation.

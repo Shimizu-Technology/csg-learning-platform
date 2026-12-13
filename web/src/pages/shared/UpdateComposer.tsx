@@ -286,7 +286,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
     const problem = audienceProblem() || (!form.body.trim() ? `Write the update before ${action} it.` : !form.title.trim() ? 'Give the update a title.' : '')
       || (scheduling && !form.schedule_date ? 'Choose the day to send it.' : '')
       || (scheduling && !scheduledIso ? `That time doesn't exist in ${schoolTimeDescription()}. Choose another hour.` : '')
-      || (scheduling && scheduleHasPassed(scheduledIso!) ? 'Choose a time later than now.' : '')
+      || (scheduling && !scheduleControlsUnchanged && scheduleHasPassed(scheduledIso!) ? 'Choose a time later than now.' : '')
       || emailChoice.problem
     if (problem) return setError(problem)
     setError('')
@@ -430,6 +430,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
         scheduling={scheduling}
         scheduledFor={scheduledIso}
         persistedScheduledFor={wasScheduled ? editing?.scheduled_for ?? null : null}
+        persistedCohortId={editing ? editing.cohort_id ?? null : undefined}
         status={emailStatus}
         disabled={locked}
         reload={emailReload}

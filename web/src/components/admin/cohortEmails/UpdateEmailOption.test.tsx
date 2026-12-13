@@ -808,8 +808,13 @@ it('preserves exact off-hour and sub-millisecond instants when schedule controls
 
   expect(hourSelect().value).toBe('10')
   expect(host.textContent).not.toContain('Saving will reschedule this update to the hourly time above.')
-  // Untouched Save schedule preserves the exact stored instant without forcing a new confirmation.
-  await act(async () => saveSchedule().click())
+  // The original minute has passed, but this draft is still waiting for the next hourly run.
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2099-03-16T09:40:00+10:00'))
+  try {
+    await act(async () => saveSchedule().click())
+  } finally {
+    clock.mockRestore()
+  }
   expect(mocks.preview).not.toHaveBeenCalled()
   expect(mocks.update).toHaveBeenCalledTimes(1)
   expect(mocks.update.mock.calls[0][1].scheduled_for).toBe('2099-03-16T09:20:00+10:00')

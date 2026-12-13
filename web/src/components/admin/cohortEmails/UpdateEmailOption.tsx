@@ -84,7 +84,7 @@ function timingLabel(sendTime: SendTime | undefined, scheduling: boolean, window
  * needs a fresh confirmation. A scheduled update queues its email when the
  * hourly run posts it, by default in each learner's own time zone.
  */
-export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, scheduledFor = null, persistedScheduledFor, status, disabled, reload = 0, submittedEmail = false, onChange }: {
+export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, scheduledFor = null, persistedScheduledFor, persistedCohortId, status, disabled, reload = 0, submittedEmail = false, onChange }: {
   /** The update's cohort, or null for everyone or staff. */
   cohortId: number | null
   /** The title and body exactly as the save sends them. */
@@ -96,6 +96,8 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   scheduledFor?: string | null
   /** Actual persisted scheduled publication time as loaded from the server, when editing a scheduled draft. */
   persistedScheduledFor?: string | null
+  /** Stored cohort while the current cohort choices are loading. */
+  persistedCohortId?: number | null
   /** The saved update's email state, when it has one. */
   status?: Status
   disabled: boolean
@@ -129,7 +131,7 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   const savedSchedule = persistedScheduledFor !== undefined ? persistedScheduledFor : activeSchedule
   // What the stored confirmation covers: the update, send time, persisted schedule instant, type and signer as loaded.
   const [initialKey] = useState(() => settingsKeyOf(
-    keyOf(cohortId, title, body, stored?.send_time ?? (scheduling ? 'learner_local' : 'school'), savedSchedule),
+    keyOf(persistedCohortId === undefined ? cohortId : persistedCohortId, title, body, stored?.send_time ?? (scheduling ? 'learner_local' : 'school'), savedSchedule),
     status?.category ?? 'required_logistics', status?.signer_role_key ?? '',
   ))
   // A save refused since this loaded: the stored confirmation can't be used as it is.

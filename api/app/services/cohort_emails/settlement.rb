@@ -74,11 +74,13 @@ module CohortEmails
           # attention rows too so a maintenance pass can move to the next row.
           CohortEmailRecipientDelivery.connection.execute("SET LOCAL lock_timeout = '100ms'") if nonblocking
           user = User.lock(share).find_by(id: candidate.recipient_user_id) if candidate.recipient_user_id # L4
-          if user && (nonblocking || candidate.attempt_required_logistics == false)
-            membership = SchoolMembership.lock(share).find_by(school_id: candidate.school_id, user_id: user.id) # L5
-          end
           occurrence = CohortEmailOccurrence.find_by(id: candidate.occurrence_id, school_id:)
           next unless occurrence
+
+          needs_membership = nonblocking ? occurrence.source_kind == UpdateEmail::SOURCE_KIND : candidate.attempt_required_logistics == false
+          if user && needs_membership
+            membership = SchoolMembership.lock(share).find_by(school_id: candidate.school_id, user_id: user.id) # L5
+          end
 
           cohort = Cohort.lock(share).find_by(id: occurrence.cohort_id, school_id:) # L6
           next unless cohort
