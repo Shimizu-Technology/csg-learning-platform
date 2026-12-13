@@ -632,65 +632,69 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
       { "key" => "personal_buy", "template_key" => copy.template_key, "template_version_id" => copy.id, "variant_overrides" => {} }
     ], "omitted_keys" => [] })
 
-    # Before trigger event: awaiting_event still shows trigger_zone and staff-set personal_start_date
-    preview(entry_key: "personal_buy", template_key: nil)
-    assert_response :ok
-    OpenapiContract.validate_request!(request)
-    assert_equal "Start: March 20, 2027", payload.fetch("body")
-    assert_equal "awaiting_event", payload.dig("timing", "status")
-    assert_equal "purchase_fulfillment", payload.dig("timing", "trigger_event")
-    assert_nil payload.dig("timing", "trigger_date")
-    assert_equal "America/Los_Angeles", payload.dig("timing", "trigger_zone")
-    assert_equal "2027-03-20", payload.dig("timing", "personal_start_date")
+    travel_to Time.utc(2027, 3, 11, 5, 5) do
+      # Before trigger event: awaiting_event still shows trigger_zone and staff-set personal_start_date
+      preview(entry_key: "personal_buy", template_key: nil)
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+      assert_equal "Start: March 20, 2027", payload.fetch("body")
+      assert_equal "awaiting_event", payload.dig("timing", "status")
+      assert_equal "purchase_fulfillment", payload.dig("timing", "trigger_event")
+      assert_nil payload.dig("timing", "trigger_date")
+      assert_equal "America/Los_Angeles", payload.dig("timing", "trigger_zone")
+      assert_equal "2027-03-20", payload.dig("timing", "personal_start_date")
 
-    # After purchase_fulfilled on Wednesday 2027-03-10 21:00 LA (2027-03-11 05:00 UTC)
-    event = CohortEmailTriggerEvent.create!(
-      school: @school, cohort: @cohort, recipient_user: @learner,
-      recipient_key: "k1:#{"a" * 64}", source_key: "k1:#{"b" * 64}",
-      kind: "purchase_fulfilled", occurred_at: Time.utc(2027, 3, 11, 5), capture_seq: 1
-    )
-    preview(entry_key: "personal_buy", template_key: nil)
-    assert_response :ok
-    OpenapiContract.validate_request!(request)
-    assert_equal "Start: March 20, 2027", payload.fetch("body")
-    assert_equal "projected", payload.dig("timing", "status")
-    assert_equal "purchase_fulfillment", payload.dig("timing", "trigger_event")
-    assert_equal "2027-03-10", payload.dig("timing", "trigger_date")
-    assert_equal "America/Los_Angeles", payload.dig("timing", "trigger_zone")
-    assert_equal "2027-03-20", payload.dig("timing", "personal_start_date")
-    assert_equal "2027-03-13", payload.dig("timing", "target_date")
-    assert_equal "2027-03-15T16:00:00Z", payload.dig("timing", "send_at")
+      # After purchase_fulfilled on Wednesday 2027-03-10 21:00 LA (2027-03-11 05:00 UTC)
+      event = CohortEmailTriggerEvent.create!(
+        school: @school, cohort: @cohort, recipient_user: @learner,
+        recipient_key: "k1:#{"a" * 64}", source_key: "k1:#{"b" * 64}",
+        kind: "purchase_fulfilled", occurred_at: Time.utc(2027, 3, 11, 5), capture_seq: 1
+      )
+      preview(entry_key: "personal_buy", template_key: nil)
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+      assert_equal "Start: March 20, 2027", payload.fetch("body")
+      assert_equal "projected", payload.dig("timing", "status")
+      assert_equal "purchase_fulfillment", payload.dig("timing", "trigger_event")
+      assert_equal "2027-03-10", payload.dig("timing", "trigger_date")
+      assert_equal "America/Los_Angeles", payload.dig("timing", "trigger_zone")
+      assert_equal "2027-03-20", payload.dig("timing", "personal_start_date")
+      assert_equal "2027-03-13", payload.dig("timing", "target_date")
+      assert_equal "2027-03-15T16:00:00Z", payload.dig("timing", "send_at")
 
-    # Without in-app personal_start_on, {start_date} falls back to the trigger date in the chosen/frozen send zone
-    @enrollment.update!(starts_on: nil)
-    @cohort.update!(learner_pace_weeks: nil)
-    preview(entry_key: "personal_buy", template_key: nil)
-    assert_response :ok
-    OpenapiContract.validate_request!(request)
-    assert_equal "Start: March 10, 2027", payload.fetch("body")
-    assert_equal "2027-03-10", payload.dig("timing", "trigger_date")
-    assert_equal "America/Los_Angeles", payload.dig("timing", "trigger_zone")
-    assert_nil payload.dig("timing", "personal_start_date")
+      # Without in-app personal_start_on, {start_date} falls back to the trigger date in the chosen/frozen send zone
+      @enrollment.update!(starts_on: nil)
+      @cohort.update!(learner_pace_weeks: nil)
+      preview(entry_key: "personal_buy", template_key: nil)
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+      assert_equal "Start: March 10, 2027", payload.fetch("body")
+      assert_equal "2027-03-10", payload.dig("timing", "trigger_date")
+      assert_equal "America/Los_Angeles", payload.dig("timing", "trigger_zone")
+      assert_nil payload.dig("timing", "personal_start_date")
 
-    # Once frozen, editing the learner profile time zone keeps trigger_zone, trigger_date, and {start_date} frozen
-    key_ring = CohortEmails::RecipientKey.new({ current: "test", keys: { test: "f0" * 32 } }.to_json)
-    occurrence = CohortEmailOccurrence.create!(
-      school: @school, cohort: @cohort, source_kind: "event_trigger", source_key: event.source_key,
-      activation_version: 0, template_key: copy.template_key, sequence_entry_key: "personal_buy",
-      occurrence_key: "entry:personal_buy:trigger:#{event.id}", template_version: copy, state: "active",
-      scheduled_at: event.occurred_at,
-      message_snapshot: { "school_time_zone" => @school.time_zone, "rules" => copy.rules, "send_window" => window }
-    )
-    CohortEmailRecipientDelivery.plan_for_recipient!(occurrence:, recipient_user: @learner, learner: true, event:, key_ring:)
-    @learner.update!(time_zone: "Pacific/Guam")
+      # Once frozen, editing the learner profile time zone keeps trigger_zone, trigger_date, and {start_date} frozen
+      key_ring = CohortEmails::RecipientKey.new({ current: "test", keys: { test: "f0" * 32 } }.to_json)
+      occurrence = CohortEmailOccurrence.create!(
+        school: @school, cohort: @cohort, source_kind: "event_trigger", source_key: event.source_key,
+        activation_version: 0, template_key: copy.template_key, sequence_entry_key: "personal_buy",
+        occurrence_key: "entry:personal_buy:trigger:#{event.id}", template_version: copy, state: "active",
+        scheduled_at: event.occurred_at,
+        message_snapshot: { "school_time_zone" => @school.time_zone, "rules" => copy.rules, "send_window" => window }
+      )
+      planned = CohortEmailRecipientDelivery.plan_for_recipient!(occurrence:, recipient_user: @learner, learner: true, event:, key_ring:)
+      assert_equal "planned", planned.state
+      @learner.update!(time_zone: "Pacific/Guam")
 
-    preview(entry_key: "personal_buy", template_key: nil)
-    assert_response :ok
-    OpenapiContract.validate_request!(request)
-    assert_equal "frozen", payload.dig("timing", "status")
-    assert_equal "America/Los_Angeles", payload.dig("timing", "trigger_zone")
-    assert_equal "2027-03-10", payload.dig("timing", "trigger_date")
-    assert_equal "Start: March 10, 2027", payload.fetch("body")
+      preview(entry_key: "personal_buy", template_key: nil)
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+      assert_equal "frozen", payload.dig("timing", "status")
+      assert_equal "America/Los_Angeles", payload.dig("timing", "trigger_zone")
+      assert_equal "2027-03-10", payload.dig("timing", "trigger_date")
+      assert_equal "2027-03-15T16:00:00Z", payload.dig("timing", "send_at")
+      assert_equal "Start: March 10, 2027", payload.fetch("body")
+    end
   end
 
   test "a personal start preview before the event shows the start date as pending while sending still needs the date" do
