@@ -91,11 +91,13 @@ module CohortEmails
 
     # The stored copy. The confirming admin is the occurrence's created_by_id,
     # never the snapshot, so deletion clears them with the column.
-    def snapshot(draft, signer:, school_zone:, send_window:, now:, original_draft_digest: nil)
+    # recipient_local: learners get their copy in their own time zone's send
+    # window (scheduled Update email) rather than the school's.
+    def snapshot(draft, signer:, school_zone:, send_window:, now:, original_draft_digest: nil, recipient_local: false)
       local_date = now.in_time_zone(school_zone).to_date
       rules = TemplateRules.normalize({ "category" => draft.category, "signer_role_key" => draft.signer_role_key,
         "audience" => draft.audience, "trigger" => { "kind" => "manual" }, "fields" => {}, "variants" => [],
-        "recipient_local_send_window" => false })
+        "recipient_local_send_window" => recipient_local })
       copy = { "ad_hoc" => true, "name" => draft.subject.truncate(120), "subject" => draft.subject, "body" => draft.body,
         "rules" => rules, "signer_inputs" => [ signer.except(:issue, :label).deep_stringify_keys ],
         "school_time_zone" => school_zone, "send_window" => send_window, "target_date" => nil,
@@ -148,20 +150,46 @@ module CohortEmails
 
     # Individually addressed deliveries for learners and staff in the audience,
     # each sending at the first hourly tick in the window after now. Pending
-    # learners are left out. Returns the number inserted.
-    def fan_out!(occurrence, cohort:, users:, memberships:, now:, timing: nil, key_ring: RecipientKey.from_env)
+    # learners are left out. When preserve_untimeable is set (scheduled Update
+    # publication), required mail for recipients with no eligible tick before
+    # cutoff stays recoverable in review_required (held for reassignment when
+    # held, otherwise no_eligible_tick with a reapproval item) until an eligible
+    # tick returns or actual cutoff is reached. Returns the number inserted.
+    def fan_out!(occurrence, cohort:, users:, memberships:, now:, timing: nil, key_ring: RecipientKey.from_env, held: false, preserve_untimeable: false)
       snapshot = occurrence.message_snapshot
-      timing ||= send_timing(EnrollmentPolicy.new(snapshot, cohort:, now:), now:)
-      return 0 unless timing
-
       rules = snapshot.fetch("rules")
+      policy = EnrollmentPolicy.new(snapshot, cohort:, now:)
+      recipient_local = timing.nil? && rules["recipient_local_send_window"] == true
+      shared_timing = timing || (send_timing(policy, now:) unless recipient_local)
+      required = rules["category"] == "required_logistics"
+      keep_untimeable = preserve_untimeable && required
+      return 0 if !recipient_local && shared_timing.nil? && !keep_untimeable
+
       learners, staff = recipients(cohort, users:, memberships:, now:, students: rules.dig("audience", "students"),
         staff: rules.dig("audience", "staff"), category: rules["category"])
-      rows = (learners + staff).sort.map do |id|
-        timing.merge(school_id: occurrence.school_id, occurrence_id: occurrence.id, recipient_user_id: id,
-          recipient_key: key_ring.current_for(school_id: occurrence.school_id, user_id: id), state: "planned")
+      by_id = users.index_by(&:id)
+      rows = (learners.map { |id| [ id, true ] } + staff.map { |id| [ id, false ] }).sort.filter_map do |id, learner|
+        user = by_id.fetch(id)
+        row_timing = recipient_local ? policy.timing(user:, learner:, joined_at: now, approved_at: now, catch_up: false) : shared_timing
+        base = { school_id: occurrence.school_id, occurrence_id: occurrence.id, recipient_user_id: id,
+          recipient_key: key_ring.current_for(school_id: occurrence.school_id, user_id: id) }
+        if row_timing
+          row_timing.merge(base).merge(state: "planned", reason_code: nil, settled_at: nil)
+        elsif keep_untimeable && (untimeable = policy.untimeable_timing(user:, learner:, joined_at: now))
+          untimeable.merge(base).merge(state: "review_required", reason_code: (held ? REVIEW : "no_eligible_tick"), settled_at: nil)
+        end
       end
-      CohortEmailRecipientDelivery.insert_all(rows, returning: false) if rows.any?
+      return 0 if rows.empty?
+
+      inserted = CohortEmailRecipientDelivery.insert_all(rows, returning: %w[id state])
+      unless held
+        inserted.rows.each do |delivery_id, state|
+          next unless state == "review_required"
+
+          CohortEmailAttentionItem.create_or_find_open!(cohort:, dedupe_key: "reapproval_required:delivery:#{delivery_id}",
+            reason_code: "reapproval_required", occurrence_id: occurrence.id, recipient_delivery_id: delivery_id, cohort_locked: true)
+        end
+      end
       rows.size
     end
 

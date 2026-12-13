@@ -14,6 +14,7 @@ it('shows the in-progress count and requires review and duplicate-risk confirmat
     id: 9, reason_code: 'required_mail_uncertain', cutoff_at: null, resolved_at: null, resolution_code: null,
     delivery_id: 5, prior_state: 'uncertain', recipient_name: 'Sample Learner', template_name: 'Class access',
     requires_duplicate_ack: true, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: false, announcement_id: null, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'prior-outcome',
+    update_email: null,
   }
   const scheduleReview = {
     ...item, id: 10, reason_code: 'reapproval_required', delivery_id: null, prior_state: null,
@@ -85,6 +86,7 @@ it('keeps the committed pause across a stale read and reports an outside resolut
     id: 9, reason_code: 'required_mail_held', cutoff_at: null, resolved_at: null, resolution_code: null,
     delivery_id: 5, prior_state: 'held', recipient_name: 'Sample Learner', template_name: 'Class access',
     requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: false, announcement_id: null, can_resolve_separately: true, can_record_replacement: false, outcome_version: 'prior-outcome',
+    update_email: null,
   }
   const unpaused = { actionable: true, paused_at: null, items: [item] }
   const paused_at = '2027-03-15T09:00:00Z'
@@ -133,6 +135,7 @@ it('shows the cutoff in the page’s date-time format with the school zone', asy
     id: 11, reason_code: 'required_mail_at_cutoff', cutoff_at: '2027-04-17T05:00:00Z', resolved_at: null, resolution_code: null,
     delivery_id: 6, prior_state: 'expired', recipient_name: 'Sample Learner', template_name: 'Guam welcome',
     requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: false, announcement_id: null, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'v1',
+    update_email: null,
   }
   vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [item] }, error: null })
   const host = document.createElement('div')
@@ -153,6 +156,7 @@ it('routes one-off reassignment alerts to the one-off composer instead of the sc
     id: 12, reason_code: 'signer_needs_reassignment', cutoff_at: '2027-04-20T05:00:00Z', resolved_at: null, resolution_code: null,
     delivery_id: 7, prior_state: 'review_required', recipient_name: 'Sample Learner', template_name: 'Room change',
     requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: true, can_reconfirm_update: false, announcement_id: null, can_resolve_separately: true, can_record_replacement: false, outcome_version: 'v2',
+    update_email: null,
   }
   vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [oneOffAlert] }, error: null })
   const host = document.createElement('div')
@@ -175,6 +179,7 @@ it('routes held Update alerts to the Update editor instead of the schedule or on
     delivery_id: 8, prior_state: 'review_required', recipient_name: 'Sample Learner', template_name: 'Room change',
     requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: true, announcement_id: 42,
     can_resolve_separately: true, can_record_replacement: false, outcome_version: 'v3',
+    update_email: { update_id: 42, school_signed: false },
   }
   vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [updateAlert] }, error: null })
   const host = document.createElement('div')
@@ -188,6 +193,82 @@ it('routes held Update alerts to the Update editor instead of the schedule or on
     expect(host.textContent).not.toContain('Review one-off email')
   } finally {
     await act(async () => root.unmount())
+    vi.restoreAllMocks()
+  }
+})
+
+it('says an update’s held email is confirmed again from the update, and when the school still signs', async () => {
+  const base: components['schemas']['CohortEmailAttentionItem'] = {
+    id: 21, reason_code: 'signer_needs_reassignment', cutoff_at: null, resolved_at: null, resolution_code: null,
+    delivery_id: 5, prior_state: 'review_required', recipient_name: 'Sample Learner', template_name: 'Room change',
+    requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: true, announcement_id: 31,
+    can_resolve_separately: true, can_record_replacement: false, outcome_version: 'v1',
+    update_email: { update_id: 31, school_signed: true },
+  }
+  const items = [
+    base,
+    { ...base, id: 22, announcement_id: 32, update_email: { update_id: 32, school_signed: false } },
+    { ...base, id: 23, can_reapprove: true, can_reconfirm_update: false, announcement_id: null, update_email: null },
+    { ...base, id: 24, can_reconfirm_update: false, resolved_at: '2027-03-15T09:00:00Z', resolution_code: 'reapproved' },
+  ]
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items }, error: null })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={0} />))
+    const [school, role, schedule, closed] = Array.from(host.querySelectorAll('li'))
+    expect(school.querySelector('h3')!.textContent).toBe('Update email needs a current admin')
+    expect(school.textContent).toContain('It still signs as the school. A current admin confirms it again from the update.')
+    expect(school.querySelector('a')!.getAttribute('href')).toBe('/announcements/31?scope=manage&audience=cohort&cohort_id=7&edit=1')
+    expect(school.textContent).not.toContain('Review schedule')
+    expect(role.textContent).toContain('confirming admin or signer for this email needs review')
+    expect(role.querySelector('a')!.textContent).toBe('Review update')
+    expect(schedule.querySelector('h3')!.textContent).toBe('Signer needs reassignment')
+    expect(schedule.querySelector('a')!.textContent).toBe('Review schedule')
+    expect(closed.querySelector('h3')!.textContent).toBe('Update email review')
+    expect(closed.textContent).not.toContain('confirms it again')
+    expect(closed.querySelector('a')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.restoreAllMocks()
+  }
+})
+
+it('explains send window and quiet hours when an update email has no eligible tick, while keeping edit and read-only copy accurate', async () => {
+  const base: components['schemas']['CohortEmailAttentionItem'] = {
+    id: 31, reason_code: 'reapproval_required', cutoff_at: '2027-04-20T05:00:00Z', resolved_at: null, resolution_code: null,
+    delivery_id: 9, prior_state: 'review_required', recipient_name: 'Sample Learner', template_name: 'Room change',
+    requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: true, announcement_id: 42,
+    can_resolve_separately: true, can_record_replacement: false, outcome_version: 'v1',
+    update_email: { update_id: 42, school_signed: false, no_eligible_tick: true },
+  }
+  const items = [
+    base,
+    { ...base, id: 32, announcement_id: 43, update_email: { update_id: 43, school_signed: false, no_eligible_tick: false } },
+    { ...base, id: 33, can_reconfirm_update: false, announcement_id: null, resolved_at: '2027-03-15T09:00:00Z', resolution_code: 'reapproved' },
+  ]
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items }, error: null })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={0} />))
+    const [blocked, edited, closed] = Array.from(host.querySelectorAll('li'))
+    expect(blocked.querySelector('h3')!.textContent).toBe('No send window fits this update email')
+    expect(blocked.textContent).toContain('allowed send window and quiet hours')
+    expect(blocked.textContent).toContain('preview and confirm the email again from the update')
+    expect(blocked.querySelector('a')!.getAttribute('href')).toBe('/announcements/42?scope=manage&audience=cohort&cohort_id=7&edit=1')
+    expect(edited.querySelector('h3')!.textContent).toBe('Update email needs confirming again')
+    expect(edited.textContent).toContain('Review and confirm the current update copy from the update before emailing it.')
+    expect(edited.textContent).not.toContain('quiet hours')
+    expect(closed.querySelector('h3')!.textContent).toBe('Update email review')
+    expect(closed.textContent).not.toContain('quiet hours')
+    expect(closed.querySelector('a')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
     vi.restoreAllMocks()
   }
 })

@@ -13226,6 +13226,22 @@
           },
           "signer_role_key": {
             "type": "string"
+          },
+          "send_time": {
+            "type": "string",
+            "enum": [
+              "learner_local",
+              "school"
+            ],
+            "description": "Defaults to learner_local when scheduled_for is set, or school when posting now."
+          },
+          "scheduled_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "ISO 8601 publication time with an explicit UTC offset when previewing a scheduled Update. Binds the preview digest to that instant and defaults send_time to learner_local."
           }
         },
         "required": [
@@ -13312,6 +13328,14 @@
           "activation_version": {
             "type": "integer"
           },
+          "send_time": {
+            "type": "string",
+            "enum": [
+              "learner_local",
+              "school"
+            ],
+            "description": "The send time this preview's digest covers."
+          },
           "preview_digest": {
             "type": "string"
           }
@@ -13321,12 +13345,13 @@
           "audience",
           "send_window",
           "activation_version",
+          "send_time",
           "preview_digest"
         ]
       },
       "CohortUpdateEmailRequest": {
         "type": "object",
-        "description": "\"Also email\" for a cohort Update, school admins only. `enabled: true` confirms the previewed email (all fields required); posting now then queues one email occasion. `enabled: false` turns it off, and stops unsent email of a posted Update. Omitted keeps a stored confirmation while the title, body, audience and cohort are unchanged.",
+        "description": "\"Also email\" for a cohort Update, school admins only. `enabled: true` confirms the previewed email (all fields required); posting now then queues one email occasion. `enabled: false` turns it off, and stops unsent email of a posted Update. Omitted keeps a stored confirmation while the title, body, audience, cohort and scheduled_for are unchanged. A scheduled Update keeps it until the hourly run posts it and queues the email; changing the schedule, posting a scheduled draft now, or an instructor posting or scheduling requires a fresh confirmation or clears it.",
         "properties": {
           "enabled": {
             "type": "boolean"
@@ -13346,6 +13371,14 @@
           },
           "activation_version": {
             "type": "integer"
+          },
+          "send_time": {
+            "type": "string",
+            "enum": [
+              "learner_local",
+              "school"
+            ],
+            "description": "When each learner's copy goes: the send window in the learner's own time zone, or the school's. Defaults to learner_local for a scheduled Update and school when posting now; must match the preview."
           }
         },
         "required": [
@@ -13376,6 +13409,14 @@
               "string",
               "null"
             ]
+          },
+          "send_time": {
+            "type": "string",
+            "enum": [
+              "learner_local",
+              "school"
+            ],
+            "description": "The confirmed send time (school when none was chosen)."
           },
           "signer_role_key": {
             "type": [
@@ -13434,6 +13475,7 @@
           "consent",
           "category",
           "signer_role_key",
+          "send_time",
           "confirmed_by",
           "confirmed_at",
           "cleared_reason",
@@ -51366,7 +51408,8 @@
           "announcement_id",
           "can_resolve_separately",
           "can_record_replacement",
-          "outcome_version"
+          "outcome_version",
+          "update_email"
         ],
         "properties": {
           "id": {
@@ -51442,6 +51485,31 @@
               "string",
               "null"
             ]
+          },
+          "update_email": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Set when the item is about a cohort Update's email. A current school admin confirms it again from that Update.",
+            "properties": {
+              "update_id": {
+                "type": "integer"
+              },
+              "school_signed": {
+                "type": "boolean",
+                "description": "True when the email signs as the school rather than a staff role."
+              },
+              "no_eligible_tick": {
+                "type": "boolean",
+                "description": "True when the delivery has no eligible send tick before cutoff (for example, blocked by quiet hours or send window)."
+              }
+            },
+            "required": [
+              "update_id",
+              "school_signed"
+            ],
+            "additionalProperties": false
           }
         }
       },

@@ -3,6 +3,7 @@ module CohortEmails
     BACKOFF = [ 5.minutes, 15.minutes, 1.hour, 4.hours ].freeze
     REJECTIONS = [ 400, 401, 403, 422 ].freeze
     CUTOFF_STATES = %w[planned held review_required retryable_uncertain].freeze
+    STALE_TERMINAL_ATTENTION = %w[reapproval_required signer_needs_reassignment required_mail_held].freeze
 
     def initialize(clock: -> { Time.current }, live_clock: clock)
       @clock, @live_clock = clock, live_clock
@@ -30,7 +31,7 @@ module CohortEmails
 
     def expire(candidate)
       Transport.require_committed_transaction!
-      with_delivery(candidate, nonblocking: true) do |delivery, user, _membership, _cohort|
+      with_delivery(candidate, nonblocking: true) do |delivery, user, membership, cohort|
         next false if delivery.scrubbed?
 
         now = @clock.call
@@ -42,6 +43,10 @@ module CohortEmails
         next false unless replay_elapsed || (cutoff_elapsed && (CUTOFF_STATES.include?(delivery.state) || expired_authorization))
 
         delivery.ever_ambiguous ||= delivery.state.in?(%w[authorized retryable_uncertain])
+        if unattempted_update_review_ineligible?(delivery, user, membership, cohort, now)
+          terminal(delivery, now, "skipped", "not_eligible_for_email", excluded: true)
+          next true
+        end
         reason = if delivery.retry_invalidated?
           delivery.reason_code
         elsif replay_elapsed
@@ -69,11 +74,13 @@ module CohortEmails
           # attention rows too so a maintenance pass can move to the next row.
           CohortEmailRecipientDelivery.connection.execute("SET LOCAL lock_timeout = '100ms'") if nonblocking
           user = User.lock(share).find_by(id: candidate.recipient_user_id) if candidate.recipient_user_id # L4
-          if !nonblocking && user && candidate.attempt_required_logistics == false
-            membership = SchoolMembership.lock(share).find_by(school_id: candidate.school_id, user_id: user.id) # L5
-          end
           occurrence = CohortEmailOccurrence.find_by(id: candidate.occurrence_id, school_id:)
           next unless occurrence
+
+          needs_membership = nonblocking ? occurrence.source_kind == UpdateEmail::SOURCE_KIND : candidate.attempt_required_logistics == false
+          if user && needs_membership
+            membership = SchoolMembership.lock(share).find_by(school_id: candidate.school_id, user_id: user.id) # L5
+          end
 
           cohort = Cohort.lock(share).find_by(id: occurrence.cohort_id, school_id:) # L6
           next unless cohort
@@ -319,10 +326,33 @@ module CohortEmails
       !user || DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: user.id)
     end
 
+    def unattempted_update_review_ineligible?(delivery, user, membership, cohort, now)
+      return false unless delivery.state == "review_required" && delivery.first_attempted_at.nil? &&
+        delivery.attempt_number.zero? && !delivery.ever_ambiguous? &&
+        AdHocIntent.occurrence?(delivery.occurrence) && delivery.occurrence.source_kind == UpdateEmail::SOURCE_KIND
+      return false if excluded?(user)
+
+      rules = delivery.occurrence.message_snapshot["rules"]
+      return false unless rules.is_a?(Hash)
+
+      learners, staff = AdHocIntent.recipients(
+        cohort,
+        users: [ user ],
+        memberships: [ membership ].compact,
+        now:,
+        students: rules.dig("audience", "students"),
+        staff: rules.dig("audience", "staff"),
+        category: rules["category"]
+      )
+      !(learners.include?(user.id) || staff.include?(user.id))
+    end
+
     def terminal(delivery, now, state, reason, excluded: false)
       state = "uncertain" if delivery.ever_ambiguous?
       delivery.update!(closed_attributes(now).merge(state:, reason_code: reason))
       return resolve_attention(delivery, now, "no_longer_applicable") if excluded
+
+      resolve_attention(delivery, now, "no_longer_applicable", reasons: STALE_TERMINAL_ATTENTION)
       return if reason == "resolved_separately" || delivery.occurrence.resolved_separately?
       return if delivery.attempt_required_logistics == false || (delivery.first_attempted_at.nil? && !required_by_snapshot?(delivery))
 
@@ -347,9 +377,10 @@ module CohortEmails
         queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil }
     end
 
-    def resolve_attention(delivery, now, resolution)
+    def resolve_attention(delivery, now, resolution, reasons: nil)
       items = CohortEmailAttentionItem.open.where(school_id: delivery.school_id, cohort_id: delivery.occurrence.cohort_id,
         recipient_delivery_id: delivery.id)
+      items = items.where(reason_code: reasons) if reasons
       items.order(:id).lock("FOR NO KEY UPDATE").each do |item|
         item.update!(resolved_at: now, resolution_code: resolution)
       end

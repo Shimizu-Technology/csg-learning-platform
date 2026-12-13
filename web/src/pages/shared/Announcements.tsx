@@ -28,6 +28,7 @@ import { useBackLink } from '../../lib/recordOrigin'
 import type { ReturnContext } from '../../lib/navigationContext'
 import type { Announcement, CohortSummary, PaginationMeta } from '../../types/api'
 import { RecordHeader } from '../../components/shared/RecordHeader'
+import { updateEmailStatusLabel } from '../../components/admin/cohortEmails/UpdateEmailOption'
 import { useInsertedKeys } from '../../lib/motion'
 import { sendsAboutLabel } from '../../lib/scheduledUpdates'
 import { EMPTY_UPDATE_FORM, UpdateComposer, formFromUpdate, useUpdateRequest, type UpdateForm, type UpdateSaveOutcome } from './UpdateComposer'
@@ -189,6 +190,7 @@ function AnnouncementFeed() {
   const [form, setForm] = useState<UpdateForm>(EMPTY_UPDATE_FORM)
   const [editForm, setEditForm] = useState<UpdateForm>(EMPTY_UPDATE_FORM)
   const [editBaseline, setEditBaseline] = useState('')
+  const [editReadyId, setEditReadyId] = useState<number | null>(null)
 
   const resetComposer = () => setForm(EMPTY_UPDATE_FORM)
   // Held here so leaving Manage mid-save can't clear the guard against a second post.
@@ -206,7 +208,9 @@ function AnnouncementFeed() {
   const audienceFilter = audienceFilterFrom(searchParams)
 
   const selected = detail?.id === selectedId ? detail : null
-  const editDirty = editing && Boolean(selected?.can_edit) && JSON.stringify(editForm) !== editBaseline
+  const editingId = editing && selected?.can_edit ? selected.id ?? null : null
+  const editReady = Boolean(editingId && editReadyId === editingId)
+  const editDirty = editReady && JSON.stringify(editForm) !== editBaseline
   const editGuard = useUnsavedChangesGuard({ dirty: editDirty, pathnameOnly: false })
   const contextCohort = cohortFilter === 'all' ? null : cohorts.find((cohort) => String(cohort.id) === cohortFilter) || null
 
@@ -310,12 +314,15 @@ function AnnouncementFeed() {
   }, [selectedId, detailAttempt])
 
   // Opening the editor starts from the update as it is now.
-  const editingId = editing && selected?.can_edit ? selected.id : null
   useEffect(() => {
-    if (!editingId || !selected) return
+    if (!editingId || !selected) {
+      setEditReadyId(null)
+      return
+    }
     const start = formFromUpdate(selected)
     setEditForm(start)
     setEditBaseline(JSON.stringify(start))
+    setEditReadyId(editingId)
     // Only when another update is opened for editing, not on every detail refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingId])
@@ -452,7 +459,7 @@ function AnnouncementFeed() {
 
       {!manageMode && <UpdatesTabs selected="announcements" />}
       {selectedId && <section className="app-surface space-y-4 p-5 sm:p-6" aria-label="Update">
-        {selected ? (editing && selected.can_edit ? <>
+        {selected ? (editing && selected.can_edit ? (editReady ? <>
           <Link to={back.to} state={location.state} className="inline-flex min-h-11 items-center gap-2 font-semibold text-ink" onClick={(event) => { event.preventDefault(); setEditing(false) }}><ChevronLeft size={18} />Back to the update</Link>
           <UpdateComposer
             schoolName={schoolName}
@@ -466,7 +473,7 @@ function AnnouncementFeed() {
             onSaved={handleEditSaved}
             onCancel={() => setEditing(false)}
           />
-        </> : <>
+        </> : <p role="status">Loading update…</p>) : <>
           <RecordHeader
             back={back}
             breadcrumb={[{ label: 'Updates', to: fallback.returnTo }, { label: selected.title }]}
@@ -488,6 +495,9 @@ function AnnouncementFeed() {
               <p><strong><ViewerTimeText value={sendsAboutLabel(selected.scheduled_for!, selected.schedule_time_zone)} />.</strong> Scheduled updates go out with the hourly run, not to the minute. Until then only you and admins can see it, and nobody is notified.</p>
             </div>
           ) : selected.status === 'draft' && <p className="text-sm text-ink-secondary">Only you and admins can see this draft. Nobody is notified until you post it.</p>}
+          {isScheduled(selected) && selected.cohort_email && selected.cohort_email.state !== 'off' && (
+            <p className="text-sm text-ink-secondary">{updateEmailStatusLabel(selected.cohort_email)}</p>
+          )}
           {selected.read_summary && (
             <p className="flex items-center gap-2 text-sm text-ink-secondary" data-testid="read-summary">
               <Eye className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
@@ -618,6 +628,9 @@ function AnnouncementFeed() {
                   </div>
                 )}
               </div>
+              {manageMode && isScheduled(announcement) && announcement.cohort_email && announcement.cohort_email.state !== 'off' && (
+                <p className="mt-2 text-sm text-ink-secondary">{updateEmailStatusLabel(announcement.cohort_email)}</p>
+              )}
               {announcement.body && <p className="mt-2 line-clamp-2 whitespace-pre-wrap text-sm leading-6 text-ink-secondary [overflow-wrap:anywhere]">{markdownExcerpt(announcement.body)}</p>}
             </article>
           )

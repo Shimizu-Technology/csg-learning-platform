@@ -20,6 +20,35 @@ const reasons: Record<string, string> = {
   required_mail_at_cutoff: 'Required email reached cutoff',
 }
 
+/**
+ * An update's email is confirmed again from the update, not the schedule.
+ * When it signs as the school, nobody needs reassigning: only the admin who
+ * confirmed it lost the authority to send it.
+ */
+function updateEmailCopy(item: Item, actionable: boolean) {
+  const update = item.update_email
+  if (!update || !['signer_needs_reassignment', 'reapproval_required'].includes(item.reason_code)) return null
+  if (!actionable || !item.can_reconfirm_update) return { heading: 'Update email review', detail: '' }
+  if (item.reason_code === 'signer_needs_reassignment') {
+    return {
+      heading: 'Update email needs a current admin',
+      detail: update.school_signed
+        ? 'The confirming admin or school signature needs review. It still signs as the school. A current admin confirms it again from the update.'
+        : 'The confirming admin or signer for this email needs review. A current admin confirms it again from the update, as the school or as one of their own roles.',
+    }
+  }
+  if (item.reason_code === 'reapproval_required') {
+    if (update.no_eligible_tick) {
+      return {
+        heading: 'No send window fits this update email',
+        detail: 'Check the cohort’s allowed send window and quiet hours so a send time fits before cutoff, then preview and confirm the email again from the update.',
+      }
+    }
+    return { heading: 'Update email needs confirming again', detail: 'Review and confirm the current update copy from the update before emailing it.' }
+  }
+  return null
+}
+
 const outcomes: Record<string, string> = {
   failed: 'The send failed.',
   expired: 'The send expired.',
@@ -161,9 +190,10 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
       {!data && !error && <p role="status" className="text-sm text-ink-muted">Loading cohort email attention…</p>}
       {data?.items.length === 0 && <p className="text-sm text-ink-muted">No email issues to review.</p>}
       {!!data?.items.length && <ul className="space-y-3">
-        {data.items.map((item) => (
+        {data.items.map((item) => { const updateCopy = updateEmailCopy(item, data.actionable); return (
           <li key={item.id} className="space-y-3 rounded-xl border border-line p-4 text-sm">
-            <h3 className="font-semibold text-ink">{reasons[item.reason_code] || 'Cohort email needs review'}</h3>
+            <h3 className="font-semibold text-ink">{updateCopy?.heading || reasons[item.reason_code] || 'Cohort email needs review'}</h3>
+            {updateCopy?.detail && <p className="text-ink-secondary">{updateCopy.detail}</p>}
             {(item.template_name || item.recipient_name) && <p className="break-words text-ink-secondary">
               {[item.template_name, item.recipient_name].filter(Boolean).join(' · ')}
             </p>}
@@ -204,7 +234,7 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
               </div>
             </div>}
           </li>
-        ))}
+        ) })}
       </ul>}
     </section>
   )

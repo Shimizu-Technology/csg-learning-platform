@@ -6,9 +6,9 @@ import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Announcement, NotificationEntry } from '../../types/api'
 
-const mocks = vi.hoisted(() => ({ pushConfig: vi.fn(), confirm: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), cohorts: [{ id: 4, name: 'Python' }] as { id: number; name: string; enrolled_count?: number }[], list: vi.fn(), detail: vi.fn(), inbox: vi.fn(), read: vi.fn(), all: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, user: { id: 1, is_staff: false, role: 'instructor' }, cohort: { selectedCohortId: 4, setSelectedCohort: vi.fn() } }))
+const mocks = vi.hoisted(() => ({ pushConfig: vi.fn(), confirm: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), updateEmailOptions: vi.fn(), updateEmailPreview: vi.fn(), getCohorts: vi.fn(), cohorts: [{ id: 4, name: 'Python' }] as { id: number; name: string; enrolled_count?: number }[], list: vi.fn(), detail: vi.fn(), inbox: vi.fn(), read: vi.fn(), all: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, user: { id: 1, is_staff: false, is_admin: false, role: 'instructor' }, cohort: { selectedCohortId: 4, setSelectedCohort: vi.fn() } }))
 vi.mock('../../components/shared/LazyMarkdownEditor', async () => ({ LazyMarkdownEditor: (await import('../../components/shared/MarkdownEditor')).MarkdownEditor }))
-vi.mock('../../lib/api', () => ({ api: { getPushConfig: mocks.pushConfig, getAnnouncements: mocks.list, getAnnouncement: mocks.detail, getNotifications: mocks.inbox, markNotificationRead: mocks.read, markAllNotificationsRead: mocks.all, getCohorts: async () => ({ data: { cohorts: mocks.cohorts } }), createAnnouncement: mocks.create, updateAnnouncement: mocks.update, archiveAnnouncement: mocks.archive } }))
+vi.mock('../../lib/api', () => ({ api: { getPushConfig: mocks.pushConfig, getAnnouncements: mocks.list, getAnnouncement: mocks.detail, getNotifications: mocks.inbox, markNotificationRead: mocks.read, markAllNotificationsRead: mocks.all, getCohorts: mocks.getCohorts, createAnnouncement: mocks.create, updateAnnouncement: mocks.update, archiveAnnouncement: mocks.archive, getCohortUpdateEmail: mocks.updateEmailOptions, previewCohortUpdateEmail: mocks.updateEmailPreview } }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: mocks.user }) }))
 vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => mocks.cohort }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => mocks.toast }))
@@ -29,8 +29,12 @@ describe('Updates reader', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.user.is_staff = false
+    mocks.user.is_admin = false
+    mocks.updateEmailOptions.mockResolvedValue({ data: null, error: 'unavailable', errorCode: 'cohort_email_unavailable' })
+    mocks.updateEmailPreview.mockResolvedValue({ data: null, error: 'unavailable' })
     mocks.cohort.selectedCohortId = 4
     mocks.cohorts = [{ id: 4, name: 'Python' }]
+    mocks.getCohorts.mockImplementation(async () => ({ data: { cohorts: mocks.cohorts } }))
     mocks.confirm.mockResolvedValue(true)
     mocks.update.mockImplementation(async (id, data) => ({ data: { announcement: { ...announcement, id, ...data } }, error: null }))
     mocks.create.mockResolvedValue({ data: { announcement }, error: null })
@@ -696,5 +700,108 @@ describe('Drafts and edits (U-3.6)', () => {
     const search = new URLSearchParams(container.querySelector('output')!.textContent!.split('?')[1])
     expect([search.get('status'), search.get('audience'), search.get('cohort_id')]).toEqual(['draft', 'cohort', '5'])
     expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'draft', audience: 'cohort', cohort_id: 5 }))
+  })
+
+  it('initializes editForm from an async cold edit=1 fetch before mounting UpdateEmailOption so untouched save keeps confirmation', async () => {
+    mocks.user.is_staff = true
+    mocks.user.is_admin = true
+    mocks.cohorts = [{ id: 5, name: 'Fall Python', enrolled_count: 10 }]
+    mocks.updateEmailOptions.mockResolvedValue({
+      data: {
+        activation_version: 2,
+        archived: false,
+        signers: [{ role_key: 'school', label: 'School', name: 'Demo School', title: '' }],
+        audience: { students: 10 },
+        send_window: { weekdays: ['monday'], start_minute: 540, end_minute: 1020 },
+        validity_days: 7,
+      },
+      error: null,
+    })
+    const confirmedDraft = {
+      id: 42,
+      title: 'Scheduled room update',
+      body: 'Class meets in room 4.',
+      audience: 'cohort',
+      cohort_id: 5,
+      cohort_name: 'Fall Python',
+      status: 'draft',
+      pinned: false,
+      can_edit: true,
+      scheduled_for: '2099-03-16T09:00:00Z',
+      schedule_time_zone: 'UTC',
+      scheduled_send_push: true,
+      updated_at: '2099-03-15T00:00:00Z',
+      cohort_email: {
+        state: 'confirmed',
+        consent: true,
+        category: 'required_logistics',
+        signer_role_key: 'school',
+        send_time: 'learner_local',
+        confirmed_by: 'Admin User',
+        confirmed_at: '2099-03-15T00:00:00Z',
+        cleared_reason: null,
+        counts: null,
+      },
+    } as unknown as Announcement
+    const secondDraft = {
+      ...confirmedDraft,
+      id: 43,
+      title: 'Second scheduled update',
+      body: 'Lab moves to room 9.',
+      scheduled_for: '2099-03-17T10:00:00Z',
+    } as unknown as Announcement
+
+    let resolveCohorts!: (value: { data: { cohorts: typeof mocks.cohorts } }) => void
+    mocks.getCohorts.mockImplementationOnce(() => new Promise((resolve) => { resolveCohorts = resolve }))
+    let resolveFirst!: (value: { data: { announcement: Announcement }; error: null }) => void
+    mocks.detail.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
+    mocks.update.mockImplementation(async (id, data) => ({
+      data: { announcement: { ...(id === 43 ? secondDraft : confirmedDraft), ...data } as Announcement },
+      error: null,
+    }))
+
+    await mount('/announcements/42?scope=manage&edit=1')
+    // Editor is not mounted before the detail record arrives.
+    expect(container.querySelector('[data-testid="update-email-option"]')).toBeNull()
+
+    await act(async () => resolveFirst({ data: { announcement: confirmedDraft }, error: null }))
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Title"]')!.value).toBe('Scheduled room update')
+    // The detail response can render while the options request is still waiting on the cohort list.
+    await act(async () => resolveCohorts({ data: { cohorts: mocks.cohorts } }))
+    expect(container.querySelector('[data-testid="update-email-option"]')).not.toBeNull()
+
+    // Untouched "Save schedule" succeeds without requiring a fresh confirmation.
+    await act(async () => button('Save schedule')!.click())
+    expect(mocks.updateEmailPreview).not.toHaveBeenCalled()
+    expect(mocks.update).toHaveBeenCalledTimes(1)
+    expect(mocks.update.mock.calls[0][0]).toBe(42)
+    expect(mocks.update.mock.calls[0][1].cohort_email).toBeUndefined()
+    expect(mocks.update.mock.calls[0][1].scheduled_for).toBe('2099-03-16T09:00:00Z')
+
+    // Re-open edit and make a real user edit: now requires fresh confirmation.
+    mocks.update.mockClear()
+    await act(async () => button('Edit or reschedule')!.click())
+    await type('input[aria-label="Title"]', 'Changed scheduled title')
+    await act(async () => button('Save schedule')!.click())
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Preview and confirm the email')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Title"]')!.value).toBe('Changed scheduled title')
+
+    // Transitioning to a different record initializes its baseline cleanly.
+    mocks.detail.mockResolvedValueOnce({ data: { announcement: secondDraft }, error: null })
+    await act(async () => root.render(
+      <MemoryRouter key="record-43" initialEntries={['/announcements/43?scope=manage&edit=1']}>
+        <Location />
+        <Routes>
+          <Route path="/announcements/:id?" element={<Announcements />} />
+          <Route path="*" element={<p>Destination</p>} />
+        </Routes>
+      </MemoryRouter>,
+    ))
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Title"]')!.value).toBe('Second scheduled update')
+    await act(async () => button('Save schedule')!.click())
+    expect(mocks.update).toHaveBeenCalledTimes(1)
+    expect(mocks.update.mock.calls[0][0]).toBe(43)
+    expect(mocks.update.mock.calls[0][1].cohort_email).toBeUndefined()
   })
 })
