@@ -28,7 +28,8 @@ module Api
 
       def preview
         render json: service.preview(params[:cohort_id], { title: params[:title], body: params[:body],
-          category: params[:category], signer_role_key: params[:signer_role_key], send_time: params[:send_time] })
+          category: params[:category], signer_role_key: params[:signer_role_key], send_time: params[:send_time],
+          scheduled_for: params[:scheduled_for] })
       end
 
       private

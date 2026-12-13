@@ -185,7 +185,8 @@ class ScheduledAnnouncementPublisher
 
       if update_email
         raise EmailLocksStale unless update_email.covers?(announcement)
-      elsif CohortEmails::UpdateEmail.publication_candidate?(announcement.cohort_email_options) &&
+      elsif CohortEmails::UpdateEmail.storage_ready? &&
+          CohortEmails::UpdateEmail.publication_candidate?(announcement.cohort_email_options) &&
           CohortEmails::UpdateEmail.enabled_for?(email_context(announcement))
         raise CohortEmails::UpdateEmail::Retry
       end
@@ -237,6 +238,8 @@ class ScheduledAnnouncementPublisher
   # The email locks, before the update's own row lock (L1-L6). Returns nil
   # when there's nothing to lock.
   def email_locks!(id, now)
+    return unless CohortEmails::UpdateEmail.storage_ready?
+
     announcement = Announcement.available_to_delivery.find_by(id: id)
     return unless announcement&.scheduled? && CohortEmails::UpdateEmail.publication_candidate?(announcement.cohort_email_options)
 

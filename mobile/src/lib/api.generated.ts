@@ -13695,10 +13695,15 @@ export interface components {
             category: "required_logistics" | "optional";
             signer_role_key: string;
             /**
-             * @description Defaults to school.
+             * @description Defaults to learner_local when scheduled_for is set, or school when posting now.
              * @enum {string}
              */
             send_time?: "learner_local" | "school";
+            /**
+             * Format: date-time
+             * @description ISO 8601 publication time with an explicit UTC offset when previewing a scheduled Update. Binds the preview digest to that instant and defaults send_time to learner_local.
+             */
+            scheduled_for?: string | null;
         };
         CohortUpdateEmailPreview: {
             preview: {
@@ -13728,7 +13733,7 @@ export interface components {
             send_time: "learner_local" | "school";
             preview_digest: string;
         };
-        /** @description "Also email" for a cohort Update, school admins only. `enabled: true` confirms the previewed email (all fields required); posting now then queues one email occasion. `enabled: false` turns it off, and stops unsent email of a posted Update. Omitted keeps a stored confirmation while the title, body, audience and cohort are unchanged. A scheduled Update keeps it until the hourly run posts it and queues the email; an instructor posting or scheduling clears it. */
+        /** @description "Also email" for a cohort Update, school admins only. `enabled: true` confirms the previewed email (all fields required); posting now then queues one email occasion. `enabled: false` turns it off, and stops unsent email of a posted Update. Omitted keeps a stored confirmation while the title, body, audience, cohort and scheduled_for are unchanged. A scheduled Update keeps it until the hourly run posts it and queues the email; changing the schedule, posting a scheduled draft now, or an instructor posting or scheduling requires a fresh confirmation or clears it. */
         CohortUpdateEmailRequest: {
             enabled: boolean;
             /** @enum {string} */
@@ -13737,7 +13742,7 @@ export interface components {
             preview_digest?: string;
             activation_version?: number;
             /**
-             * @description When each learner's copy goes: the send window in the learner's own time zone, or the school's. Defaults to school; must match the preview.
+             * @description When each learner's copy goes: the send window in the learner's own time zone, or the school's. Defaults to learner_local for a scheduled Update and school when posting now; must match the preview.
              * @enum {string}
              */
             send_time?: "learner_local" | "school";

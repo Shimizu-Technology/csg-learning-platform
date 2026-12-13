@@ -114,30 +114,39 @@ it('hides for everyone and staff Updates', async () => {
 })
 
 it('while scheduling, sends in each learner’s time zone by default and offers the school’s', async () => {
-  mocks.preview.mockImplementation(async (_id, draft) => ({ data: { ...preview, send_time: draft.send_time ?? 'school', preview_digest: `digest-${draft.send_time}` } }))
-  await render({ scheduling: true })
+  const scheduledFor = '2099-03-16T09:00:00Z'
+  mocks.preview.mockImplementation(async (_id, draft) => ({
+    data: { ...preview, send_time: draft.send_time ?? (draft.scheduled_for ? 'learner_local' : 'school'), preview_digest: `digest-${draft.send_time ?? 'default'}-${draft.scheduled_for ?? 'now'}` },
+  }))
+  await render({ scheduling: true, scheduledFor })
   await act(async () => checkbox().click())
   const timing = () => host.querySelectorAll('select')[2] as HTMLSelectElement
   expect(timing().value).toBe('learner_local')
   expect(Array.from(timing().options).map((option) => option.textContent)).toEqual(['In each learner’s time zone', 'In the school’s time zone'])
   await act(async () => button('Preview email')!.click())
-  expect(mocks.preview).toHaveBeenLastCalledWith(9, expect.objectContaining({ send_time: 'learner_local' }), expect.anything())
+  expect(mocks.preview).toHaveBeenLastCalledWith(9, expect.objectContaining({ send_time: 'learner_local', scheduled_for: scheduledFor }), expect.anything())
   expect(host.textContent).toContain('after the update posts, Mon, Tue, 9:00 AM–12:00 PM in their own time zone')
   await act(async () => button('Confirm email')!.click())
-  expect(choice.request).toEqual({ enabled: true, category: 'required_logistics', signer_role_key: 'school', preview_digest: 'digest-learner_local', activation_version: 3, send_time: 'learner_local' })
+  expect(choice.request).toEqual({
+    enabled: true, category: 'required_logistics', signer_role_key: 'school',
+    preview_digest: `digest-learner_local-${scheduledFor}`, activation_version: 3, send_time: 'learner_local',
+  })
   expect(host.textContent).toContain('Email confirmed. It’s queued when the update posts.')
 
-  // Choosing the school's time zone asks for a new preview.
+  // Choosing the school's time zone asks for a new preview and explicitly carries send_time: 'school'.
   await act(async () => {
     timing().value = 'school'
     timing().dispatchEvent(new Event('change', { bubbles: true }))
   })
   expect(choice.problem).toBe('Preview and confirm the email, or turn off “Also email”.')
   await act(async () => button('Preview email')!.click())
-  expect(mocks.preview).toHaveBeenLastCalledWith(9, expect.objectContaining({ send_time: 'school' }), expect.anything())
+  expect(mocks.preview).toHaveBeenLastCalledWith(9, expect.objectContaining({ send_time: 'school', scheduled_for: scheduledFor }), expect.anything())
   expect(host.textContent).toContain('in the school’s time zone')
   await act(async () => button('Confirm email')!.click())
-  expect(choice.request).toEqual({ enabled: true, category: 'required_logistics', signer_role_key: 'school', preview_digest: 'digest-school', activation_version: 3 })
+  expect(choice.request).toEqual({
+    enabled: true, category: 'required_logistics', signer_role_key: 'school',
+    preview_digest: `digest-school-${scheduledFor}`, activation_version: 3, send_time: 'school',
+  })
 })
 
 it('asks a current admin to confirm again when the confirming admin lost authority before the update posted', async () => {
@@ -681,18 +690,91 @@ it('reconciles a changed send_time on a replayed scheduled draft create', async 
   await act(async () => button('Confirm email')!.click())
   await act(async () => schedule().click())
   expect(mocks.update).toHaveBeenCalledTimes(1)
-  expect(mocks.update.mock.calls[0][1]).toMatchObject({ cohort_email: { enabled: true, preview_digest: 'digest-school' } })
+  expect(mocks.update.mock.calls[0][1]).toMatchObject({ cohort_email: { enabled: true, send_time: 'school', preview_digest: 'digest-school' } })
   expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 91, cohort_email: savedSchool }), 'scheduled')
 })
 
-it('asks to confirm a scheduled update’s stored email again when its send time or type of email changes', async () => {
-  await render({ scheduling: true, status: status({ send_time: 'learner_local' }) })
+it('asks to confirm a scheduled update’s stored email again when its send time, schedule instant, or type of email changes, and when switching to Post now', async () => {
+  await render({ scheduling: true, scheduledFor: '2099-03-16T09:00:00Z', status: status({ send_time: 'school' }) })
   expect(choice).toEqual({ request: undefined, problem: '' })
-  await choose('Send each copy', 'school')
+
+  // Equivalent timestamp in another offset keeps the stored confirmation.
+  await render({ scheduling: true, scheduledFor: '2099-03-16T19:00:00+10:00', status: status({ send_time: 'school' }) })
+  expect(choice).toEqual({ request: undefined, problem: '' })
+
+  // Changing the scheduled instant requires a fresh confirmation.
+  await render({ scheduling: true, scheduledFor: '2099-03-16T10:00:00Z', status: status({ send_time: 'school' }) })
   expect(choice).toEqual({ request: undefined, problem: 'Preview and confirm the email, or turn off “Also email”.' })
+
+  // Returning to the original instant restores the stored confirmation.
+  await render({ scheduling: true, scheduledFor: '2099-03-16T09:00:00Z', status: status({ send_time: 'school' }) })
+  expect(choice).toEqual({ request: undefined, problem: '' })
+
+  // Switching from confirmed scheduled school-time to Post now requires a fresh confirmation.
+  await render({ scheduling: false, scheduledFor: null, status: status({ send_time: 'school' }) })
+  expect(choice).toEqual({ request: undefined, problem: 'Preview and confirm the email, or turn off “Also email”.' })
+
+  // Returning to scheduled, changing send_time or category also requires fresh confirmation.
+  await render({ scheduling: true, scheduledFor: '2099-03-16T09:00:00Z', status: status({ send_time: 'school' }) })
+  expect(choice).toEqual({ request: undefined, problem: '' })
   await choose('Send each copy', 'learner_local')
+  expect(choice).toEqual({ request: undefined, problem: 'Preview and confirm the email, or turn off “Also email”.' })
+  await choose('Send each copy', 'school')
   expect(choice).toEqual({ request: undefined, problem: '' })
   await choose('Type of email', 'optional')
   expect(choice.request).toBeUndefined()
   expect(choice.problem).toBe('Preview and confirm the email, or turn off “Also email”.')
+})
+
+it('reconciles a rescheduled create replay with the new time-bound email confirmation', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  const onSaved = vi.fn()
+  const savedLocal = status({ state: 'confirmed', consent: true, send_time: 'learner_local' })
+  mocks.preview.mockImplementation(async (_id, draft) => ({
+    data: { ...preview, send_time: draft.send_time ?? 'learner_local', preview_digest: `digest-${draft.scheduled_for}` },
+  }))
+  mocks.create
+    .mockRejectedValueOnce(new Error('Network error'))
+    .mockResolvedValueOnce({
+      data: { announcement: { id: 92, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'draft', scheduled_for: '2099-03-16T09:00:00+10:00', scheduled_send_push: true, cohort_email: savedLocal } as unknown as Announcement },
+      error: null,
+    })
+  mocks.update.mockResolvedValueOnce({
+    data: { announcement: { id: 92, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'draft', scheduled_for: '2099-03-16T10:00:00+10:00', scheduled_send_push: true, cohort_email: savedLocal } as unknown as Announcement },
+    error: null,
+  })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9',
+      when: 'schedule', schedule_date: '2099-03-16', schedule_hour: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={onSaved} />
+  }
+  await act(async () => root.render(<Harness />))
+  const schedule = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Schedule update')!
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+
+  await act(async () => emailBox().click())
+  await act(async () => button('Preview email')!.click())
+  const firstScheduledFor = mocks.preview.mock.calls.at(-1)![1].scheduled_for
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => schedule().click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Network error')
+
+  // Change hour to 10:00, re-preview and re-confirm, then retry: replay reconciles with the new time-bound confirmation.
+  const hourSelect = Array.from(host.querySelectorAll('label')).find((label) => label.textContent?.startsWith('Time ('))!.querySelector('select')!
+  await act(async () => {
+    hourSelect.value = '10'
+    hourSelect.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => button('Preview email')!.click())
+  const newScheduledFor = mocks.preview.mock.calls.at(-1)![1].scheduled_for
+  expect(newScheduledFor).not.toBe(firstScheduledFor)
+  expect(Date.parse(newScheduledFor) - Date.parse(firstScheduledFor)).toBe(3_600_000)
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => schedule().click())
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.update.mock.calls[0][1]).toMatchObject({
+    scheduled_for: newScheduledFor,
+    cohort_email: { enabled: true, preview_digest: `digest-${newScheduledFor}`, send_time: 'learner_local' },
+  })
+  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 92 }), 'scheduled')
 })

@@ -56,6 +56,24 @@ module CohortEmails
       result
     end
 
+    # Frozen zone and cutoff metadata for a recipient whose allowed window has
+    # no eligible hourly tick before cutoff. Never produces a dispatchable tick.
+    def untimeable_timing(user:, learner:, joined_at:)
+      cutoff = cutoff_at
+      return if cutoff && [ @now, joined_at ].compact.max >= cutoff
+
+      recipient_local = learner && @entry.dig("rules", "recipient_local_send_window")
+      profile_zone = @window.profile_zone(user.time_zone) if recipient_local
+      zone = profile_zone || @window.school_zone
+      offset_days = @entry.dig("rules", "trigger", "offset_days") || 0
+      result = @window.plan(target: nil, cutoff: @cutoff, zone:, event_at: joined_at, offset_days:)
+      return unless result
+
+      result.fetch(:dispatch_timing).merge!("school_fallback" => !!(recipient_local && !profile_zone),
+        "school_zone" => @window.school_zone.identifier)
+      result.merge(next_eligible_at: nil)
+    end
+
     private
 
     def target_for_catch_up?

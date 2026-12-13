@@ -59,7 +59,14 @@ export function updateEmailStatusLabel(status: Status) {
   }
 }
 
-const keyOf = (cohortId: number | null, title: string, body: string, sendTime: SendTime) => JSON.stringify([cohortId, title, body, sendTime])
+function scheduleInstant(value: string | null | undefined) {
+  if (!value) return null
+  const parsed = Date.parse(value)
+  return Number.isNaN(parsed) ? value : parsed
+}
+
+const keyOf = (cohortId: number | null, title: string, body: string, sendTime: SendTime, scheduledFor: string | null | undefined) =>
+  JSON.stringify([cohortId, title, body, sendTime, scheduleInstant(scheduledFor)])
 
 /** Everything a confirmation covers: the words, the cohort, the send time, the type of email and the signer. */
 const settingsKeyOf = (key: string, category: string, signer: string) => JSON.stringify([key, category, signer])
@@ -82,7 +89,7 @@ function timingLabel(sendTime: SendTime | undefined, scheduling: boolean, window
  * needs a fresh confirmation. A scheduled update queues its email when the
  * hourly run posts it, by default in each learner's own time zone.
  */
-export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, status, disabled, reload = 0, submittedEmail = false, onChange }: {
+export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, scheduledFor = null, status, disabled, reload = 0, submittedEmail = false, onChange }: {
   /** The update's cohort, or null for everyone or staff. */
   cohortId: number | null
   /** The title and body exactly as the save sends them. */
@@ -90,6 +97,8 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   body: string
   posted: boolean
   scheduling: boolean
+  /** ISO 8601 scheduled publication time while scheduling, or null. */
+  scheduledFor?: string | null
   /** The saved update's email state, when it has one. */
   status?: Status
   disabled: boolean
@@ -119,13 +128,16 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
   const previewRequest = useRef<AbortController | null>(null)
-  // What the stored confirmation covers: the update, send time, type and signer as loaded.
-  const [initialKey] = useState(() => settingsKeyOf(keyOf(cohortId, title, body, stored?.send_time ?? 'school'),
-    status?.category ?? 'required_logistics', status?.signer_role_key ?? ''))
+  const activeSchedule = scheduling ? scheduledFor : null
+  // What the stored confirmation covers: the update, send time, schedule instant, type and signer as loaded.
+  const [initialKey] = useState(() => settingsKeyOf(
+    keyOf(cohortId, title, body, stored?.send_time ?? (scheduling ? 'learner_local' : 'school'), activeSchedule),
+    status?.category ?? 'required_logistics', status?.signer_role_key ?? '',
+  ))
   // A save refused since this loaded: the stored confirmation can't be used as it is.
   const [initialReload] = useState(reload)
   const refused = reload !== initialReload
-  const key = settingsKeyOf(keyOf(cohortId, title, body, sendTime), category, signer)
+  const key = settingsKeyOf(keyOf(cohortId, title, body, sendTime, activeSchedule), category, signer)
   const changed = key !== initialKey
   // A confirmation or preview counts only for the exact words, type and signer it covered.
   const fresh = confirmed && confirmed.key === key ? confirmed : null
@@ -168,7 +180,7 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
     if (fresh) {
       const { category: chosen, signer_role_key, preview_digest, activation_version, send_time } = fresh
       const request: UpdateEmailRequest = { enabled: true, category: chosen, signer_role_key, preview_digest, activation_version }
-      return { request: send_time === 'school' ? request : { ...request, send_time }, problem: '' }
+      return { request: scheduling || send_time !== 'school' ? { ...request, send_time } : request, problem: '' }
     }
     if (refused) return { request: undefined, problem: 'Preview and confirm the email again, or turn off “Also email”.' }
     // Saving changes nothing about email while the confirmation still covers the update.
@@ -206,13 +218,21 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   async function showPreview() {
     if (!options || cohortId === null || working) return
     if (!title.trim() || !body.trim()) return setError('Write the title and update before previewing the email.')
+    if (scheduling && !scheduledFor) return setError('Choose the day and time before previewing the email.')
     reset()
     const request = new AbortController()
     previewRequest.current = request
     setWorking(true)
     const previewed = key
-    const draft = { title, body, category, signer_role_key: signer }
-    const result = await api.previewCohortUpdateEmail(cohortId, scheduling || sendTime !== 'school' ? { ...draft, send_time: sendTime } : draft, request.signal)
+    const draft: components['schemas']['CohortUpdateEmailDraft'] = {
+      title,
+      body,
+      category,
+      signer_role_key: signer,
+      ...(scheduling && scheduledFor ? { scheduled_for: scheduledFor } : {}),
+      ...(scheduling || sendTime !== 'school' ? { send_time: sendTime } : {}),
+    }
+    const result = await api.previewCohortUpdateEmail(cohortId, draft, request.signal)
     // A newer preview owns the spinner; one dropped for new words releases it.
     if (previewRequest.current === request) setWorking(false)
     if (request.signal.aborted) return

@@ -109,8 +109,9 @@ function emailReplayDiffers(requested: UpdateEmailRequest | undefined, saved: An
   const email = saved.cohort_email
   if (requested?.enabled) {
     if (saved.status === 'draft') {
+      const defaultSendTime = saved.scheduled_for ? 'learner_local' : 'school'
       return !(email?.state === 'confirmed' && email.consent && email.category === requested.category &&
-        email.signer_role_key === requested.signer_role_key && (email.send_time ?? 'school') === (requested.send_time ?? 'school'))
+        email.signer_role_key === requested.signer_role_key && (email.send_time ?? defaultSendTime) === (requested.send_time ?? defaultSendTime))
     }
     // The saved occurrence can move to a hold or finish while the create
     // response is missing. Its current state does not change the sent choice.
@@ -211,8 +212,9 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
           // so a replay with a different choice is reconciled too.
           const scheduledSave = data.status === 'draft' && Boolean(data.scheduled_for)
           const { cohort_email: requestedEmail, ...updateData } = data
+          const scheduleChanged = (saved.scheduled_for ? Date.parse(saved.scheduled_for) : null) !== (data.scheduled_for ? Date.parse(String(data.scheduled_for)) : null)
           const materialChanged = data.title !== saved.title || data.body !== saved.body ||
-            data.audience !== saved.audience || data.cohort_id !== saved.cohort_id
+            data.audience !== saved.audience || data.cohort_id !== saved.cohort_id || scheduleChanged
           const emailChanged = emailReplayDiffers(requestedEmail, saved) || (requestedEmail?.enabled && materialChanged)
           const changed = emailChanged || Object.entries(updateData).some(([key, value]) => {
             if (key === 'send_push') return scheduledSave && Boolean(saved.scheduled_send_push) !== Boolean(value)
@@ -418,6 +420,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
         body={trimBlankLines(form.body)}
         posted={posted}
         scheduling={scheduling}
+        scheduledFor={scheduledIso}
         status={emailStatus}
         disabled={locked}
         reload={emailReload}

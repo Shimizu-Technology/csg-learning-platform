@@ -32,6 +32,17 @@ class UpdateEmailStorageCompatibilityTest < ActionDispatch::IntegrationTest
       delete("/api/v1/announcements/#{id}", headers:)
       assert_response :ok
       assert Announcement.find(id).archived?
+
+      due_at = Time.current.change(usec: 0) + 1.hour
+      post "/api/v1/announcements", headers:, as: :json,
+        params: { title: "Synthetic Scheduled Update", body: "Class starts on time.", audience: "cohort", cohort_id: cohort.id,
+          status: "draft", scheduled_for: due_at.iso8601 }
+      assert_response :created
+      scheduled_id = response.parsed_body.dig("announcement", "id")
+      metrics = ScheduledAnnouncementPublisher.new.call(now: due_at)
+      assert_equal 1, metrics[:sent]
+      assert_equal 0, metrics[:failed]
+      assert Announcement.find(scheduled_id).published?
     end
 
     membership = school.school_memberships.find_by!(user: backup)
