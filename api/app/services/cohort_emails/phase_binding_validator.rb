@@ -12,7 +12,7 @@ module CohortEmails
         template = entry[:template]
         next [] unless template
 
-        rules = template.rules || {}
+        rules = entry.fetch(:rules) { template.rules } || {}
         overrides = entry[:variant_overrides] || {}
         variants = rules.fetch("variants", []).select { |variant| overrides.fetch(variant["key"], variant["enabled"]) }
         texts = [ template.subject, template.body ] + variants.flat_map { |variant| variant.values_at("subject", "body") }
@@ -46,20 +46,20 @@ module CohortEmails
       end
     end
 
-    def self.consumed_phase_selections(bindings, entries:, aliases: {})
+    def self.consumed_phase_selections(bindings, entries:, aliases: {}, required_only: true)
       consumed = Set.new
       Array(entries).each do |entry|
         template = entry[:template]
         next unless template
 
-        rules = template.rules || {}
+        rules = entry.fetch(:rules) { template.rules } || {}
         [ rules["trigger"], rules["validity"], rules["progress_scope"] ].each do |rule|
           selection = rule_phase_selection(rule)
           consumed << selection if selection
         end
       end
 
-      referenced_phase_fields(entries, required_only: true).each do |field|
+      referenced_phase_fields(entries, required_only:).each do |field|
         key, target_field = field_phase_selection(field, aliases)
         consumed << [ key, target_field ] if key.present?
       end
@@ -70,17 +70,21 @@ module CohortEmails
           consumed.to_a.each do |key, field|
             next unless BOUNDARIES.include?(field)
 
-            anchor = bindings.dig(key, field)
-            next unless anchor.is_a?(Hash) && anchor["kind"] == "offset" && PHASE_ANCHORS.key?(anchor["relative_to"])
-
-            target_key = anchor["phase_key"]
-            consumed << [ target_key, PHASE_ANCHORS.fetch(anchor["relative_to"]) ] if target_key.present?
+            reference = offset_reference(bindings.dig(key, field))
+            consumed << reference if reference && reference.first.present?
           end
           break if consumed.size == before
         end
       end
 
       consumed
+    end
+
+    def self.offset_reference(anchor)
+      return unless anchor.is_a?(Hash) && anchor["kind"] == "offset" && anchor["days"]
+
+      boundary = PHASE_ANCHORS[anchor["relative_to"]]
+      [ anchor["phase_key"], boundary ] if boundary
     end
 
     def self.referenced_module_ids(bindings)
@@ -119,7 +123,7 @@ module CohortEmails
       loop do
         before = affected.size
         dependencies.each do |node, anchor|
-          reference = offset_reference(anchor)
+          reference = self.class.offset_reference(anchor)
           affected.add(node) if reference && affected.include?(reference)
         end
         return affected if affected.size == before
@@ -206,13 +210,15 @@ module CohortEmails
       end
 
       if ignore_unused_phases
+        used_selections = nil
         @errors.select! do |error|
           match = error[:path].match(/\Aphase_bindings\.([^.]+)\.([^.]+)\z/)
           next true unless match
 
           phase_key, field = match.captures
           if error[:code] == "contradictory_dates"
-            consumed_selections.include?([ phase_key, "start_anchor" ]) && consumed_selections.include?([ phase_key, "end_anchor" ])
+            used_selections ||= self.class.consumed_phase_selections(@bindings, entries: entries, aliases: aliases, required_only: false)
+            BOUNDARIES.all? { |boundary| used_selections.include?([ phase_key, boundary ]) }
           else
             consumed_selections.include?([ phase_key, field ])
           end
@@ -328,7 +334,7 @@ module CohortEmails
     end
 
     def resolve_anchor(anchor)
-      if (reference = offset_reference(anchor))
+      if (reference = self.class.offset_reference(anchor))
         date = resolve(*reference)
         return date + anchor["days"] if date && anchor["days"]
 
@@ -351,13 +357,6 @@ module CohortEmails
       end
     rescue Date::Error
       nil
-    end
-
-    def offset_reference(anchor)
-      return unless anchor["kind"] == "offset" && anchor["days"]
-
-      boundary = PHASE_ANCHORS[anchor["relative_to"]]
-      [ anchor["phase_key"], boundary ] if boundary
     end
 
     def phase_dependencies

@@ -297,12 +297,15 @@ it.each([false, true])('only treats an explicitly saved constructor phase as ava
   expect(reference.selectedOptions[0].textContent).toBe(saved ? 'Orientation' : 'Phase unavailable')
 })
 
-it('sanitizes only stale module references on curriculum change and restores original selections when switching back', async () => {
+it.each([false, true])('restores curriculum-specific selections when switching back (initial load failed: %s)', async initialLoadFailed => {
   const secondCurriculum: CurriculumResponse['curriculum'] = {
     ...curriculum,
     id: 2,
     name: 'Web Dev',
     modules: [{ ...moduleRow(20, 'Intro', 0), curriculum_id: 2 }],
+  }
+  if (initialLoadFailed) {
+    vi.mocked(api.getCurriculum).mockResolvedValueOnce({ data: null, error: 'Curriculum unavailable.', status: 503 })
   }
   vi.mocked(api.getCurriculum).mockImplementation(async id => ({
     data: { curriculum: id === 2 ? secondCurriculum : curriculum },

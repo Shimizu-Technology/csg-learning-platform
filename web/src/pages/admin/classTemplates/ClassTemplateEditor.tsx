@@ -166,7 +166,7 @@ export function ClassTemplateEditor({ template, curricula, email, onClose, onSav
                     if (row.key) phaseModuleIds.set(row.key, [...row.module_ids])
                   }
                   savedCurriculumModules.current.set(curriculum, {
-                    modules: (loaded ? activeModules : defaults.modules).map(row => ({
+                    modules: (loaded && !catalog.error ? activeModules : defaults.modules).map(row => ({
                       ...row,
                       start: row.start ? { ...row.start } : null,
                     })),

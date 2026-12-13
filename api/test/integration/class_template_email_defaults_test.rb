@@ -702,6 +702,22 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
         template_key: nil, entry_key: "milestone").synthetic
       assert_includes rendered.fetch(:body), "milestone begins #{expected_start}."
 
+      # A different library template can use both dates, even when the draft only needs the start.
+      both_boundaries_email = CohortEmailTemplateVersion.create!(
+        school: @school, template_key: "milestone-both-dates", version: 1, name: "Milestone both dates",
+        subject: "Milestone {phase.milestone.start_date} to {phase.milestone.end_date}",
+        body: "Hello {first_name}",
+        rules: {
+          "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "milestone", "offset_days" => 0 },
+          "fields" => { "phase.milestone.end_date" => "the published end date" },
+          "signer_role_key" => "school", "variants" => []
+        }
+      )
+      library_preview = CohortEmails::Preview.new(cohort, school: @school, context: context, setting: @setting,
+        template_key: both_boundaries_email.template_key, entry_key: nil)
+      error = assert_raises(CohortEmails::Preview::Unavailable) { library_preview.synthetic }
+      assert_equal "phase.milestone.start_date", error.field
+
       revision = CohortEmailScheduleRevision.where(cohort: cohort).order(revision: :desc).first!
       snapshot = revision.schedule_snapshot.fetch("entries").sole
       inputs = CohortEmails::ApprovedInputs.new(cohort, school: @school, setting: @setting,
@@ -722,15 +738,6 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
       assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "cyclic_anchor"
 
       # Contrasting case 2: contradictory active chronology when BOTH start and end are consumed fails with contradictory_dates.
-      both_boundaries_email = CohortEmailTemplateVersion.create!(
-        school: @school, template_key: "milestone-both-dates", version: 1, name: "Milestone both dates",
-        subject: "Milestone {phase.milestone.start_date} to {phase.milestone.end_date}",
-        body: "Hello {first_name}",
-        rules: {
-          "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "milestone", "offset_days" => 0 },
-          "signer_role_key" => "school", "variants" => []
-        }
-      )
       update_draft(cohort,
         phase_bindings: unused_contradictory,
         sequence_overrides: { mode: "custom", entries: [ entry("milestone", both_boundaries_email) ], omitted_keys: [] })
