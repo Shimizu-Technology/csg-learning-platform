@@ -70,7 +70,9 @@ export function entryKeyFor(templateKey: string, sequence: EmailDefaults['sequen
   return key
 }
 
-function isModuleAnchor(anchor: Phase['start_anchor']): anchor is Extract<Anchor, { kind: 'module_start' | 'module_end' }> {
+type ModuleAnchor = Anchor & { kind: 'module_start' | 'module_end' }
+
+function isModuleAnchor(anchor: Phase['start_anchor']): anchor is ModuleAnchor {
   return anchor?.kind === 'module_start' || anchor?.kind === 'module_end'
 }
 

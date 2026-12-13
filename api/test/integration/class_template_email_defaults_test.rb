@@ -555,15 +555,20 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
       fields = inputs.field_names(fallback_email, snapshot.fetch("rules"))
       assert inputs.matches_snapshot?(snapshot, fallback_email, snapshot.fetch("signer_inputs"), fields, source_kind: "event_trigger")
 
-      # Enabling the variant referencing {live_start_date} (even with a fallback) makes the unresolved live phase a real dependency.
+      # Enabling a variant referencing {live_start_date} and {live_class_link} with explicit safe fallbacks succeeds
+      # even when the live phase has missing anchors or inherited aliases point to a missing phase.
       fallback_with_variant_default = CohortEmailTemplateVersion.create!(
         school: @school, template_key: "milestone-fallback-v2", version: 1, name: "Milestone fallback variant",
         subject: "Milestone {phase.milestone.start_date}",
-        body: "Hello {first_name}",
+        body: "Hello {first_name}. Live: {live_start_date} ({live_class_link}).",
         rules: {
           "trigger" => { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 1 },
           "signer_role_key" => "school",
-          "fields" => { "phase.milestone.start_date" => "the scheduled date", "live_start_date" => "the live date" },
+          "fields" => {
+            "phase.milestone.start_date" => "the scheduled date",
+            "live_start_date" => "the live date",
+            "live_class_link" => "the class dashboard"
+          },
           "variants" => [
             {
               "key" => "not-started", "progress_filter" => "not_started", "enabled" => true,
@@ -579,8 +584,226 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
         omitted_keys: []
       })
       assert_response :ok
+      assert_empty response.parsed_body.fetch("validation_errors")
+      assert_equal %w[anchor_phase live milestone], response.parsed_body.fetch("phase_bindings").keys.sort
+
+      fallback_review = read_timeline(cohort)
+      assert_empty fallback_review.fetch("validation_errors")
+      assert fallback_review.fetch("can_approve")
+      fallback_rendered = CohortEmails::Preview.new(cohort, school: @school, context: context, setting: @setting,
+        template_key: nil, entry_key: "milestone").synthetic
+      assert_includes fallback_rendered.fetch(:subject), "Milestone #{expected_date}"
+      assert_includes fallback_rendered.fetch(:body), "Live: the live date (the class dashboard)."
+
+      # Removing the live phase entirely still allows approval via unresolved inherited aliases when fallbacks are set.
+      update_draft(cohort, phase_bindings: bindings.except("live"))
+      assert_response :ok
+      assert_empty response.parsed_body.fetch("validation_errors")
+
+      # Contrasting case 1: required {live_start_date} without fallback fails on unresolved inherited alias / missing phase.
+      required_live_email = CohortEmailTemplateVersion.create!(
+        school: @school, template_key: "milestone-required-live", version: 1, name: "Required live date",
+        subject: "Live {live_start_date}",
+        body: "Hello {first_name}, live begins {live_start_date}.",
+        rules: {
+          "trigger" => { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 1 },
+          "signer_role_key" => "school",
+          "variants" => []
+        }
+      )
+      update_draft(cohort,
+        phase_bindings: bindings,
+        sequence_overrides: { mode: "custom", entries: [ entry("milestone", required_live_email) ], omitted_keys: [] })
+      assert_response :ok
       assert_includes response.parsed_body.fetch("validation_errors").pluck("path"), "phase_bindings.live.start_anchor"
+
+      # Contrasting case 2: an explicit (non-inherited) alias pointing to a missing phase still fails strictly even with fallbacks.
+      update_draft(cohort,
+        field_alias_bindings: { "live_start_date" => "missing_phase" },
+        sequence_overrides: { mode: "custom", entries: [ entry("milestone", fallback_with_variant_default, { "not-started" => true }) ], omitted_keys: [] })
+      assert_response :ok
+      assert_includes response.parsed_body.fetch("validation_errors").pluck("path"), "field_alias_bindings.live_start_date"
     end
+  end
+
+  test "self-paced class template scopes phase validation to consumed selections and fails on consumed cycles, chronology, session or progress" do
+    travel_to Time.utc(2027, 1, 4, 15) do
+      start_only_email = CohortEmailTemplateVersion.create!(
+        school: @school, template_key: "milestone-start-only", version: 1, name: "Milestone start only",
+        subject: "Starts {phase.milestone.start_date}",
+        body: "Hello {first_name}, milestone begins {phase.milestone.start_date}.",
+        rules: {
+          "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "milestone", "offset_days" => 0 },
+          "signer_role_key" => "school",
+          "variants" => []
+        }
+      )
+      unassigned_module = @curriculum.modules.create!(name: "Optional Extra", position: 2, day_offset: 14, schedule_days: "weekdays", total_days: 5)
+      template_bindings = {
+        "anchor_phase" => {
+          "label" => "Anchor",
+          "start_anchor" => { "kind" => "cohort_start" },
+          "end_anchor" => { "kind" => "offset", "relative_to" => "phase_start", "phase_key" => "missing_phase", "days" => 2 }
+        },
+        "milestone" => {
+          "label" => "Milestone",
+          "start_anchor" => { "kind" => "offset", "relative_to" => "phase_start", "phase_key" => "anchor_phase", "days" => 5 },
+          "end_anchor" => { "kind" => "offset", "relative_to" => "phase_start", "phase_key" => "missing_phase", "days" => 10 }
+        }
+      }
+      template = create_template(base_defaults.merge(
+        course_delivery: "self_paced",
+        cohort_email: { sequence: [ entry("milestone", start_only_email) ], phase_bindings: template_bindings, roles: {} }
+      ))
+      cohort = create_cohort(template, name: "Scoped self-paced", request_id: "sp-scoped-req")
+      inactive_session = cohort.office_hours.create!(
+        school_id: @school.id, title: "Archived live", event_kind: :live_class,
+        meeting_url: "https://meet.example.test/archived-live",
+        starts_at: Time.utc(2027, 2, 10, 18), ends_at: Time.utc(2027, 2, 10, 19),
+        timezone: @school.time_zone, recurrence: :once, active: false
+      )
+
+      # Required start succeeds despite unused stale end offset, inactive session, and unassigned progress modules.
+      noisy_bindings = template_bindings.merge(
+        "milestone" => template_bindings.fetch("milestone").merge(
+          "session_office_hour_id" => inactive_session.id,
+          "progress_module_ids" => [ unassigned_module.id ]
+        )
+      )
+      update_draft(cohort, phase_bindings: noisy_bindings)
+      assert_response :ok, response.body
+      assert_empty response.parsed_body.fetch("validation_errors")
+
+      review = read_timeline(cohort)
+      assert_empty review.fetch("validation_errors")
+      assert review.fetch("can_approve")
+      approve(cohort, review)
+      assert_response :ok
+
+      # Also succeeds when unused end_anchor resolves earlier than start_anchor, and preview/snapshot agree on start_date.
+      unused_contradictory = noisy_bindings.merge(
+        "milestone" => noisy_bindings.fetch("milestone").merge(
+          "end_anchor" => { "kind" => "cohort_start" }
+        )
+      )
+      update_draft(cohort, phase_bindings: unused_contradictory)
+      assert_response :ok, response.body
+      assert_empty response.parsed_body.fetch("validation_errors")
+      review_contradictory_unused = read_timeline(cohort)
+      assert_empty review_contradictory_unused.fetch("validation_errors")
+      assert_not review_contradictory_unused.fetch("needs_reapproval")
+      assert review_contradictory_unused.dig("last_approval", "active")
+
+      membership = @school.school_memberships.find_by!(user: @admin)
+      context = SchoolContext.new(user_id: @admin.id, school_id: @school.id, school_slug: @school.slug,
+        membership_id: membership.id, state: membership.state, role: membership.role)
+      expected_start = (cohort.start_date + 5).strftime("%B %-d, %Y")
+      rendered = CohortEmails::Preview.new(cohort, school: @school, context: context, setting: @setting,
+        template_key: nil, entry_key: "milestone").synthetic
+      assert_includes rendered.fetch(:body), "milestone begins #{expected_start}."
+
+      revision = CohortEmailScheduleRevision.where(cohort: cohort).order(revision: :desc).first!
+      snapshot = revision.schedule_snapshot.fetch("entries").sole
+      inputs = CohortEmails::ApprovedInputs.new(cohort, school: @school, setting: @setting,
+        configuration: CohortEmailConfiguration.find_by!(cohort: cohort), context: context, now: Time.current)
+      fields = inputs.field_names(start_only_email, snapshot.fetch("rules"))
+      assert inputs.matches_snapshot?(snapshot, start_only_email, snapshot.fetch("signer_inputs"), fields, source_kind: "fixed_schedule")
+
+      # Contrasting case 1: cycle on a consumed boundary fails with cyclic_anchor.
+      cyclic_bindings = template_bindings.merge(
+        "anchor_phase" => {
+          "label" => "Anchor",
+          "start_anchor" => { "kind" => "offset", "relative_to" => "phase_start", "phase_key" => "milestone", "days" => 1 },
+          "end_anchor" => nil
+        }
+      )
+      update_draft(cohort, phase_bindings: cyclic_bindings)
+      assert_response :ok
+      assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "cyclic_anchor"
+
+      # Contrasting case 2: contradictory active chronology when BOTH start and end are consumed fails with contradictory_dates.
+      both_boundaries_email = CohortEmailTemplateVersion.create!(
+        school: @school, template_key: "milestone-both-dates", version: 1, name: "Milestone both dates",
+        subject: "Milestone {phase.milestone.start_date} to {phase.milestone.end_date}",
+        body: "Hello {first_name}",
+        rules: {
+          "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "milestone", "offset_days" => 0 },
+          "signer_role_key" => "school", "variants" => []
+        }
+      )
+      update_draft(cohort,
+        phase_bindings: unused_contradictory,
+        sequence_overrides: { mode: "custom", entries: [ entry("milestone", both_boundaries_email) ], omitted_keys: [] })
+      assert_response :ok
+      assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "contradictory_dates"
+
+      # Contrasting case 3: consumed inactive session fails with unresolved_session.
+      session_email = CohortEmailTemplateVersion.create!(
+        school: @school, template_key: "milestone-session", version: 1, name: "Milestone session",
+        subject: "Join session",
+        body: "Hello {first_name}, join at {phase.milestone.session_link}",
+        rules: {
+          "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "milestone", "offset_days" => 0 },
+          "signer_role_key" => "school", "variants" => []
+        }
+      )
+      update_draft(cohort,
+        phase_bindings: noisy_bindings,
+        sequence_overrides: { mode: "custom", entries: [ entry("milestone", session_email) ], omitted_keys: [] })
+      assert_response :ok
+      assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "unresolved_session"
+
+      # Contrasting case 4: consumed unassigned progress modules fail with unresolved_progress.
+      progress_email = CohortEmailTemplateVersion.create!(
+        school: @school, template_key: "milestone-progress", version: 1, name: "Milestone progress",
+        subject: "Progress check",
+        body: "Hello {first_name}",
+        rules: {
+          "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "milestone", "offset_days" => 0 },
+          "progress_scope" => { "kind" => "phase", "phase_key" => "milestone" },
+          "signer_role_key" => "school", "variants" => []
+        }
+      )
+      update_draft(cohort,
+        phase_bindings: noisy_bindings,
+        sequence_overrides: { mode: "custom", entries: [ entry("milestone", progress_email) ], omitted_keys: [] })
+      assert_response :ok
+      assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "unresolved_progress"
+    end
+  end
+
+  test "CSG reserved school_settings id=1 with school_id NULL enables class template email for active CSG only" do
+    csg = School.csg
+    csg_setting = SchoolSetting.find_by(id: 1) || SchoolSetting.create!(id: 1)
+    csg_setting.update_columns(
+      school_id: nil,
+      cohort_email_reply_to: "help@example.test",
+      features: (csg_setting.features || {}).merge("class_templates" => true, "cohort_emails" => true)
+    )
+    SchoolCommunityPolicy.find_or_create_by!(school: csg, version: "2026-12-04") do |policy|
+      policy.privacy_url = "https://example.test/privacy"
+      policy.terms_url = "https://example.test/terms"
+      policy.deletion_url = "https://example.test/delete"
+    end
+    csg_admin = User.create!(clerk_id: "csg-template-admin", email: "csg-template-admin@example.test",
+      role: :admin, first_name: "Casey", last_name: "Example")
+    csg.school_memberships.create!(user: csg_admin, role: :admin, state: :active)
+
+    csg_headers = { "Authorization" => "Bearer #{csg_admin.clerk_id}", "X-School-Slug" => csg.slug }
+    get "/api/v1/class_templates", headers: csg_headers
+    assert_response :ok
+    assert response.parsed_body.key?("email"), "Expected /class_templates to include email for active CSG with reserved id=1 school_id=NULL"
+
+    # Two-school boundary: another active school with no own school_settings row must not inherit CSG's reserved id=1 row.
+    unconfigured_school = School.create!(slug: "no-setting-school", name: "No Setting School", time_zone: "America/Chicago")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = [ csg.slug, @school.slug, @other.slug, unconfigured_school.slug ].join(",")
+    assert_not ClassTemplateEmailDefaults.enabled?(unconfigured_school.id)
+
+    # Disabling cohort_emails on CSG's reserved row omits email again.
+    csg_setting.update_columns(features: csg_setting.features.merge("cohort_emails" => false))
+    get "/api/v1/class_templates", headers: csg_headers
+    assert_response :ok
+    assert_not response.parsed_body.key?("email")
   end
 
   test "first sequence save and first version adoption retain class snapshot phases without recreating them" do

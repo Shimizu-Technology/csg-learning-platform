@@ -42,7 +42,12 @@ module CohortEmails
     attr_reader :configuration, :resolver, :bindings, :phase_validator, :school_features
 
     def resolve_phases(**options)
-      @phase_result ||= @phase_validator.call(**options)
+      @phase_result ||= begin
+        if options.empty? && @resolver.self_paced_class_defaults?
+          options = @resolver.phase_validation_options(@resolver.resolved_entries(@resolver.sequence))
+        end
+        @phase_validator.call(**options)
+      end
     end
 
     def field_names(template, rules)

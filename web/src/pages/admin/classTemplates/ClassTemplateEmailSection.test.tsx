@@ -322,9 +322,16 @@ it('sanitizes only stale module references on curriculum change and restores ori
       progress_module_ids: [2, 3],
     },
   }
+  const initialModules: Template['defaults']['modules'] = [
+    { module_id: 2, name: 'Prework', assigned: true, release_pattern: 'weekdays', start: { anchor: 'start_date', offset_days: 1 }, day_offset: 0 },
+    { module_id: 3, name: 'Live', assigned: true, release_pattern: 'weekdays', start: null, day_offset: 7 },
+  ]
+  const initialPhases: Template['defaults']['phases'] = [
+    { key: 'prework', label: 'Prework', start: { anchor: 'start_date', offset_days: 0 }, end: null, module_ids: [2, 3] },
+  ]
   const template: Template = {
     id: 3, template_key: 'bootcamp', version: 1, name: 'Bootcamp template', curriculum_id: 1,
-    defaults: { ...baseDefaults, cohort_email: { ...stored, phase_bindings: richPhases } },
+    defaults: { ...baseDefaults, modules: initialModules, phases: initialPhases, cohort_email: { ...stored, phase_bindings: richPhases } },
   }
   await act(async () => root.render(
     <MemoryRouter>
@@ -341,7 +348,13 @@ it('sanitizes only stale module references on curriculum change and restores ori
   expect(email.textContent).toContain('Orientation')
   expect(email.textContent).toContain('Prework')
 
+  // Make a safe non-module edit while on curriculum B.
+  await type(field('Title on emails', email) as HTMLInputElement, 'Program lead')
+
   const savedOnSecond = await save()
+  expect(savedOnSecond.modules.map(mod => [mod.module_id, mod.assigned])).toEqual([[20, true]])
+  expect(savedOnSecond.phases).toEqual([{ ...initialPhases[0], module_ids: [] }])
+  expect(savedOnSecond.cohort_email?.roles).toEqual({ lead_instructor: { label: 'Lead instructor', title: 'Program lead' } })
   expect(savedOnSecond.cohort_email?.phase_bindings).toEqual({
     orientation: richPhases.orientation,
     prework: {
@@ -352,9 +365,15 @@ it('sanitizes only stale module references on curriculum change and restores ori
     },
   })
 
-  // Switching back to the original curriculum before saving restores original module selections.
+  // Switching back to the original curriculum restores module assignment/schedule defaults,
+  // generic phase module selections, and email phase module/progress IDs while retaining non-module edits.
   vi.mocked(api.saveClassTemplate).mockClear()
   await choose(curriculumSelect, '1')
+  expect(email.textContent).not.toContain('Module unavailable')
+  expect(email.textContent).not.toContain('not included in this template')
   const savedBackOnFirst = await save()
+  expect(savedBackOnFirst.modules).toEqual(initialModules)
+  expect(savedBackOnFirst.phases).toEqual(initialPhases)
   expect(savedBackOnFirst.cohort_email?.phase_bindings).toEqual(richPhases)
+  expect(savedBackOnFirst.cohort_email?.roles).toEqual({ lead_instructor: { label: 'Lead instructor', title: 'Program lead' } })
 })

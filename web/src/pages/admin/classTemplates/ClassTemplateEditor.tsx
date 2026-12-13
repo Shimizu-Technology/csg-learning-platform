@@ -53,7 +53,11 @@ export function ClassTemplateEditor({ template, curricula, email, onClose, onSav
   const [error, setError] = useState('')
   const [askingLeave, setAskingLeave] = useState(false)
   const leaveAnswer = useRef<((leave: boolean) => void) | null>(null)
-  const savedEmailPhasesByCurriculum = useRef(new Map<number, EmailDefaults['phase_bindings']>())
+  const savedCurriculumModules = useRef(new Map<number, {
+    modules: Defaults['modules']
+    phaseModuleIds: Map<string, number[]>
+    emailPhaseBindings?: EmailDefaults['phase_bindings']
+  }>())
   const initialSnapshot = useRef(JSON.stringify({
     name: template?.name || '',
     curriculum: template?.curriculum_id || 0,
@@ -156,26 +160,43 @@ export function ClassTemplateEditor({ template, curricula, email, onClose, onSav
               <select id={curriculumInputId} required value={curriculum || ''} className={inputClass} onChange={event => {
                 const nextCurriculum = Number(event.target.value)
                 if (nextCurriculum === curriculum) return
+                if (curriculum > 0) {
+                  const phaseModuleIds = new Map<string, number[]>()
+                  for (const row of defaults.phases) {
+                    if (row.key) phaseModuleIds.set(row.key, [...row.module_ids])
+                  }
+                  savedCurriculumModules.current.set(curriculum, {
+                    modules: (loaded ? activeModules : defaults.modules).map(row => ({
+                      ...row,
+                      start: row.start ? { ...row.start } : null,
+                    })),
+                    phaseModuleIds,
+                    emailPhaseBindings: defaults.cohort_email?.phase_bindings,
+                  })
+                }
+                const restored = nextCurriculum > 0 ? savedCurriculumModules.current.get(nextCurriculum) : undefined
                 setCurriculum(nextCurriculum)
-                setDefaults(current => {
-                  if (curriculum > 0 && current.cohort_email) {
-                    savedEmailPhasesByCurriculum.current.set(curriculum, current.cohort_email.phase_bindings)
-                  }
-                  const restored = nextCurriculum > 0 ? savedEmailPhasesByCurriculum.current.get(nextCurriculum) : undefined
-                  return {
-                    ...current,
-                    modules: [],
-                    phases: current.phases.map(row => ({ ...row, module_ids: [] })),
-                    ...(current.cohort_email
-                      ? {
-                          cohort_email: {
-                            ...current.cohort_email,
-                            phase_bindings: sanitizeEmailPhaseModules(current.cohort_email.phase_bindings, restored),
-                          },
-                        }
-                      : {}),
-                  }
-                })
+                setDefaults(current => ({
+                  ...current,
+                  modules: restored ? restored.modules.map(row => ({ ...row, start: row.start ? { ...row.start } : null })) : [],
+                  phases: current.phases.map(row => ({
+                    ...row,
+                    module_ids: row.key && restored?.phaseModuleIds.has(row.key)
+                      ? [...restored.phaseModuleIds.get(row.key)!]
+                      : [],
+                  })),
+                  ...(current.cohort_email
+                    ? {
+                        cohort_email: {
+                          ...current.cohort_email,
+                          phase_bindings: sanitizeEmailPhaseModules(
+                            current.cohort_email.phase_bindings,
+                            restored?.emailPhaseBindings,
+                          ),
+                        },
+                      }
+                    : {}),
+                }))
               }}>
                 <option value="">Choose a curriculum</option>
                 {curricula.filter(row => row.status !== 'archived').map(row => <option value={row.id} key={row.id}>{row.name}</option>)}

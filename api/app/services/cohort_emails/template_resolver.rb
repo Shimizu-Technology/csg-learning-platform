@@ -64,6 +64,16 @@ module CohortEmails
       @cohort.self_paced? && @class_defaults.key?("phase_bindings")
     end
 
+    def phase_validation_options(entries)
+      {
+        aliases: aliases,
+        roles: roles,
+        entries: entries,
+        ignore_unused_phases: self_paced_class_defaults?,
+        inherited_phase_alias_keys: inherited_only_phase_alias_keys
+      }
+    end
+
     def default_for(key)
       @class_defaults.fetch(key) { @school_defaults[key] }
     end

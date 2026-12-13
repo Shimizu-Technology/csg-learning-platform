@@ -130,13 +130,7 @@ module Api
         )
         phase_validator = CohortEmails::PhaseBindingValidator.new(cohort, phase_bindings, context: current_school_context, teaching_slots:)
         entries = resolver.resolved_entries(resolver.sequence)
-        feedback = phase_validator.call(
-          aliases: resolver.aliases,
-          roles: resolver.roles,
-          entries: entries,
-          ignore_unused_phases: resolver.self_paced_class_defaults?,
-          inherited_phase_alias_keys: resolver.inherited_only_phase_alias_keys
-        )
+        feedback = phase_validator.call(**resolver.phase_validation_options(entries))
         templates = (resolver.template_options + entries.pluck(:template).compact).uniq(&:id)
         feedback[:validation_errors].concat(entries.filter_map do |entry|
           next if entry[:template]

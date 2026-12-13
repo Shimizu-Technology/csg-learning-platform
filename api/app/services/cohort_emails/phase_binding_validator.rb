@@ -7,7 +7,7 @@ module CohortEmails
 
     PHASE_ANCHORS = { "phase_start" => "start_anchor", "phase_end" => "end_anchor" }.freeze
 
-    def self.referenced_phase_fields(entries)
+    def self.referenced_phase_fields(entries, required_only: false)
       Array(entries).flat_map do |entry|
         template = entry[:template]
         next [] unless template
@@ -16,49 +16,71 @@ module CohortEmails
         overrides = entry[:variant_overrides] || {}
         variants = rules.fetch("variants", []).select { |variant| overrides.fetch(variant["key"], variant["enabled"]) }
         texts = [ template.subject, template.body ] + variants.flat_map { |variant| variant.values_at("subject", "body") }
+        fallbacks = rules["fields"].is_a?(Hash) ? rules["fields"] : {}
         texts.flat_map { |text| text.to_s.scan(TemplateValidator::MERGE_FIELD).flatten }.select do |field|
-          SchoolDefaults::PHASE_ALIASES.include?(field) || MergeFieldCatalog::PHASE_FIELDS.match?(field)
+          next false unless SchoolDefaults::PHASE_ALIASES.include?(field) || MergeFieldCatalog::PHASE_FIELDS.match?(field)
+
+          !required_only || fallbacks[field].blank?
         end
       end.uniq
     end
 
-    def self.referenced_phase_keys(bindings, entries:, aliases: {})
-      needed = Set.new
+    def self.rule_phase_selection(rule)
+      return unless rule.is_a?(Hash) && rule["phase_key"].present?
+
+      field = case rule["kind"]
+      when "phase" then "progress_module_ids"
+      when "phase_weekday", "phase_week_end" then "start_anchor"
+      else rule["anchor"] == "phase_end" ? "end_anchor" : "start_anchor"
+      end
+      [ rule["phase_key"], field ]
+    end
+
+    def self.field_phase_selection(field, aliases = {})
+      case field
+      when "live_class_link" then [ aliases[field], "session_office_hour_id" ]
+      when "live_start_date" then [ aliases[field], "start_anchor" ]
+      else
+        _, key, target = field.split(".")
+        [ key, { "start_date" => "start_anchor", "end_date" => "end_anchor", "session_link" => "session_office_hour_id" }.fetch(target) ]
+      end
+    end
+
+    def self.consumed_phase_selections(bindings, entries:, aliases: {})
+      consumed = Set.new
       Array(entries).each do |entry|
         template = entry[:template]
         next unless template
 
         rules = template.rules || {}
         [ rules["trigger"], rules["validity"], rules["progress_scope"] ].each do |rule|
-          key = rule["phase_key"] if rule.is_a?(Hash)
-          needed << key if key.present?
+          selection = rule_phase_selection(rule)
+          consumed << selection if selection
         end
       end
 
-      referenced_phase_fields(entries).each do |field|
-        key = SchoolDefaults::PHASE_ALIASES.include?(field) ? aliases[field] : field.split(".")[1]
-        needed << key if key.present?
+      referenced_phase_fields(entries, required_only: true).each do |field|
+        key, target_field = field_phase_selection(field, aliases)
+        consumed << [ key, target_field ] if key.present?
       end
 
       if bindings.is_a?(Hash) && bindings.any?
         loop do
-          before = needed.size
-          needed.to_a.each do |key|
-            phase = bindings[key]
-            next unless phase.is_a?(Hash)
+          before = consumed.size
+          consumed.to_a.each do |key, field|
+            next unless BOUNDARIES.include?(field)
 
-            BOUNDARIES.each do |boundary|
-              anchor = phase[boundary]
-              next unless anchor.is_a?(Hash) && anchor["kind"] == "offset" && PHASE_ANCHORS.key?(anchor["relative_to"])
+            anchor = bindings.dig(key, field)
+            next unless anchor.is_a?(Hash) && anchor["kind"] == "offset" && PHASE_ANCHORS.key?(anchor["relative_to"])
 
-              needed << anchor["phase_key"] if anchor["phase_key"].present?
-            end
+            target_key = anchor["phase_key"]
+            consumed << [ target_key, PHASE_ANCHORS.fetch(anchor["relative_to"]) ] if target_key.present?
           end
-          break if needed.size == before
+          break if consumed.size == before
         end
       end
 
-      needed
+      consumed
     end
 
     def self.referenced_module_ids(bindings)
@@ -166,8 +188,8 @@ module CohortEmails
     end
 
     def call(aliases: {}, roles: {}, entries: [], ignore_unused_phases: false, inherited_phase_alias_keys: [])
-      referenced_fields = ignore_unused_phases ? self.class.referenced_phase_fields(entries) : []
-      referenced_phases = ignore_unused_phases ? self.class.referenced_phase_keys(@bindings, entries: entries, aliases: aliases) : nil
+      required_fields = ignore_unused_phases ? self.class.referenced_phase_fields(entries, required_only: true) : []
+      consumed_selections = ignore_unused_phases ? self.class.consumed_phase_selections(@bindings, entries: entries, aliases: aliases) : nil
 
       phases = @bindings.to_h do |key, phase|
         label = phase.fetch("label")
@@ -185,8 +207,15 @@ module CohortEmails
 
       if ignore_unused_phases
         @errors.select! do |error|
-          phase_key = error[:path][/\Aphase_bindings\.([^.]+)\./, 1]
-          phase_key.nil? || referenced_phases.include?(phase_key)
+          match = error[:path].match(/\Aphase_bindings\.([^.]+)\.([^.]+)\z/)
+          next true unless match
+
+          phase_key, field = match.captures
+          if error[:code] == "contradictory_dates"
+            consumed_selections.include?([ phase_key, "start_anchor" ]) && consumed_selections.include?([ phase_key, "end_anchor" ])
+          else
+            consumed_selections.include?([ phase_key, field ])
+          end
         end
       end
 
@@ -195,7 +224,7 @@ module CohortEmails
         roles,
         ignore_unused_inherited_phase_aliases: ignore_unused_phases,
         inherited_phase_alias_keys: inherited_phase_alias_keys,
-        referenced_fields: referenced_fields
+        required_fields: required_fields
       )
       entries.each { |entry| validate_template_bindings(entry, aliases) }
       { resolved_phases: phases, validation_errors: @errors.uniq }
@@ -228,7 +257,7 @@ module CohortEmails
       end
     end
 
-    def validate_aliases(aliases, roles, ignore_unused_inherited_phase_aliases: false, inherited_phase_alias_keys: [], referenced_fields: [])
+    def validate_aliases(aliases, roles, ignore_unused_inherited_phase_aliases: false, inherited_phase_alias_keys: [], required_fields: [])
       aliases.each do |name, target|
         is_phase_alias = SchoolDefaults::PHASE_ALIASES.include?(name)
         group = is_phase_alias ? @bindings : roles
@@ -236,7 +265,7 @@ module CohortEmails
 
         next if target.nil?
         if ignore_unused_inherited_phase_aliases && is_phase_alias &&
-            inherited_phase_alias_keys.include?(name) && !referenced_fields.include?(name)
+            inherited_phase_alias_keys.include?(name) && !required_fields.include?(name)
           next
         end
 
@@ -251,29 +280,12 @@ module CohortEmails
 
       rules = template.rules
       [ rules["trigger"], rules["validity"], rules["progress_scope"] ].each do |rule|
-        next unless rule&.key?("phase_key")
-
-        key = rule["phase_key"]
-        case rule["kind"]
-        when "phase"
-          require_selection(entry, key, "progress_module_ids")
-        when "phase_weekday", "phase_week_end"
-          require_selection(entry, key, "start_anchor")
-        else
-          require_selection(entry, key, rule["anchor"] == "phase_end" ? "end_anchor" : "start_anchor")
-        end
+        selection = self.class.rule_phase_selection(rule)
+        require_selection(entry, *selection) if selection
       end
 
-      self.class.referenced_phase_fields([ entry ]).each do |field|
-        next if rules.fetch("fields", {})[field].present?
-
-        case field
-        when "live_class_link" then require_selection(entry, aliases[field], "session_office_hour_id")
-        when "live_start_date" then require_selection(entry, aliases[field], "start_anchor")
-        else
-          _, key, target = field.split(".")
-          require_selection(entry, key, { "start_date" => "start_anchor", "end_date" => "end_anchor", "session_link" => "session_office_hour_id" }.fetch(target))
-        end
+      self.class.referenced_phase_fields([ entry ], required_only: true).each do |field|
+        require_selection(entry, *self.class.field_phase_selection(field, aliases))
       end
     end
 

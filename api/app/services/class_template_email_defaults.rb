@@ -6,7 +6,7 @@ class ClassTemplateEmailDefaults
   ENTRY_FIELDS = %w[key template_key template_version_id variant_overrides].freeze
 
   def self.enabled?(school_id)
-    setting = SchoolSetting.find_by(school_id: school_id)
+    setting = SchoolSetting.for_school_id(school_id)
     school = School.find_by(id: school_id)
     school.present? && CohortEmails::Gate.new(school, setting).enabled? &&
       CohortEmailTemplateVersion.table_exists?
