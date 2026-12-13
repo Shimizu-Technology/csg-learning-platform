@@ -243,7 +243,8 @@ class ScheduledTick
       elsif task.equal?(COHORT_EMAILS_TASK)
         CohortEmails::TickRunner.new(clock: advancing_clock, live_clock: @live_clock, logger: @logger).call(
           metrics: metrics,
-          continuations: state&.last_result&.fetch("planner_continuations", nil)
+          continuations: state&.last_result&.fetch("planner_continuations", nil),
+          maintenance_continuations: state&.last_result&.fetch("maintenance_continuations", nil)
         )
       else
         # Existing two-argument extension callables remain supported.

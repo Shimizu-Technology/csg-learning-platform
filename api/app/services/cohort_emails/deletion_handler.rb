@@ -41,7 +41,7 @@ module CohortEmails
       ))
     SQL
     REVIEW = "signer_needs_reassignment".freeze
-    EPHEMERAL_SIGNER_TIMING_KEYS = %w[signer_cutoff_required signer_review_recheck].freeze
+    EPHEMERAL_SIGNER_TIMING_KEYS = %w[signer_cutoff_revision_id signer_cutoff_required signer_review_recheck].freeze
     SIGNER_TIMING_KEYS = (%w[signer_invalidated signer_review_ineligible] + EPHEMERAL_SIGNER_TIMING_KEYS).freeze
     SCRUBBED_DELIVERY = {
       scrubbed: true, recipient_user_id: nil, variant_key: nil, reason_code: nil, provider_id: nil,
@@ -94,10 +94,58 @@ module CohortEmails
       rules["category"] == "required_logistics"
     end
 
+    # Resolves the validated approval entry governing an unattempted deferred
+    # signer-review cutoff decision without mutating the frozen occurrence copy.
+    # Enforces school, cohort, sequence entry, and template boundaries on any
+    # persisted deciding revision reference.
+    def self.deciding_approval(delivery, occurrence = delivery.occurrence)
+      default = {
+        snapshot: occurrence.message_snapshot,
+        anchor_date: occurrence.anchor_date,
+        template_version_id: occurrence.template_version_id,
+        from_deciding_revision: false
+      }
+      return default unless unattempted_signer_review?(delivery) &&
+        DueWorkSelector.scheduled?(occurrence) &&
+        occurrence.sequence_entry_key.present? &&
+        delivery.dispatch_timing.is_a?(Hash)
+
+      rev_id = delivery.dispatch_timing["signer_cutoff_revision_id"]
+      return default unless PhaseBindingValidator.id?(rev_id) && rev_id != occurrence.schedule_revision_id
+
+      revision = CohortEmailScheduleRevision.find_by(
+        id: rev_id,
+        school_id: occurrence.school_id,
+        cohort_id: occurrence.cohort_id
+      )
+      entries = revision&.schedule_snapshot&.fetch("entries", nil)
+      return default unless entries.is_a?(Array)
+
+      entry = entries.find do |item|
+        item.is_a?(Hash) &&
+          item["sequence_entry_key"] == occurrence.sequence_entry_key &&
+          item["template_key"] == occurrence.template_key &&
+          item["rules"].is_a?(Hash)
+      end
+      return default unless entry
+
+      anchor_date = begin
+        Date.iso8601(entry["target_date"]) if entry["target_date"].is_a?(String) && entry["target_date"].present?
+      rescue ArgumentError
+        nil
+      end
+      {
+        snapshot: entry,
+        anchor_date:,
+        template_version_id: entry["template_version_id"],
+        from_deciding_revision: true
+      }
+    end
+
     def self.required_for_signer_review?(delivery, occurrence = delivery.occurrence)
       return delivery.attempt_required_logistics != false if ScheduleReconciler.attempted?(delivery)
 
-      definite_required_unattempted?(occurrence)
+      definite_required_unattempted?(deciding_approval(delivery, occurrence).fetch(:snapshot))
     end
 
     # Read-only eligibility check shared by fenced (L4->L5->L6->L11) and
@@ -110,7 +158,11 @@ module CohortEmails
       return true if excluded.nil? ? DataDeletionRequest.excluding_from_grade_exports.exists?(user_id:) : excluded
       return true unless user && !user.archived? && SchoolSetting.valid_cohort_email_address?(user.email) && membership
 
-      snapshot = occurrence.message_snapshot
+      approval = deciding_approval(delivery, occurrence)
+      snapshot = approval.fetch(:snapshot)
+      anchor_date = approval.fetch(:anchor_date)
+      template_version_id = approval.fetch(:template_version_id)
+      from_deciding_revision = approval.fetch(:from_deciding_revision)
       rules = snapshot.is_a?(Hash) && snapshot["rules"].is_a?(Hash) ? snapshot["rules"] : {}
       audience = rules["audience"].is_a?(Hash) ? rules["audience"] : TemplateRules::DEFAULTS["audience"]
 
@@ -141,15 +193,27 @@ module CohortEmails
         return false unless membership.pending? || user.invite_pending?
         return true unless membership.pending?
 
-        resolved_template = if template != :unset
+        resolved_template = if from_deciding_revision
+          if PhaseBindingValidator.id?(template_version_id)
+            CohortEmailTemplateVersion.find_by(
+              id: template_version_id,
+              school_id: occurrence.school_id,
+              cohort_id: [ nil, occurrence.cohort_id ]
+            )
+          end
+        elsif template != :unset
           template
         elsif AdHocIntent.occurrence?(occurrence)
           AdHocIntent.template_for(snapshot)
         elsif occurrence.template_version_id
           occurrence.template_version
         end
-        resolved_zone = school_zone || snapshot["school_time_zone"] || School.where(id: cohort.school_id).pick(:time_zone) || "UTC"
-        !(EnrollmentPolicy.pending_allowed?(cohort, rules.merge("audience" => audience), target: occurrence.anchor_date, template: resolved_template) &&
+        resolved_zone = if from_deciding_revision
+          snapshot["school_time_zone"] || school_zone || School.where(id: cohort.school_id).pick(:time_zone) || "UTC"
+        else
+          school_zone || snapshot["school_time_zone"] || School.where(id: cohort.school_id).pick(:time_zone) || "UTC"
+        end
+        !(EnrollmentPolicy.pending_allowed?(cohort, rules.merge("audience" => audience), target: anchor_date, template: resolved_template) &&
           cohort.start_date && now.in_time_zone(resolved_zone).to_date < cohort.start_date)
       else
         return true unless audience["staff"] && membership.active? && !user.invite_pending?
@@ -654,7 +718,8 @@ module CohortEmails
           next
         else
           had_hidden = AttentionManager.signer_review_ineligible_hidden?(delivery)
-          recheck = had_hidden && !ineligible && delivery.resolved_cutoff_at.present?
+          occurrence = @reviewed.fetch(delivery.occurrence_id)
+          recheck = had_hidden && !ineligible && delivery.resolved_cutoff_at.present? && occurrence.state == "review_required"
           timing = (delivery.dispatch_timing || {}).except(*EPHEMERAL_SIGNER_TIMING_KEYS).merge("signer_invalidated" => true)
           timing = timing.merge("signer_review_ineligible" => true) if ineligible
           timing = timing.merge("signer_review_recheck" => true) if recheck
@@ -666,7 +731,6 @@ module CohortEmails
             @issues << [ delivery, REVIEW ]
           else
             closed_delivery_ids << delivery.id
-            occurrence = @reviewed.fetch(delivery.occurrence_id)
             @deferred_occurrence_ids << occurrence.id if occurrence.schedule_revision_id.nil?
           end
         end

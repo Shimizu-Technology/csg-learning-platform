@@ -446,20 +446,13 @@ module CohortEmails
 
     def required?(delivery)
       return delivery.attempt_required_logistics != false if ScheduleReconciler.attempted?(delivery)
-
-      if DeletionHandler.unattempted_signer_review?(delivery)
-        if delivery.dispatch_timing.is_a?(Hash) && delivery.dispatch_timing.key?("signer_cutoff_required")
-          return delivery.dispatch_timing["signer_cutoff_required"] == true
-        end
-        return DeletionHandler.definite_required_unattempted?(delivery.occurrence)
-      end
+      return DeletionHandler.required_for_signer_review?(delivery, delivery.occurrence) if DeletionHandler.unattempted_signer_review?(delivery)
 
       required_by_snapshot?(delivery.occurrence, delivery)
     end
 
     def check_optional_opt_out?(delivery)
-      !ScheduleReconciler.attempted?(delivery) &&
-        !(delivery.dispatch_timing.is_a?(Hash) && delivery.dispatch_timing["signer_cutoff_required"] == true)
+      !ScheduleReconciler.attempted?(delivery)
     end
 
     def signer_invalidated_ineligible?(delivery, locks, now)

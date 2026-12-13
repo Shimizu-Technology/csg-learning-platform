@@ -31,8 +31,11 @@ module CohortEmails
       delivery.state == "cancelled" && future && !attempted?(delivery) && REACTIVATABLE.include?(delivery.reason_code)
     end
 
-    def initialize(revision, actor:)
+    def initialize(revision, actor:, locked_users: nil, locked_memberships: nil, locked_user_ids: nil)
       @revision, @actor = revision, actor
+      @locked_users = locked_users
+      @locked_memberships = locked_memberships
+      @locked_user_ids = locked_user_ids
       @cohort = revision.cohort
       @now = revision.approved_at
       @entries_by_revision = {}
@@ -88,7 +91,7 @@ module CohortEmails
         return stop_occurrence(plan, "cancelled", "not_eligible_for_email")
       end
       if occurrence.state == "expired"
-        return plan.merge(state: "expired", reason: "cutoff_expired")
+        return plan.merge(state: "expired", reason: "cutoff_expired", already_expired: true)
       end
       return reconcile_manual(plan) if occurrence.source_kind == "manual"
       if entry.nil? || entry.fetch("template_key") != occurrence.template_key || entry.dig("rules", "trigger", "kind") == "manual"
@@ -233,13 +236,18 @@ module CohortEmails
       end
       lapsing = (attributes[:state] || delivery.state) == "expired"
       deferred_signer_expiry = false
+      pre_cutoff_deferred_review = false
+      fenced_ineligible = nil
+      effective_cutoff = nil
       if signer_review && lapsing && !excluded?(delivery)
         effective_cutoff = (attributes.key?(:resolved_cutoff_at) ? attributes[:resolved_cutoff_at] : delivery.resolved_cutoff_at) ||
           plan.fetch(:occurrence).expires_at || @now
-        # ScheduleApprover fences actor/signers, not all recipients. Defer
-        # terminal expiry/skip adjudication to MaintenancePass (Settlement#expire)
-        # under L4->L5->L6->L11->L12 instead of deciding from advisory L11 reads
-        # or making cutoff-only work sendable via DueWorkSelector.
+        # Defer terminal expiry/skip adjudication to MaintenancePass (Settlement#expire)
+        # under L4->L5->L6->L11->L12 without making cutoff-only work sendable via DueWorkSelector.
+        # When cutoff is still in the future (no eligible tick), evaluate fenced
+        # L4->L5->L6->L11 eligibility so an eligible definite-required copy keeps
+        # an actionable pre-cutoff review item while ineligible/private or
+        # optional/unknown-category copies stay hidden/unalerted.
         attributes[:state] = "review_required"
         attributes[:reason_code] = if effective_cutoff > @now
           "no_eligible_tick"
@@ -250,6 +258,27 @@ module CohortEmails
         attributes[:next_eligible_at] = nil
         attributes[:settled_at] = nil
         deferred_signer_expiry = true
+        if effective_cutoff > @now && !plan[:state] && @locked_users && @locked_memberships && @locked_user_ids
+          recipient_id = delivery.recipient_user_id
+          if recipient_id && !@locked_user_ids.include?(recipient_id)
+            raise ScheduleApprover::MissingRecipientLocks.new([ recipient_id ])
+          end
+
+          occurrence = plan.fetch(:occurrence)
+          target_entry = plan[:entry] || plan[:prior] || occurrence.message_snapshot.presence
+          definite_required = DeletionHandler.definite_required_unattempted?(target_entry)
+          fenced_ineligible = DeletionHandler.recipient_ineligible?(
+            delivery:,
+            occurrence:,
+            cohort: @cohort,
+            user: @locked_users[recipient_id],
+            membership: @locked_memberships[recipient_id],
+            now: @now,
+            excluded: false,
+            check_optional_opt_out: false
+          )
+          pre_cutoff_deferred_review = !fenced_ineligible && definite_required
+        end
       end
       if signer_review || had_signer_hidden ||
           (delivery.dispatch_timing.is_a?(Hash) &&
@@ -257,14 +286,27 @@ module CohortEmails
         raw_timing = attributes[:dispatch_timing] || delivery.dispatch_timing
         timing = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
         if deferred_signer_expiry
-          target_entry = plan[:entry] || plan[:prior] || plan.fetch(:occurrence).message_snapshot.presence
-          timing = timing.merge("signer_cutoff_required" => DeletionHandler.definite_required_unattempted?(target_entry))
+          if effective_cutoff > @now && !plan[:state]
+            if fenced_ineligible == true
+              timing = timing.merge("signer_review_ineligible" => true)
+            elsif pre_cutoff_deferred_review
+              timing = timing.except("signer_review_ineligible")
+            end
+          else
+            deciding_revision_id = if plan[:already_expired]
+              prior_rev_id = delivery.dispatch_timing["signer_cutoff_revision_id"] if delivery.dispatch_timing.is_a?(Hash)
+              prior_rev_id if PhaseBindingValidator.id?(prior_rev_id)
+            elsif plan[:entry] && plan.fetch(:occurrence).schedule_revision_id != @revision.id
+              @revision.id
+            end
+            timing = timing.merge("signer_cutoff_revision_id" => deciding_revision_id) if deciding_revision_id
+          end
         end
         attributes[:dispatch_timing] = timing unless timing == raw_timing
       end
       delivery.assign_attributes(attributes)
       delivery.save! if delivery.changed?
-      update_delivery_attention(delivery, plan, signer_review:, deferred_signer_expiry:)
+      update_delivery_attention(delivery, plan, signer_review:, deferred_signer_expiry:, pre_cutoff_deferred_review:)
     end
 
     # Occurrences whose unchanged entry holds a learner because their progress
@@ -438,10 +480,13 @@ module CohortEmails
       (variant || rules)&.fetch("category") == "required_logistics"
     end
 
-    def update_delivery_attention(delivery, plan, signer_review: false, deferred_signer_expiry: false)
+    def update_delivery_attention(delivery, plan, signer_review: false, deferred_signer_expiry: false, pre_cutoff_deferred_review: false)
       occurrence = plan.fetch(:occurrence)
       if deferred_signer_expiry
         resolve_review(occurrence:, delivery:, code: "no_longer_applicable")
+        if pre_cutoff_deferred_review
+          @attention << { occurrence:, recipient_delivery_id: delivery.id, reason_code: "reapproval_required" }
+        end
         return
       end
       if delivery.state.in?(%w[cancelled expired skipped]) || excluded?(delivery)
@@ -491,8 +536,15 @@ module CohortEmails
         .or(deliveries.where(reason_code: "not_eligible_for_email"))
       inapplicable_item_ids = all_open.where(recipient_delivery_id: inapplicable.select(:id)).ids.to_set
 
+      kept_keys = @attention.to_set do |issue|
+        reason = issue.fetch(:reason_code)
+        target = issue[:recipient_delivery_id] ? "delivery:#{issue[:recipient_delivery_id]}" : "occurrence:#{issue[:occurrence].id}"
+        "#{reason}:#{target}"
+      end
       scope.where(occurrence_id: occurrence_ids).or(cohort_review).or(all_open.where(id: inapplicable_item_ids.to_a))
         .order(:id).lock(LOCK).each do |item|
+        next if !inapplicable_item_ids.include?(item.id) && kept_keys.include?(item.dedupe_key)
+
         code = if inapplicable_item_ids.include?(item.id)
           "no_longer_applicable"
         elsif item.occurrence_id
