@@ -428,7 +428,11 @@ module CohortEmails
       # Leave held work due by its cutoff so it can settle even when no
       # further send window fits.
       next_check = [ tick, delivery.resolved_cutoff_at, delivery.replay_deadline_at ].compact.min || now + 1.hour
-      delivery.update!(state: "held", reason_code: reason, next_eligible_at: next_check, queue_lease_token: nil, queue_lease_expires_at: nil)
+      attrs = { state: "held", reason_code: reason, next_eligible_at: next_check, queue_lease_token: nil, queue_lease_expires_at: nil }
+      if AttentionManager.signer_review_ineligible_hidden?(delivery)
+        attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_review_ineligible")
+      end
+      delivery.update!(attrs)
       attention(delivery, "required_mail_held")
       false
     end
@@ -478,14 +482,19 @@ module CohortEmails
       else
         required ? "failed" : "skipped"
       end
-      close(delivery, now, state, "suppressed")
+      close(delivery, now, state, "suppressed", clear_signer_flags: required)
       attention(delivery, state == "uncertain" ? "required_mail_uncertain" : "required_mail_suppressed") if required
       false
     end
 
-    def close(delivery, now, state, reason = nil)
-      delivery.update!(state:, reason_code: reason, replay_body: nil, settled_at: (now unless state == "review_required"), next_eligible_at: nil,
-        queue_lease_token: nil, queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil)
+    def close(delivery, now, state, reason = nil, clear_signer_flags: false)
+      attrs = { state:, reason_code: reason, replay_body: nil, settled_at: (now unless state == "review_required"), next_eligible_at: nil,
+        queue_lease_token: nil, queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil }
+      if clear_signer_flags && delivery.dispatch_timing.is_a?(Hash) &&
+          (delivery.dispatch_timing.key?("signer_invalidated") || delivery.dispatch_timing.key?("signer_review_ineligible"))
+        attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_invalidated", "signer_review_ineligible")
+      end
+      delivery.update!(attrs)
       false
     end
 

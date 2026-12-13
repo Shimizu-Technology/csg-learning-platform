@@ -434,6 +434,8 @@ module CohortEmails
           user = User.lock("FOR SHARE").find_by(id: candidate.recipient_user_id) # L4
           next false unless user
 
+          membership = SchoolMembership.lock("FOR SHARE").find_by(school_id: candidate.school_id, user_id: user.id) # L5
+
           cohort_id = candidate.occurrence&.cohort_id ||
             CohortEmailOccurrence.where(id: candidate.occurrence_id, school_id: candidate.school_id).pick(:cohort_id)
           next false unless cohort_id
@@ -452,6 +454,20 @@ module CohortEmails
 
           occurrence = CohortEmailOccurrence.find_by(id: delivery.occurrence_id, school_id: delivery.school_id)
           next false unless occurrence && occurrence.cohort_id == cohort.id && !occurrence.resolved_separately?
+
+          if DeletionHandler.unattempted_signer_review?(delivery) ||
+              DeletionHandler.signer_invalidated_in_flight?(delivery) ||
+              AttentionManager.signer_review_ineligible_hidden?(delivery)
+            next false unless DeletionHandler.required_for_signer_review?(delivery, occurrence)
+            next false if DeletionHandler.recipient_ineligible?(
+              delivery:, occurrence:, cohort:, user:, membership:, now: @clock.call,
+              excluded: false, check_optional_opt_out: !ScheduleReconciler.attempted?(delivery)
+            )
+
+            if AttentionManager.signer_review_ineligible_hidden?(delivery)
+              delivery.update!(dispatch_timing: delivery.dispatch_timing.except("signer_review_ineligible"))
+            end
+          end
 
           CohortEmailAttentionItem.create_or_find_open!( # L12
             cohort: cohort,

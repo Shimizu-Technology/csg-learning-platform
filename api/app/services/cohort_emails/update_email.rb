@@ -891,8 +891,9 @@ module CohortEmails
           still_hidden = AttentionManager.signer_review_ineligible_hidden?(delivery)
           attrs = (untimeable_timing || {}).merge(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil,
             state: "review_required", reason_code: "no_eligible_tick", settled_at: nil)
-          preserved = DeletionHandler.preserve_signer_timing(delivery, attrs[:dispatch_timing] || delivery.dispatch_timing)
-          attrs[:dispatch_timing] = preserved unless preserved == delivery.dispatch_timing
+          raw_timing = attrs[:dispatch_timing] || delivery.dispatch_timing
+          preserved = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
+          attrs[:dispatch_timing] = preserved unless preserved == raw_timing
           delivery.update!(attrs)
           reblocked_public_ids << delivery.id
           issues << [ delivery, HELD_REASON ] unless still_hidden

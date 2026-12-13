@@ -136,7 +136,7 @@ module CohortEmails
       end
       return false unless cohort_id
 
-      CohortEmailRecipientDelivery.uncached do
+      accepted = CohortEmailRecipientDelivery.uncached do
         CohortEmailRecipientDelivery.transaction do
           now = @clock.call
           binds = {
@@ -162,7 +162,8 @@ module CohortEmails
             ),
             locked AS MATERIALIZED (
               SELECT d.id, d.school_id, d.occurrence_id, d.state, d.scrubbed,
-                     d.recipient_user_id, d.attempt_number, d.attempt_token, d.ever_ambiguous
+                     d.recipient_user_id, d.attempt_number, d.attempt_token, d.ever_ambiguous,
+                     (COALESCE(d.dispatch_timing ->> 'signer_invalidated', 'false') = 'true') AS signer_attributed
               FROM cohort_email_recipient_deliveries d
               WHERE d.id = :id AND d.school_id = :school_id AND d.occurrence_id = :occurrence_id
                 AND EXISTS (SELECT 1 FROM l6)
@@ -191,6 +192,7 @@ module CohortEmails
               FROM locked
               WHERE d.id = locked.id
                 AND NOT locked.scrubbed
+                AND NOT locked.signer_attributed
                 AND locked.recipient_user_id IS NOT DISTINCT FROM :recipient_user_id
                 AND locked.state <> 'accepted'
                 AND locked.attempt_number >= :attempt_number
@@ -215,13 +217,25 @@ module CohortEmails
                          OR locked.ever_ambiguous
                          OR locked.state <> 'authorized'
                      FROM locked
-                   ), FALSE) AS needs_attention_recheck
+                   ), FALSE) AS needs_attention_recheck,
+                   COALESCE((
+                     SELECT locked.signer_attributed
+                        AND NOT locked.scrubbed
+                        AND locked.recipient_user_id IS NOT DISTINCT FROM :recipient_user_id
+                        AND locked.state <> 'accepted'
+                        AND locked.attempt_number >= :attempt_number
+                        AND (locked.attempt_number > :attempt_number OR locked.attempt_token IS NULL OR locked.attempt_token = :attempt_token)
+                     FROM locked
+                   ), FALSE) AS needs_signer_accept
           SQL
           row = CohortEmailRecipientDelivery.connection.exec_query(sql, "CohortEmailSettlement Accept").rows.first
           bool = ActiveModel::Type::Boolean.new
-          accepted = bool.cast(row&.first)
+          accepted_row = bool.cast(row&.first)
           needs_attention_recheck = bool.cast(row&.[](3))
-          if accepted
+          needs_signer_accept = bool.cast(row&.[](4))
+          next :signer_accept if needs_signer_accept
+
+          if accepted_row
             if needs_attention_recheck
               recheck_sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { now:, school_id: attempt.school_id, cohort_id:, id: attempt.id } ])
                 UPDATE cohort_email_attention_items
@@ -236,9 +250,52 @@ module CohortEmails
             SchoolMailAcceptanceRecorder.enqueue_in_transaction!(school_id: attempt.school_id,
               recipient_digest: SchoolMailDelivery.recipient_digest(address), provider_id:)
           end
-          accepted
+          accepted_row
         end
       end
+      return accept_signer_attributed(attempt, provider_id, address) if accepted == :signer_accept
+
+      accepted
+    end
+
+    # Signer-attributed late 2xx receipts lock L4->L5->L6->L11->L12 so current
+    # recipient eligibility is checked before clearing reason_code. Keeps
+    # receipt idempotency, scrubbed acceptance, and ordered L12 semantics.
+    def accept_signer_attributed(attempt, provider_id, address)
+      with_delivery(attempt) do |delivery, user, membership, cohort|
+        if delivery.scrubbed?
+          delivery.update_columns(state: "accepted") if delivery.state == "uncertain"
+          next false
+        end
+
+        next false unless delivery.state != "accepted" &&
+          delivery.attempt_number >= attempt.attempt_number &&
+          (delivery.attempt_number > attempt.attempt_number ||
+            delivery.attempt_token.nil? ||
+            delivery.attempt_token == attempt.attempt_token)
+
+        now = @clock.call
+        ineligible = delivery.reason_code == "not_eligible_for_email" ||
+          (DeletionHandler.signer_attributed?(delivery) &&
+            DeletionHandler.recipient_ineligible?(
+              delivery:, occurrence: delivery.occurrence, cohort:, user:, membership:, now:,
+              excluded: excluded?(user)
+            ))
+        attrs = closed_attributes(now).merge(state: "accepted", reason_code: nil, provider_id:)
+        if ineligible
+          unless AttentionManager.signer_review_ineligible_hidden?(delivery)
+            attrs[:dispatch_timing] = (delivery.dispatch_timing || {}).merge("signer_review_ineligible" => true)
+          end
+        elsif delivery.dispatch_timing.is_a?(Hash) &&
+            (delivery.dispatch_timing.key?("signer_invalidated") || delivery.dispatch_timing.key?("signer_review_ineligible"))
+          attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_invalidated", "signer_review_ineligible")
+        end
+        delivery.update!(attrs)
+        AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now, resolution: "cleared_automatically")
+        SchoolMailAcceptanceRecorder.enqueue_in_transaction!(school_id: delivery.school_id,
+          recipient_digest: SchoolMailDelivery.recipient_digest(address), provider_id:)
+        true
+      end || false
     end
 
     def settle_failure(delivery, outcome, response, user, membership, cohort)
@@ -386,7 +443,10 @@ module CohortEmails
     def terminal(delivery, now, state, reason, excluded: false, clear_signer_flags: false)
       state = "uncertain" if delivery.ever_ambiguous?
       attrs = closed_attributes(now).merge(state:, reason_code: reason)
-      if !excluded && clear_signer_flags && delivery.dispatch_timing.is_a?(Hash) &&
+      if excluded && DeletionHandler.signer_attributed?(delivery) &&
+          !AttentionManager.signer_review_ineligible_hidden?(delivery)
+        attrs[:dispatch_timing] = (delivery.dispatch_timing || {}).merge("signer_review_ineligible" => true)
+      elsif !excluded && clear_signer_flags && delivery.dispatch_timing.is_a?(Hash) &&
           (delivery.dispatch_timing.key?("signer_invalidated") || delivery.dispatch_timing.key?("signer_review_ineligible"))
         attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_invalidated", "signer_review_ineligible")
       end

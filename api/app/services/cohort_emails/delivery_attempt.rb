@@ -115,11 +115,7 @@ module CohortEmails
       end
 
       if (reason = elapsed_deadline(delivery, now, live_now))
-        if signer_review_ineligible?(delivery, locks, now)
-          settle_excluded(delivery, now)
-        else
-          finish(delivery, now, reason, locks:)
-        end
+        settle_elapsed_deadline(delivery, now, reason, locks:)
         return
       end
 
@@ -155,10 +151,10 @@ module CohortEmails
       now = @clock.call
       live_now = @live_clock.call
       if (reason = elapsed_deadline(delivery, now, live_now))
-        finish(delivery, now, reason, locks:)
+        settle_elapsed_deadline(delivery, now, reason, locks:)
         return
       end
-      if pending_past_start?(delivery, locks, now)
+      if pending_past_start?(delivery, locks, now) || enrollment_access_expired?(delivery, locks, now)
         settle_excluded(delivery, now)
         return
       end
@@ -185,6 +181,7 @@ module CohortEmails
 
           if admitted && (elapsed_deadline(delivery, now, live_now) ||
             pending_past_start?(delivery, locks, now) ||
+            enrollment_access_expired?(delivery, locks, now) ||
             !WindowCalculator.eligible_at?(delivery, instant: now, quiet_window:))
             raise ActiveRecord::Rollback
           end
@@ -197,10 +194,10 @@ module CohortEmails
         end
         return unless admitted
         if (reason = elapsed_deadline(delivery, now, live_now))
-          finish(delivery, now, reason, locks:)
+          settle_elapsed_deadline(delivery, now, reason, locks:)
           return
         end
-        if pending_past_start?(delivery, locks, now)
+        if pending_past_start?(delivery, locks, now) || enrollment_access_expired?(delivery, locks, now)
           settle_excluded(delivery, now)
           return
         end
@@ -307,7 +304,9 @@ module CohortEmails
 
       if (next_tick = next_tick_before_deadlines(delivery, now, live_now, quiet_window))
         delivery.update!(next_eligible_at: next_tick, queue_lease_token: nil, queue_lease_expires_at: nil)
-      elsif signer_review_ineligible?(delivery, locks, now)
+      elsif pending_past_start?(delivery, locks, now) ||
+          enrollment_access_expired?(delivery, locks, now) ||
+          signer_review_ineligible?(delivery, locks, now)
         settle_excluded(delivery, now)
       else
         finish(delivery, now, "no_eligible_tick", locks:)
@@ -327,15 +326,30 @@ module CohortEmails
       delivery.first_attempted_at ? "cutoff_expired_after_attempt" : "cutoff_expired"
     end
 
+    def settle_elapsed_deadline(delivery, now, reason, locks:)
+      if pending_past_start?(delivery, locks, now) ||
+          enrollment_access_expired?(delivery, locks, now) ||
+          signer_review_ineligible?(delivery, locks, now)
+        settle_excluded(delivery, now)
+      else
+        finish(delivery, now, reason, locks:)
+      end
+    end
+
     def settle_excluded(delivery, now)
-      settle(delivery, now, delivery.ever_ambiguous? ? "uncertain" : "skipped", "not_eligible_for_email")
+      mark_signer_ineligible = DeletionHandler.signer_attributed?(delivery) &&
+        !AttentionManager.signer_review_ineligible_hidden?(delivery)
+      settle(delivery, now, delivery.ever_ambiguous? ? "uncertain" : "skipped", "not_eligible_for_email",
+        mark_signer_ineligible:)
       AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now)
     end
 
-    def settle(delivery, now, state, reason, clear_signer_flags: false)
+    def settle(delivery, now, state, reason, clear_signer_flags: false, mark_signer_ineligible: false)
       attrs = { state:, reason_code: reason, replay_body: nil, settled_at: now, next_eligible_at: nil,
         queue_lease_token: nil, queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil }
-      if clear_signer_flags && delivery.dispatch_timing.is_a?(Hash) &&
+      if mark_signer_ineligible
+        attrs[:dispatch_timing] = (delivery.dispatch_timing || {}).merge("signer_review_ineligible" => true)
+      elsif clear_signer_flags && delivery.dispatch_timing.is_a?(Hash) &&
           (delivery.dispatch_timing.key?("signer_invalidated") || delivery.dispatch_timing.key?("signer_review_ineligible"))
         attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_invalidated", "signer_review_ineligible")
       end
@@ -444,6 +458,16 @@ module CohortEmails
       else
         DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: delivery.recipient_user_id)
       end
+    end
+
+    def enrollment_access_expired?(delivery, locks, now)
+      return false unless delivery.has_attribute?(:active_enrollment_access_expires_at)
+
+      membership = locks.memberships.find { |record| record.user_id == delivery.recipient_user_id }
+      return false unless membership&.student?
+
+      expires_at = Enrollment.type_for_attribute(:access_expires_at).cast(delivery[:active_enrollment_access_expires_at])
+      expires_at.present? && expires_at <= now
     end
 
     def pending_past_start?(delivery, locks, now)

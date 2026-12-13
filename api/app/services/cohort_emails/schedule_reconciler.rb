@@ -254,8 +254,9 @@ module CohortEmails
         end
       end
       if signer_review || had_signer_hidden
-        timing = DeletionHandler.preserve_signer_timing(delivery, attributes[:dispatch_timing] || delivery.dispatch_timing)
-        attributes[:dispatch_timing] = timing unless timing == delivery.dispatch_timing
+        raw_timing = attributes[:dispatch_timing] || delivery.dispatch_timing
+        timing = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
+        attributes[:dispatch_timing] = timing unless timing == raw_timing
       end
       delivery.assign_attributes(attributes)
       delivery.save! if delivery.changed?
