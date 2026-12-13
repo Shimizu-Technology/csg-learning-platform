@@ -573,7 +573,7 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     assert invite.reload.archived?
   end
 
-  test "signer deletion clears retry replay_body for an excluded recipient without opening a recipient alert" do
+  test "signer deletion clears retained retry copy and closes old alerts for an excluded recipient" do
     signer = person("signer-excluded", :instructor)
     CohortEmailRoleAssignment.create!(school_id: @school.id, cohort: @cohorts.fetch(@school.id), role_key: "program_lead",
       staff_user: signer, title_override: "Lead")
@@ -584,7 +584,8 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     ))
     row = delivery(occ, @learner, **attempted("retryable_uncertain"), ever_ambiguous: true,
       replay_body: JSON.generate(to: @learner.email, subject: "Notice", html: "<p>Signed by #{signer.full_name}</p>"))
-    DataDeletionRequest.create!(user: @learner, status: :pending)
+    old_alert = attention(row, "required_mail_held")
+    deletion = DataDeletionRequest.create!(user: @learner, status: :pending)
 
     complete(open_request(signer))
 
@@ -592,7 +593,12 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     assert_equal "uncertain", row.state
     assert_nil row.replay_body
     assert_not_nil row.settled_at
+    assert_equal "no_longer_applicable", old_alert.reload.resolution_code
     assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: row.id)
+    assert_equal "not_eligible_for_email", row.reason_code
+
+    deletion.update!(status: :declined, resolved_by: @operator, resolved_at: Time.current, retention_note: "Synthetic decline")
+    refute CohortEmails::AttentionManager.visible_scope(@cohorts.fetch(@school.id)).exists?(id: old_alert.id)
   end
 
   private
