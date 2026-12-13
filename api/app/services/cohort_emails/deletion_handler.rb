@@ -719,7 +719,8 @@ module CohortEmails
         else
           had_hidden = AttentionManager.signer_review_ineligible_hidden?(delivery)
           occurrence = @reviewed.fetch(delivery.occurrence_id)
-          recheck = had_hidden && !ineligible && delivery.resolved_cutoff_at.present? && occurrence.state == "review_required"
+          recheck = had_hidden && !ineligible && delivery.resolved_cutoff_at.present? &&
+            occurrence.state.in?(%w[review_required completed])
           timing = (delivery.dispatch_timing || {}).except(*EPHEMERAL_SIGNER_TIMING_KEYS).merge("signer_invalidated" => true)
           timing = timing.merge("signer_review_ineligible" => true) if ineligible
           timing = timing.merge("signer_review_recheck" => true) if recheck

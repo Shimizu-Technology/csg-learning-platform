@@ -161,7 +161,7 @@ class ScheduledTickTest < ActiveSupport::TestCase
 
   test "cohort_emails preserves maintenance_continuations on error unless the runner supplies a newer checkpoint" do
     prior_success = Time.utc(2026, 11, 17, 9)
-    saved_cursor = { "42" => { "occurrence_id" => 101, "scheduled_at" => "2026-11-17T09:00:00.000000Z", "after_user_id" => 200 } }
+    saved_cursor = { "42" => { "resolved_cutoff_at" => "2026-11-24T09:00:00.000000Z", "after_id" => 200 } }
     ScheduledTaskRun.create!(
       name: "cohort_emails",
       last_attempted_at: prior_success,
@@ -184,7 +184,7 @@ class ScheduledTickTest < ActiveSupport::TestCase
     assert_equal saved_cursor, checkpoint.last_result["maintenance_continuations"]
 
     # 2. Error after TickRunner supplies a newer maintenance_continuations checkpoint saves the newer cursor.
-    newer_cursor = { "42" => { "occurrence_id" => 101, "scheduled_at" => "2026-11-17T09:00:00.000000Z", "after_user_id" => 400 } }
+    newer_cursor = { "42" => { "resolved_cutoff_at" => "2026-11-24T09:00:00.000000Z", "after_id" => 400 } }
     failing_after_maint = Object.new
     failing_after_maint.define_singleton_method(:call) do |metrics:, **|
       metrics[:maintenance_continuations] = newer_cursor

@@ -77,7 +77,7 @@ module CohortEmails
         now = @clock.call
         occurrence = delivery.occurrence
         if delivery.state != "review_required" || delivery.reason_code != DeletionHandler::REVIEW ||
-            ScheduleReconciler.attempted?(delivery) || occurrence.state == "cancelled" ||
+            ScheduleReconciler.attempted?(delivery) || occurrence.state.in?(%w[cancelled expired]) ||
             occurrence.resolved_separately? || cohort.archived?
           delivery.update!(dispatch_timing: delivery.dispatch_timing.except("signer_review_recheck"))
           next true
