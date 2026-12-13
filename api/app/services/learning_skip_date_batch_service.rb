@@ -111,7 +111,7 @@ class LearningSkipDateBatchService
   end
 
   # Acquires row locks in canonical order (School -> SchoolSetting -> Curricula ->
-  # Cohorts -> Enrollments -> Modules -> Lessons -> Schedules -> Windows) inside a transaction.
+  # User -> Cohorts -> Enrollments -> Modules -> Lessons -> Schedules -> Windows) inside a transaction.
   # When a transaction_wrapper block (e.g., `with_school_admin_write`) is given,
   # each retry attempt opens and aborts its own top-level transaction.
   def apply!(cohort_id: nil, add: [], remove_ids: [], fingerprint:, cutoff_date: nil, confirm_conflicts: false, confirm_shortening: false, actor:, &transaction_wrapper)
@@ -168,9 +168,10 @@ class LearningSkipDateBatchService
     prelim_removed_rows = resolve_removals!(prelim_skip_dates, prelim_remove_ids, scope_cohort: prelim_cohort)
     affected_cohort_ids = affected_cohort_ids_for(scope_cohort: prelim_cohort, adds: prelim_adds, removed_rows: prelim_removed_rows)
 
-    locked_cohorts, locked_curriculum_ids = lock_batch_resources!(
+    locked_cohorts, locked_curriculum_ids, locked_actor = lock_batch_resources!(
       scope_cohort_id: prelim_cohort&.id,
-      affected_cohort_ids: affected_cohort_ids
+      affected_cohort_ids: affected_cohort_ids,
+      actor: actor
     )
     locked_scope_cohort = if prelim_cohort
       locked_cohorts.find { |cohort| cohort.id == prelim_cohort.id } ||
@@ -239,7 +240,7 @@ class LearningSkipDateBatchService
           cohort_id: item[:cohort_id],
           skip_on: item[:skip_on],
           label: item[:label],
-          created_by_id: actor.id,
+          created_by_id: locked_actor.id,
           created_at: timestamp,
           updated_at: timestamp
         }
@@ -758,10 +759,11 @@ class LearningSkipDateBatchService
   # Acquire transaction-scoped row locks in canonical ascending order matching
   # CurriculumCopyForCohort, ModulesController, and LessonsController so a
   # concurrent schedule/lesson insert or edit cannot slip between fingerprint
-  # verification and publication. Always locks curricula before cohorts and
-  # restarts the transaction from scratch if any locked cohort moved onto an
-  # unlocked curriculum. Row locks only (transaction-mode PgBouncer safe).
-  def lock_batch_resources!(scope_cohort_id:, affected_cohort_ids:)
+  # verification and publication. Always locks curricula (L3) and the actor's
+  # users row (L4) before cohorts (L6), and restarts the transaction from
+  # scratch if any locked cohort moved onto an unlocked curriculum. Row locks
+  # only (transaction-mode PgBouncer safe).
+  def lock_batch_resources!(scope_cohort_id:, affected_cohort_ids:, actor:)
     cohort_scope = if scope_cohort_id
       @context.cohorts.where(id: scope_cohort_id)
     elsif affected_cohort_ids
@@ -776,6 +778,10 @@ class LearningSkipDateBatchService
     else
       []
     end
+
+    # L4 before L6 (cohorts): account deletion completion locks the requester's
+    # users row FOR NO KEY UPDATE first, then scrubs learning_skip_dates.created_by_id.
+    locked_actor = lock_actor!(actor)
 
     locked_cohorts = cohort_scope.order(:id).lock("FOR NO KEY UPDATE").to_a
     if scope_cohort_id && locked_cohorts.empty?
@@ -809,7 +815,16 @@ class LearningSkipDateBatchService
       CohortModuleSubmissionWindow.where(cohort_id: locked_cohort_ids, school_id: @school.id).order(:id).lock("FOR SHARE").load
     end
 
-    [ locked_cohorts, actual_curriculum_ids ]
+    [ locked_cohorts, actual_curriculum_ids, locked_actor ]
+  end
+
+  def lock_actor!(actor)
+    locked_actor = actor&.id ? User.lock("FOR SHARE").find_by(id: actor.id) : nil
+    if locked_actor.nil? || locked_actor.archived? || DataDeletionRequest.status_completed.exists?(user_id: locked_actor.id)
+      raise SchoolContext::Denied
+    end
+
+    locked_actor
   end
 
   def load_cohort_dataset(cohorts)
