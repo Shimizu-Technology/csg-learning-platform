@@ -345,8 +345,15 @@ module CohortEmails
           delivery.update!(reason_code: "reapproval_required") unless delivery.retry_invalidated?
           next
         end
-        next if delivery.recipient_user_id.nil? || excluded.include?(delivery.recipient_user_id) ||
-          delivery.reason_code == "not_eligible_for_email"
+        if delivery.recipient_user_id.nil? || excluded.include?(delivery.recipient_user_id) ||
+            delivery.reason_code == "not_eligible_for_email"
+          if ScheduleReconciler.ambiguous_attempt?(delivery)
+            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", reason_code: REVIEW, settled_at: @now)
+          elsif delivery.replay_body.present?
+            delivery.update!(**ScheduleReconciler::CLEAR_RETRY)
+          end
+          next
+        end
 
         required = required?(delivery)
         if ScheduleReconciler.ambiguous_attempt?(delivery)

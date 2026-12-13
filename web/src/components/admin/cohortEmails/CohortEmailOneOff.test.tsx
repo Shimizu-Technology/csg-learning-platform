@@ -20,7 +20,8 @@ const options: components['schemas']['CohortEmailOneOffOptions'] = {
   validity_days: 7, one_offs: [],
 }
 const queued: OneOff = {
-  id: 41, subject: 'Room change', category: 'required_logistics', audience: { students: true, staff: false },
+  id: 41, subject: 'Room change', body: 'Hello {first_name}, class meets in room 4.', message_digest: 'msg-digest-1',
+  category: 'required_logistics', audience: { students: true, staff: false },
   signer: { role_key: 'program_lead', name: 'Avery Admin', title: 'Director' }, state: 'active',
   confirmed_at: '2027-03-15T08:30:00Z', expires_at: '2027-03-23T00:00:00Z',
   counts: { queued: 12, sent: 0, needs_review: 0, not_sent: 0 }, needs_confirmation: false,
@@ -119,7 +120,21 @@ it('editing after a preview asks for a new preview', async () => {
   expect(button('Preview email')).toBeDefined()
 })
 
-it('offers a held email to a current admin to confirm again', async () => {
+it('distinguishes optional mail hold behavior in the preview summary', async () => {
+  vi.spyOn(api, 'getCohortEmailOneOffs').mockResolvedValue({ data: options, error: null })
+  vi.spyOn(api, 'previewCohortEmailOneOff').mockResolvedValue({
+    data: { ...preview, preview: { ...preview.preview, category: 'optional' } }, error: null,
+  })
+  await mount()
+  await compose()
+  const optionalRadio = Array.from(host.querySelectorAll('input[type="radio"]'))[1] as HTMLInputElement
+  await act(async () => optionalRadio.click())
+  await act(async () => button('Preview email')!.click())
+  const review = host.querySelector('[aria-label="Review before sending"]')!
+  expect(review.textContent).toContain('if school sending is on hold or at its limit, optional email is skipped.')
+})
+
+it('shows the stored copy before a current admin confirms a held email again', async () => {
   const held: OneOff = { ...queued, counts: { queued: 0, sent: 3, needs_review: 2, not_sent: 0 }, state: 'review_required', needs_confirmation: true }
   vi.spyOn(api, 'getCohortEmailOneOffs').mockResolvedValue({ data: { ...options, one_offs: [held] }, error: null })
   const reconfirming = vi.spyOn(api, 'reconfirmCohortEmailOneOff').mockResolvedValue({
@@ -129,9 +144,14 @@ it('offers a held email to a current admin to confirm again', async () => {
   await mount()
   const group = host.querySelector('[aria-label="Confirm Room change again"]')!
   expect(host.textContent).toContain('Held · 2 emails need confirming again')
-  expect(group.textContent).toContain('on hold until a current admin confirms it again')
-  await act(async () => (group.querySelector('button') as HTMLButtonElement).click())
-  expect(reconfirming).toHaveBeenCalledWith(9, 41, { signer_role_key: 'school', activation_version: 3 })
+  expect(group.textContent).toContain('reviews the stored copy and confirms it again')
+  expect(button('Confirm again')).toBeUndefined()
+
+  await act(async () => button('Review to confirm again')!.click())
+  expect(group.textContent).toContain('Hello {first_name}, class meets in room 4.')
+  expect(group.textContent).toContain('Required class information to learners')
+  await act(async () => button('Confirm again')!.click())
+  expect(reconfirming).toHaveBeenCalledWith(9, 41, { signer_role_key: 'school', activation_version: 3, message_digest: 'msg-digest-1' })
   expect(host.textContent).toContain('2 waiting · 3 sent')
   expect(host.querySelector('[aria-label="Confirm Room change again"]')).toBeNull()
 })
@@ -171,17 +191,17 @@ it('confirms held mail again with the reloaded activation and signer list after 
       error: null,
     })
   await mount()
-  const again = () => host.querySelector('[aria-label="Confirm Room change again"] button') as HTMLButtonElement
-  await act(async () => again().click())
+  await act(async () => button('Review to confirm again')!.click())
+  await act(async () => button('Confirm again')!.click())
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('The composer now has the current settings.')
   expect(api.getCohortEmailOneOffs).toHaveBeenCalledTimes(2)
   expect(Array.from(host.querySelectorAll('[aria-label="Confirm Room change again"] option'), (option) => option.textContent))
     .toEqual(['Program lead · Avery Admin · Director'])
 
-  await act(async () => again().click())
+  await act(async () => button('Confirm again')!.click())
   expect(reconfirming.mock.calls.map(([, , body]) => body)).toEqual([
-    { signer_role_key: 'school', activation_version: 3 },
-    { signer_role_key: 'program_lead', activation_version: 4 },
+    { signer_role_key: 'school', activation_version: 3, message_digest: 'msg-digest-1' },
+    { signer_role_key: 'program_lead', activation_version: 4, message_digest: 'msg-digest-1' },
   ])
   expect(host.textContent).toContain('2 waiting')
 })

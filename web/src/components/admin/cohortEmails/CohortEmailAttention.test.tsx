@@ -13,12 +13,12 @@ it('shows the in-progress count and requires review and duplicate-risk confirmat
   const item: components['schemas']['CohortEmailAttentionItem'] = {
     id: 9, reason_code: 'required_mail_uncertain', cutoff_at: null, resolved_at: null, resolution_code: null,
     delivery_id: 5, prior_state: 'uncertain', recipient_name: 'Sample Learner', template_name: 'Class access',
-    requires_duplicate_ack: true, can_reapprove: false, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'prior-outcome',
+    requires_duplicate_ack: true, can_reapprove: false, can_reconfirm_one_off: false, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'prior-outcome',
   }
   const scheduleReview = {
     ...item, id: 10, reason_code: 'reapproval_required', delivery_id: null, prior_state: null,
     recipient_name: null, template_name: null, outcome_version: null, requires_duplicate_ack: false,
-    can_reapprove: true, can_resolve_separately: false, can_record_replacement: false,
+    can_reapprove: true, can_reconfirm_one_off: false, can_resolve_separately: false, can_record_replacement: false,
   }
   const get = vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({
     data: { actionable: true, paused_at: null, items: [item, scheduleReview] }, error: null,
@@ -84,7 +84,7 @@ it('keeps the committed pause across a stale read and reports an outside resolut
   const item: components['schemas']['CohortEmailAttentionItem'] = {
     id: 9, reason_code: 'required_mail_held', cutoff_at: null, resolved_at: null, resolution_code: null,
     delivery_id: 5, prior_state: 'held', recipient_name: 'Sample Learner', template_name: 'Class access',
-    requires_duplicate_ack: false, can_reapprove: false, can_resolve_separately: true, can_record_replacement: false, outcome_version: 'prior-outcome',
+    requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_resolve_separately: true, can_record_replacement: false, outcome_version: 'prior-outcome',
   }
   const unpaused = { actionable: true, paused_at: null, items: [item] }
   const paused_at = '2027-03-15T09:00:00Z'
@@ -132,7 +132,7 @@ it('shows the cutoff in the page’s date-time format with the school zone', asy
   const item: components['schemas']['CohortEmailAttentionItem'] = {
     id: 11, reason_code: 'required_mail_at_cutoff', cutoff_at: '2027-04-17T05:00:00Z', resolved_at: null, resolution_code: null,
     delivery_id: 6, prior_state: 'expired', recipient_name: 'Sample Learner', template_name: 'Guam welcome',
-    requires_duplicate_ack: false, can_reapprove: false, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'v1',
+    requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'v1',
   }
   vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [item] }, error: null })
   const host = document.createElement('div')
@@ -142,6 +142,27 @@ it('shows the cutoff in the page’s date-time format with the school zone', asy
     const cutoff = Array.from(host.querySelectorAll('p')).find((node) => node.textContent?.startsWith('Cutoff'))
     expect(cutoff?.textContent).toBe('Cutoff Apr 17, 2027, 3:00 PM ChST')
     expect(cutoff?.querySelector('time')?.dateTime).toBe('2027-04-17T05:00:00Z')
+  } finally {
+    await act(async () => root.unmount())
+    vi.restoreAllMocks()
+  }
+})
+
+it('routes one-off reassignment alerts to the one-off composer instead of the schedule', async () => {
+  const oneOffAlert: components['schemas']['CohortEmailAttentionItem'] = {
+    id: 12, reason_code: 'signer_needs_reassignment', cutoff_at: '2027-04-20T05:00:00Z', resolved_at: null, resolution_code: null,
+    delivery_id: 7, prior_state: 'review_required', recipient_name: 'Sample Learner', template_name: 'Room change',
+    requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: true, can_resolve_separately: true, can_record_replacement: false, outcome_version: 'v2',
+  }
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [oneOffAlert] }, error: null })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={0} />))
+    const link = host.querySelector('a')
+    expect(link?.getAttribute('href')).toBe('#cohort-email-one-off')
+    expect(link?.textContent).toBe('Review one-off email')
+    expect(host.textContent).not.toContain('Review schedule')
   } finally {
     await act(async () => root.unmount())
     vi.restoreAllMocks()

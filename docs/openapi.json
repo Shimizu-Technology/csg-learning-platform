@@ -49653,6 +49653,18 @@
               "null"
             ]
           },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "category": {
             "type": [
               "string",
@@ -49749,6 +49761,8 @@
         "required": [
           "id",
           "subject",
+          "body",
+          "message_digest",
           "category",
           "audience",
           "signer",
@@ -49900,6 +49914,9 @@
           },
           "activation_version": {
             "type": "integer"
+          },
+          "message_digest": {
+            "type": "string"
           }
         },
         "required": [
@@ -50945,6 +50962,7 @@
           "template_name",
           "requires_duplicate_ack",
           "can_reapprove",
+          "can_reconfirm_one_off",
           "can_resolve_separately",
           "can_record_replacement",
           "outcome_version"
@@ -50998,6 +51016,9 @@
             "type": "boolean"
           },
           "can_reapprove": {
+            "type": "boolean"
+          },
+          "can_reconfirm_one_off": {
             "type": "boolean"
           },
           "can_resolve_separately": {

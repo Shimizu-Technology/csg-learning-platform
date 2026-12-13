@@ -60,27 +60,46 @@ function confirmNotice(item: OneOff, replayed: boolean) {
   return 'This email was already queued. No second email was created.'
 }
 
+function audienceSummary(audience: OneOff['audience']) {
+  return [audience.students && 'learners', audience.staff && 'staff'].filter(Boolean).join(' and ')
+}
+
 function ReconfirmControls({ item, signers, disabled, onConfirm }: {
   item: OneOff
   signers: Signer[]
   disabled: boolean
   onConfirm: (signerRoleKey: string) => void
 }) {
+  const [reviewing, setReviewing] = useState(false)
   const [choice, setChoice] = useState(signers[0]?.role_key ?? '')
   // The signer list reloads (for example after activation changes): fall back to its first choice.
   const signer = signers.some(({ role_key }) => role_key === choice) ? choice : signers[0]?.role_key ?? ''
   return (
-    <div className="space-y-2 rounded-xl border border-line bg-surface-sunken p-3" role="group" aria-label={`Confirm ${item.subject ?? 'this email'} again`}>
-      <p className="text-ink-secondary">Unsent copies of this email are on hold until a current admin confirms it again. Confirm the same copy to send what is still waiting.</p>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-        <label className={`${configLabel} sm:flex-1`}>
-          Sign as
-          <select className={configControl} value={signer} disabled={disabled} onChange={(event) => setChoice(event.target.value)}>
-            {signers.map((option) => <option key={option.role_key} value={option.role_key}>{signerLabel(option)}</option>)}
-          </select>
-        </label>
-        <Button variant="secondary" disabled={disabled || !signer} onClick={() => onConfirm(signer)}>Confirm again</Button>
-      </div>
+    <div className="space-y-3 rounded-xl border border-line bg-surface-sunken p-3" role="group" aria-label={`Confirm ${item.subject ?? 'this email'} again`}>
+      <p className="text-ink-secondary">Unsent copies of this email are on hold until a current admin reviews the stored copy and confirms it again.</p>
+      {!reviewing ? (
+        <Button variant="secondary" disabled={disabled} onClick={() => setReviewing(true)}>Review to confirm again</Button>
+      ) : (
+        <div className="space-y-3 border-t border-line pt-3">
+          <div className="space-y-1">
+            <p className="font-semibold text-ink">Stored message</p>
+            <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-ink">{item.body ?? ''}</p>
+            <p className="text-ink-secondary">
+              {item.category === 'optional' ? 'Optional email' : 'Required class information'} to {audienceSummary(item.audience)}
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <label className={`${configLabel} sm:flex-1`}>
+              Sign as
+              <select className={configControl} value={signer} disabled={disabled} onChange={(event) => setChoice(event.target.value)}>
+                {signers.map((option) => <option key={option.role_key} value={option.role_key}>{signerLabel(option)}</option>)}
+              </select>
+            </label>
+            <Button variant="secondary" disabled={disabled || !signer} onClick={() => onConfirm(signer)}>Confirm again</Button>
+            <Button variant="secondary" disabled={disabled} onClick={() => setReviewing(false)}>Cancel</Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -184,9 +203,11 @@ export function CohortEmailOneOff({ cohortId, onChanged }: { cohortId: number; o
     setNotice('')
     const result = await api.reconfirmCohortEmailOneOff(cohortId, item.id, {
       signer_role_key: signerRoleKey, activation_version: options.activation_version,
+      ...(item.message_digest ? { message_digest: item.message_digest } : {}),
     })
     setWorking(false)
     if (!result.data) {
+      if (result.errorCode === 'preview_changed') setLoad((value) => value + 1)
       setError(refreshAfter(result.errorCode, result.error || 'Could not confirm the email again.'))
       return
     }
@@ -293,7 +314,11 @@ export function CohortEmailOneOff({ cohortId, onChanged }: { cohortId: number; o
             <li className="break-words">Shown for a sample learner. Each person sees their own name.</li>
             <li className="break-words">Signed by {signerLabel(preview.preview.signer)}</li>
             <li>{preview.preview.category === 'optional' ? 'Optional email' : 'Required class information'} to {audienceLabel(preview.audience, draft.audience)}</li>
-            <li>Each person gets their own copy at the next email run in the send window. If sending is paused or on hold, it waits up to {options.validity_days} days.</li>
+            <li>
+              {preview.preview.category === 'optional'
+                ? `Each person gets their own copy at the next email run in the send window. If cohort email is paused, it waits up to ${options.validity_days} days; if school sending is on hold or at its limit, optional email is skipped.`
+                : `Each person gets their own copy at the next email run in the send window. If sending is paused or on hold, it waits up to ${options.validity_days} days.`}
+            </li>
           </ul>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button disabled={working} onClick={() => void confirm()}>{working ? 'Queueing…' : 'Confirm and queue'}</Button>

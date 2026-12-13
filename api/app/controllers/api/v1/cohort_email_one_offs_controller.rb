@@ -37,7 +37,7 @@ module Api
 
       def reconfirm
         render json: service.reconfirm!(params[:id], signer_role_key: params[:signer_role_key],
-          activation_version: params[:activation_version])
+          activation_version: params[:activation_version], message_digest: params[:message_digest])
       end
 
       private

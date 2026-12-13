@@ -21856,6 +21856,8 @@ export interface components {
         CohortEmailOneOff: {
             id: number;
             subject: string | null;
+            body: string | null;
+            message_digest: string | null;
             /** @enum {string|null} */
             category: "required_logistics" | "optional" | null;
             audience: components["schemas"]["CohortEmailOneOffAudience"];
@@ -21918,6 +21920,7 @@ export interface components {
         CohortEmailOneOffReconfirmRequest: {
             signer_role_key: string;
             activation_version: number;
+            message_digest?: string;
         };
         CohortEmailOneOffPreview: {
             preview: {
@@ -22204,6 +22207,7 @@ export interface components {
             template_name: string | null;
             requires_duplicate_ack: boolean;
             can_reapprove: boolean;
+            can_reconfirm_one_off: boolean;
             can_resolve_separately: boolean;
             can_record_replacement: boolean;
             outcome_version: string | null;

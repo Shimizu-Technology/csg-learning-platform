@@ -153,6 +153,7 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
             {item.resolved_at ? <p className="text-ink-secondary">{resolutions[item.resolution_code || ''] || 'Resolved'}</p> :
               data.actionable && review?.item.id !== item.id && <div className="flex flex-wrap gap-2">
                 {item.can_reapprove && <a href="#email-timeline" className="app-link inline-flex min-h-11 items-center px-2">Review schedule</a>}
+                {item.can_reconfirm_one_off && <a href="#cohort-email-one-off" className="app-link inline-flex min-h-11 items-center px-2">Review one-off email</a>}
                 {item.can_resolve_separately && <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'resolved_separately')}>Save outside resolution</Button>}
                 {item.can_record_replacement && <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'replaced_with_one_off')}>
                   Review replacement

@@ -462,6 +462,9 @@ module CohortEmails
       if delivery.ever_ambiguous?
         close(delivery, now, "uncertain", reason)
         attention(delivery, "required_mail_uncertain") if required?(delivery)
+      elsif ScheduleReconciler.attempted?(delivery) && AdHocIntent.occurrence?(delivery.occurrence)
+        close(delivery, now, "failed", reason)
+        attention(delivery, "required_mail_failed") if required?(delivery)
       else
         close(delivery, now, "review_required", reason)
         code = reason == "signer_needs_reassignment" ? reason : "reapproval_required"

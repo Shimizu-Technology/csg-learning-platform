@@ -573,6 +573,28 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     assert invite.reload.archived?
   end
 
+  test "signer deletion clears retry replay_body for an excluded recipient without opening a recipient alert" do
+    signer = person("signer-excluded", :instructor)
+    CohortEmailRoleAssignment.create!(school_id: @school.id, cohort: @cohorts.fetch(@school.id), role_key: "program_lead",
+      staff_user: signer, title_override: "Lead")
+    occ = occurrence(@school, "excluded-retry", created_by: @operator)
+    occ.update!(message_snapshot: occ.message_snapshot.merge(
+      "signer_inputs" => [ { "role_key" => "program_lead", "staff_user_id" => signer.id, "title_override" => "Lead",
+        "signature" => { "name" => signer.full_name, "title" => "Lead" } } ]
+    ))
+    row = delivery(occ, @learner, **attempted("retryable_uncertain"), ever_ambiguous: true,
+      replay_body: JSON.generate(to: @learner.email, subject: "Notice", html: "<p>Signed by #{signer.full_name}</p>"))
+    DataDeletionRequest.create!(user: @learner, status: :pending)
+
+    complete(open_request(signer))
+
+    row.reload
+    assert_equal "uncertain", row.state
+    assert_nil row.replay_body
+    assert_not_nil row.settled_at
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: row.id)
+  end
+
   private
 
   def person(suffix, role, schools: [ @school ])

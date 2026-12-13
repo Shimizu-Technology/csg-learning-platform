@@ -126,8 +126,9 @@ module CohortEmails
     # After a signer or confirming admin loses authority, a current admin
     # confirms the same copy again as the school or one of their own roles.
     # Unsent mail that was held then goes at the next eligible tick.
-    def reconfirm!(occurrence_id, signer_role_key:, activation_version:)
-      unless PhaseBindingValidator.key?(signer_role_key) && activation_version.is_a?(Integer)
+    def reconfirm!(occurrence_id, signer_role_key:, activation_version:, message_digest: nil)
+      unless PhaseBindingValidator.key?(signer_role_key) && activation_version.is_a?(Integer) &&
+          (message_digest.nil? || message_digest.is_a?(String))
         raise ScheduleApprover::Unavailable.new("invalid_request", "Choose who signs this email and confirm it again.")
       end
 
@@ -157,6 +158,9 @@ module CohortEmails
 
         signer = choose_signer!(cohort, school, setting, assignments, signer_role_key, locked_users: users)
         stored = occurrence.message_snapshot
+        if message_digest.present? && !ActiveSupport::SecurityUtils.secure_compare(message_digest, stored["message_digest"].to_s)
+          raise ScheduleApprover::Conflict.new("preview_changed", "This email changed since you opened it. Review it again.")
+        end
         draft = AdHocIntent::Draft.new(subject: stored["subject"], body: stored["body"], category: stored.dig("rules", "category"),
           signer_role_key:, students: stored.dig("rules", "audience", "students") == true,
           staff: stored.dig("rules", "audience", "staff") == true)
@@ -269,8 +273,14 @@ module CohortEmails
     end
 
     def recent(cohort, now)
-      rows = AdHocIntent.occurrences(@context.scope(CohortEmailOccurrence).where(cohort_id: cohort.id, source_kind: "manual"))
-        .order(created_at: :desc, id: :desc).limit(RECENT).to_a
+      scope = AdHocIntent.occurrences(@context.scope(CohortEmailOccurrence).where(cohort_id: cohort.id, source_kind: "manual"))
+      recent_rows = scope.order(created_at: :desc, id: :desc).limit(RECENT).to_a
+      held_ids = CohortEmailRecipientDelivery.where(school_id: cohort.school_id, occurrence_id: scope.select(:id),
+        scrubbed: false, state: "review_required").distinct.pluck(:occurrence_id)
+      open_held = scope.where(state: OPEN).where("expires_at IS NULL OR expires_at > ?", now)
+        .where("state = 'review_required' OR id IN (?)", held_ids.presence || [ 0 ])
+        .order(created_at: :desc, id: :desc).to_a
+      rows = (open_held + recent_rows).uniq(&:id)
       counts = AdHocIntent.counts(rows.map(&:id), school_id: cohort.school_id)
       rows.map { |row| as_json(row, now, counts: counts.fetch(row.id)) }
     end
@@ -282,7 +292,8 @@ module CohortEmails
       input = Array(snapshot["signer_inputs"]).find { |item| item.is_a?(Hash) && item["role_key"] == rules["signer_role_key"] } || {}
       open = occurrence.state.in?(OPEN) && !(occurrence.expires_at && occurrence.expires_at <= now)
       {
-        id: occurrence.id, subject: snapshot["subject"], category: rules["category"],
+        id: occurrence.id, subject: snapshot["subject"], body: snapshot["body"],
+        message_digest: snapshot["message_digest"], category: rules["category"],
         audience: { students: rules.dig("audience", "students") == true, staff: rules.dig("audience", "staff") == true },
         signer: { role_key: rules["signer_role_key"], name: input.dig("signature", "name"), title: input.dig("signature", "title") },
         state: occurrence.state, confirmed_at: snapshot["confirmed_at"] || occurrence.created_at.iso8601(6),

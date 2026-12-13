@@ -684,6 +684,77 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "connection failure followed by signer title change settles as failed instead of stuck review" do
+    learner("Ada")
+    travel_to(NOW) { queue(draft) }
+    occurrence = one_off
+    row = deliveries(occurrence).sole
+
+    failing_transport = Object.new.tap do |stub|
+      stub.define_singleton_method(:post!) { |*, **| raise CohortEmails::Transport::DefinitelyUnsent, "synthetic reset" }
+    end
+    dispatch(TICK, [], transport: failing_transport)
+    row.reload
+    assert_equal "planned", row.state
+    assert_not_nil row.first_attempted_at
+    assert_equal 1, row.attempt_number
+    assert_equal false, row.ever_ambiguous
+
+    CohortEmailRoleAssignment.find_by!(cohort: @cohort, role_key: "program_lead").update!(title_override: "Dean")
+    dispatch(TICK + 1.hour, [], transport: refusing_transport)
+    row.reload
+    assert_equal [ "failed", "signer_needs_reassignment" ], [ row.state, row.reason_code ]
+    assert_nil row.replay_body
+    assert_not_nil row.settled_at
+    alert = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: row.id)
+    assert_equal "required_mail_failed", alert.reason_code
+    listed = travel_to(TICK + 1.hour) { index(@admin).fetch("one_offs").find { |item| item["id"] == occurrence.id } }
+    assert_equal false, listed.fetch("needs_confirmation")
+  end
+
+  test "one-off reassignment attention routes to one-off review, exposes stored copy, and stays reachable past ten newer sends" do
+    learner("Ada")
+    travel_to(NOW) { queue(draft(subject: "Oldest held one-off", body: "Hello {first_name}, bring your laptop.")) }
+    oldest = one_off(subject: "Oldest held one-off")
+
+    CohortEmailRoleAssignment.find_by!(cohort: @cohort, role_key: "program_lead").update!(title_override: "Dean")
+    dispatch(TICK, [], transport: refusing_transport)
+
+    travel_to(TICK + 5.minutes) do
+      10.times { |i| queue(draft(subject: "Newer one-off #{i + 1}", signer_role_key: "school")) }
+    end
+
+    travel_to(TICK + 10.minutes) do
+      as(@admin) { |headers| get "/api/v1/cohorts/#{@cohort.id}/email_attention_items", headers: }
+      assert_response :ok
+      alert = payload.fetch("items").find { |item| item["reason_code"] == "signer_needs_reassignment" }
+      assert_equal false, alert.fetch("can_reapprove")
+      assert_equal true, alert.fetch("can_reconfirm_one_off")
+
+      listed = index(@admin).fetch("one_offs")
+      assert_equal 11, listed.size
+      held = listed.find { |item| item["id"] == oldest.id }
+      assert_not_nil held
+      assert_equal true, held.fetch("needs_confirmation")
+      assert_equal "Hello {first_name}, bring your laptop.", held.fetch("body")
+      assert_equal oldest.message_snapshot.fetch("message_digest"), held.fetch("message_digest")
+
+      as(@admin) do |headers|
+        post path("/#{oldest.id}/confirm"), headers:, as: :json,
+          params: { signer_role_key: "school", activation_version: @setting.reload.cohort_email_activation_version, message_digest: "stale-digest" }
+      end
+      assert_response :conflict
+      assert_equal "preview_changed", payload.fetch("code")
+
+      as(@admin) do |headers|
+        post path("/#{oldest.id}/confirm"), headers:, as: :json,
+          params: { signer_role_key: "school", activation_version: @setting.reload.cohort_email_activation_version, message_digest: held.fetch("message_digest") }
+      end
+      assert_response :ok
+      assert_equal false, payload.fetch("one_off").fetch("needs_confirmation")
+    end
+  end
+
   private
 
   def school(name)
