@@ -8,6 +8,7 @@ interface ModalProps {
   onClose: () => void
   title: string
   subtitle?: string
+  describedBy?: string
   icon?: React.ReactNode
   children?: React.ReactNode
   footer?: React.ReactNode
@@ -117,7 +118,7 @@ const sizeMap = {
   xl: 'max-w-4xl',
 }
 
-export function Modal({ open, onClose, title, subtitle, icon, children, footer, size = 'lg', fixedHeight = false, variant = 'modal' }: ModalProps) {
+export function Modal({ open, onClose, title, subtitle, describedBy, icon, children, footer, size = 'lg', fixedHeight = false, variant = 'modal' }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement | null>(null)
   // When the dialog leaves the DOM (closed or unmounted), animate a copy of its last frame out.
   const setOverlay = useCallback((node: HTMLDivElement | null) => {
@@ -236,6 +237,8 @@ export function Modal({ open, onClose, title, subtitle, icon, children, footer, 
 
   if (!open) return null
 
+  const describedByIds = [subtitle ? subtitleId : null, describedBy?.trim() || null].filter(Boolean).join(' ') || undefined
+
   return (
     <div
       ref={setOverlay}
@@ -251,7 +254,7 @@ export function Modal({ open, onClose, title, subtitle, icon, children, footer, 
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={subtitle ? subtitleId : undefined}
+        aria-describedby={describedByIds}
         tabIndex={-1}
         className={variant === 'drawer' ? `lesson-outline-drawer flex h-dvh w-full max-w-md flex-col overflow-hidden bg-surface-overlay shadow-overlay outline-none` : `app-modal flex w-full flex-col ${sizeMap[size]} max-h-[92dvh] overflow-hidden rounded-t-3xl bg-surface-overlay pb-[env(safe-area-inset-bottom,0px)] shadow-overlay outline-none sm:max-h-[84dvh] sm:rounded-2xl sm:pb-0`}
       >

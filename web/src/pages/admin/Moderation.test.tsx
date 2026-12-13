@@ -5,12 +5,12 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  schoolSlug: null as string | null, isPlatformOwner: false,
+  schoolSlug: null as string | null, isAdmin: true, isPlatformOwner: false,
   getContentReports: vi.fn(), getContentReport: vi.fn(), getDataDeletionRequests: vi.fn(), getDataDeletionRequest: vi.fn(), getSafetyUserBlocks: vi.fn(),
   updateContentReport: vi.fn(), updateDataDeletionRequest: vi.fn(), getUser: vi.fn(), getRecordSummary: vi.fn(), success: vi.fn(), error: vi.fn(),
 }))
 vi.mock('../../lib/api', () => ({ api: mocks }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: true, is_platform_owner: mocks.isPlatformOwner }, schoolSlug: mocks.schoolSlug, enrollments: [] }) }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: mocks.isAdmin, is_platform_owner: mocks.isPlatformOwner }, schoolSlug: mocks.schoolSlug, enrollments: [] }) }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: mocks.success, error: mocks.error }) }))
 import { Moderation } from './Moderation'
 
@@ -37,6 +37,7 @@ const button = (name: string) => [...container.querySelectorAll('button')].find(
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.schoolSlug = null
+  mocks.isAdmin = true
   mocks.isPlatformOwner = false
   mocks.getContentReports.mockImplementation(({ view, page }: { view: string; page?: number }) => Promise.resolve(view === 'open'
     ? { data: { content_reports: [report(), dmReport], meta: meta(1, 1, 2) }, error: null }
@@ -192,6 +193,21 @@ it('tells deletion operators what completing does and to keep personal data out 
   expect(container.textContent).toContain('1 waiting for action. Mark complete only after manual and vendor deletion or anonymization work is finished (completing automatically scrubs')
   expect(container.querySelector('#deletion-900')?.textContent).toContain('Do not copy personal data into the resolution note.')
   expect(container.querySelector<HTMLTextAreaElement>('#deletion-note-900')?.placeholder).toBe('Required to complete or decline: confirm cleanup succeeded and what was deleted, anonymized, declined, or kept. Do not copy personal data into this note.')
+})
+
+it.each([
+  ['school admin without platform owner access', { schoolSlug: 'actualize', isAdmin: true, isPlatformOwner: false }],
+  ['non-admin staff', { schoolSlug: null, isAdmin: false, isPlatformOwner: false }],
+])('shows report-only Safety guidance without deletion instructions for %s', async (_label, role) => {
+  mocks.schoolSlug = role.schoolSlug
+  mocks.isAdmin = role.isAdmin
+  mocks.isPlatformOwner = role.isPlatformOwner
+  await mount()
+  expect(container.textContent).toContain('Review community reports and blocks.')
+  expect(container.textContent).not.toContain('Account-deletion requests')
+  expect(container.textContent).not.toContain('Completing an account-deletion request')
+  expect(container.textContent).not.toContain('scrubs cohort email history')
+  expect(mocks.getDataDeletionRequests).not.toHaveBeenCalled()
 })
 
 it('does not fetch a deletion request that is already shown in this view', async () => {
