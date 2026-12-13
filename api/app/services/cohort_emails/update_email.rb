@@ -265,8 +265,8 @@ module CohortEmails
       @now = @clock.call
       stored = announcement.cohort_email_options || {}
       recipients = candidate_learner_ids(recipient_cohort)
-      reconfirm_signers = signer_reconfirm_recipient_ids(announcement, stored)
-      ids = ([ @actor&.id ] + stored.values_at(*PERSON_KEYS) + recipients + reconfirm_signers).compact.map(&:to_i).uniq
+      reconfirm_recipient_ids = signer_reconfirm_recipient_ids(announcement, stored)
+      ids = ([ @actor&.id ] + stored.values_at(*PERSON_KEYS) + recipients + reconfirm_recipient_ids).compact.map(&:to_i).uniq
       @locked_user_ids = ids.to_set
       @locked_cohort_ids = cohort_ids.compact.map(&:to_i).uniq.to_set
       @locked_recipient_cohort_id = recipient_cohort&.id
@@ -882,74 +882,48 @@ module CohortEmails
       local = @snapshot.dig("rules", "recipient_local_send_window") == true
       zones = local ? User.where(id: deliveries.map(&:recipient_user_id).compact).index_by(&:id) : {}
       replanned = []
-      untimeable = []
+      retired_public_ids = []
+      reblocked_public_ids = []
+      hidden_reviews = []
+      issues = []
       deliveries.each do |delivery|
+        fenced_ineligible = reconfirm_signer_ineligible(delivery, occurrence, cohort)
+        hidden_reviews << delivery if fenced_ineligible
+
         user = zones[delivery.recipient_user_id]
         timing = policy.timing(user:, learner: !user.nil?, joined_at: @now, approved_at: @now, catch_up: false)
         if timing
-          preserved = DeletionHandler.preserve_signer_timing(delivery, timing[:dispatch_timing])
-          row_timing = preserved == timing[:dispatch_timing] ? timing : timing.merge(dispatch_timing: preserved)
-          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **row_timing, state: "planned", reason_code: nil, settled_at: nil)
+          attrs = timing.merge(state: "planned", reason_code: nil, settled_at: nil)
           replanned << delivery.id
-        else
-          untimeable << delivery
-        end
-      end
-      # Mail is waiting but none of it can go before the email expires: keep
-      # the hold rather than report it confirmed. The save rolls back.
-      if deliveries.any? && replanned.empty?
-        raise Unavailable.new("update_email_closed", "No waiting copy of this Update's email can go out before it expires. Turn email off to save.")
-      end
-      retire_private_deliveries(private_deliveries)
-      retired_public_ids = []
-      reblocked_public_ids = []
-      hidden_reblocked = []
-      issues = []
-      untimeable.each do |delivery|
-        if required_delivery?(occurrence, delivery)
-          user = zones[delivery.recipient_user_id]
-          untimeable_timing = policy.untimeable_timing(user:, learner: !user.nil?, joined_at: @now)
-          signer_reviewed = DeletionHandler.unattempted_signer_review?(delivery) ||
-            AttentionManager.signer_review_ineligible_hidden?(delivery)
-          fenced_ineligible = if signer_reviewed
-            if delivery.recipient_user_id && !@locked_user_ids.include?(delivery.recipient_user_id)
-              raise Retry
-            end
-
-            user_record = @users.find { |record| record.id == delivery.recipient_user_id }
-            membership = @memberships.find { |record| record.user_id == delivery.recipient_user_id }
-            DeletionHandler.recipient_ineligible?(
-              delivery:, occurrence:, cohort:, user: user_record, membership:, now: @now,
-              excluded: DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: delivery.recipient_user_id),
-              check_optional_opt_out: false
-            )
-          else
-            false
-          end
-          attrs = (untimeable_timing || {}).merge(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil,
-            state: "review_required", reason_code: "no_eligible_tick", settled_at: nil)
-          raw_timing = attrs[:dispatch_timing] || delivery.dispatch_timing
-          preserved = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
-          if signer_reviewed
-            preserved = if fenced_ineligible
-              preserved.merge("signer_review_ineligible" => true)
-            else
-              preserved.except("signer_review_ineligible")
-            end
-          end
-          attrs[:dispatch_timing] = preserved unless preserved == raw_timing
-          delivery.update!(attrs)
-          if fenced_ineligible
-            hidden_reblocked << delivery
-          else
+        elsif required_delivery?(occurrence, delivery)
+          attrs = (policy.untimeable_timing(user:, learner: !user.nil?, joined_at: @now) || {}).merge(
+            state: "review_required", reason_code: "no_eligible_tick", settled_at: nil, next_eligible_at: nil
+          )
+          unless fenced_ineligible
             reblocked_public_ids << delivery.id
             issues << [ delivery, HELD_REASON ]
           end
+        elsif fenced_ineligible
+          attrs = { state: "skipped", reason_code: "not_eligible_for_email", settled_at: @now, next_eligible_at: nil }
         else
-          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil, state: "expired", reason_code: "no_eligible_tick", settled_at: @now)
+          attrs = { state: "expired", reason_code: "no_eligible_tick", settled_at: @now, next_eligible_at: nil }
           retired_public_ids << delivery.id
         end
+
+        raw_timing = attrs.fetch(:dispatch_timing, delivery.dispatch_timing)
+        preserved = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
+        unless fenced_ineligible.nil?
+          preserved = fenced_ineligible ? preserved.merge("signer_review_ineligible" => true) : preserved.except("signer_review_ineligible")
+        end
+        attrs[:dispatch_timing] = preserved unless preserved == raw_timing
+        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **attrs)
       end
+      # With no timeable copy, roll back the save and leave the existing hold.
+      if replanned.empty?
+        raise Unavailable.new("update_email_closed", "No waiting copy of this Update's email can go out before it expires. Turn email off to save.")
+      end
+
+      retire_private_deliveries(private_deliveries)
       if copy_changed
         attempted.each do |delivery|
           private_skip = private_ids.include?(delivery.id)
@@ -962,7 +936,7 @@ module CohortEmails
           end
         end
       end
-      resolve_reviews(occurrence, replanned, "reapproved", @actor, private_deliveries: private_deliveries + hidden_reblocked) # L12
+      resolve_reviews(occurrence, replanned, "reapproved", @actor, private_deliveries: private_deliveries + hidden_reviews) # L12
       if reblocked_public_ids.any?
         resolve_reviews(occurrence, reblocked_public_ids, "no_longer_applicable", nil, reasons: [ HOLD_ITEM, AdHocIntent::REVIEW ])
       end
@@ -972,6 +946,20 @@ module CohortEmails
       create_attention_items(cohort, occurrence, issues)
       audit("cohort_email.update_email_reconfirmed", occurrence, details: { announcement_id: announcement.id,
         signer_role_key: @draft.signer_role_key, recipients: replanned.size })
+    end
+
+    # Use the recipient fence and current time before resolving any named
+    # signer review, including copies replanned or retired as optional.
+    def reconfirm_signer_ineligible(delivery, occurrence, cohort)
+      return unless DeletionHandler.unattempted_signer_review?(delivery) ||
+        AttentionManager.signer_review_ineligible_hidden?(delivery)
+
+      recipient_id = delivery.recipient_user_id
+      raise Retry if recipient_id && !@locked_user_ids.include?(recipient_id)
+
+      user = @users.find { |record| record.id == recipient_id }
+      membership = @memberships.find { |record| record.user_id == recipient_id }
+      DeletionHandler.recipient_ineligible?(delivery:, occurrence:, cohort:, user:, membership:, now: @clock.call)
     end
 
     # The Update's words changed after its email was confirmed. Unsent copies
