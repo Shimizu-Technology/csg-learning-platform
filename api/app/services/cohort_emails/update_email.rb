@@ -137,7 +137,7 @@ module CohortEmails
       inputs = inputs_for(cohort, school, setting, nil, now)
       snapshot = AdHocIntent.snapshot(draft, signer:, school_zone: inputs.school_zone, send_window: send_window(inputs), now:)
       copy = render!(cohort, school, setting, inputs, snapshot, signer, now)
-      learners, = AdHocIntent.estimate(cohort, context: @context, now:, students: true, staff: false)
+      learners, = AdHocIntent.estimate(cohort, context: @context, now:, students: true, staff: false, category: draft.category)
       fingerprint = self.class.fingerprint(title:, body:, audience: "cohort", cohort_id: cohort.id)
       {
         preview: copy.merge(category: draft.category, signer: signer_json(signer)),

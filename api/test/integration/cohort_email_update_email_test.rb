@@ -374,6 +374,24 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal learners.map(&:id).sort, deliveries(update_occurrence(@update)).map(&:recipient_user_id)
   end
 
+  test "optional Update preview and queue exclude existing opt-outs while required preview includes them" do
+    opted_out, reader, invalid = %w[Ada Grace Lee].map { |name| learner(name) }
+    SchoolMembership.find_by!(school: @school, user: opted_out).update!(optional_cohort_email_enabled: false)
+    invalid.update_columns(email: "invalid-address")
+
+    travel_to(NOW) do
+      assert_equal({ "students" => 2 }, email_preview(@admin).fetch("audience"))
+      preview = email_preview(@admin, category: "optional")
+      assert_equal({ "students" => 1 }, preview.fetch("audience"))
+      created = post_update(@admin, cohort_email: confirmation(preview))
+      assert_response :created
+      assert_equal 1, created.dig("announcement", "cohort_email", "counts", "queued")
+      @update = Announcement.find(created.dig("announcement", "id"))
+    end
+
+    assert_equal [ reader.id ], deliveries(update_occurrence(@update)).map(&:recipient_user_id)
+  end
+
   test "confirming held Update email again is refused when no waiting copy can go out before it expires" do
     learner("Ada")
     travel_to(NOW) do
