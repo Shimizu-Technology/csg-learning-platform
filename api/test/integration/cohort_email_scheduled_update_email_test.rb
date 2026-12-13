@@ -977,7 +977,7 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
   end
 
   test "omitted send_time defaults to learner_local when scheduled, school when immediate, and honors explicit scheduled school override" do
-    guam = learner("Guam", time_zone: "Pacific/Guam")
+    brisbane = learner("Brisbane", time_zone: "Australia/Brisbane")
     id = travel_to(NOW) do
       # Scheduled preview without send_time defaults to learner_local.
       preview = email_preview(@admin, send_time: nil, scheduled_for: AT)
@@ -994,8 +994,8 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     tick(AT)
     occurrence = update_occurrence(Announcement.find(id))
     assert_equal true, occurrence.message_snapshot.dig("rules", "recipient_local_send_window")
-    delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: occurrence.id, recipient_user_id: guam.id)
-    assert_equal "Pacific/Guam", delivery.dispatch_timing.fetch("send_zone")
+    delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: occurrence.id, recipient_user_id: brisbane.id)
+    assert_equal "Australia/Brisbane", delivery.dispatch_timing.fetch("send_zone")
 
     # Explicit scheduled school override uses school zone.
     school_id = travel_to(NOW) do
@@ -1010,7 +1010,7 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     tick(AT)
     school_occurrence = update_occurrence(Announcement.find(school_id))
     assert_equal false, school_occurrence.message_snapshot.dig("rules", "recipient_local_send_window")
-    school_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: school_occurrence.id, recipient_user_id: guam.id)
+    school_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: school_occurrence.id, recipient_user_id: brisbane.id)
     assert_equal "UTC", school_delivery.dispatch_timing.fetch("send_zone")
 
     # Immediate preview/post without scheduled_for and without send_time defaults to school (#781 contract).
@@ -1041,15 +1041,15 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
 
     # Equivalent timestamp offset (+10:00 vs Z) produces the exact same digest and preserves consent on PATCH.
     equiv_id = travel_to(NOW) do
-      guam_iso = AT.in_time_zone("Pacific/Guam").iso8601
-      preview = email_preview(@admin, title: "Equivalent instant", scheduled_for: guam_iso)
+      brisbane_iso = AT.in_time_zone("Australia/Brisbane").iso8601
+      preview = email_preview(@admin, title: "Equivalent instant", scheduled_for: brisbane_iso)
       assert_response :ok
       created = schedule_update(@admin, title: "Equivalent instant", at: AT, cohort_email: confirmation(preview))
       assert_response :created
       id = created.dig("announcement", "id")
 
       # Re-saving with the same instant in +10:00 without cohort_email preserves consent.
-      patch_update(@admin, id, { scheduled_for: guam_iso })
+      patch_update(@admin, id, { scheduled_for: brisbane_iso })
       assert_response :ok
       assert_equal "confirmed", payload.dig("announcement", "cohort_email", "state")
       assert_equal true, Announcement.find(id).cohort_email_options["consent"]

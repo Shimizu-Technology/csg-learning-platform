@@ -795,7 +795,7 @@ it('blocks untouched save on an off-hour API-created confirmed draft until recon
   // 1. Off-hour API-created draft (09:20+10:00 -> displayed as rounded 10:00+10:00).
   const offHourDraft = {
     id: 93, title: 'Off-hour update', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9,
-    pinned: false, status: 'draft', scheduled_for: '2099-03-16T09:20:00+10:00', schedule_time_zone: 'Pacific/Guam',
+    pinned: false, status: 'draft', scheduled_for: '2099-03-16T09:20:00+10:00', schedule_time_zone: 'Australia/Brisbane',
     scheduled_send_push: true, updated_at: '2099-03-15T00:00:00Z', cohort_email: savedLocal,
   } as unknown as Announcement
   function OffHourHarness() {
@@ -848,7 +848,7 @@ it('blocks untouched save on an off-hour API-created confirmed draft until recon
   mocks.update.mockClear()
   mocks.preview.mockClear()
   const equalOffsetDraft = {
-    ...offHourDraft, id: 94, scheduled_for: '2099-03-16T00:00:00Z', // 10:00+10:00 in Pacific/Guam
+    ...offHourDraft, id: 94, scheduled_for: '2099-03-16T00:00:00Z', // 10:00+10:00 in Australia/Brisbane
   } as unknown as Announcement
   function EqualOffsetHarness() {
     const [form, setForm] = useState<UpdateForm>(() => formFromUpdate(equalOffsetDraft))
