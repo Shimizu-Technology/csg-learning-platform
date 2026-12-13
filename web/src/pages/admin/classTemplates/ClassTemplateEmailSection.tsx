@@ -200,30 +200,39 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
       <legend className="text-sm font-bold text-ink">Email phases</legend>
       <p className="text-sm text-ink-secondary">Each cohort’s dates come from its own start, end and module schedule. Calendar dates and sessions are chosen on each cohort.</p>
       {missingPhases.length > 0 && <p className="text-sm text-warning-ink">Selected emails also use {missingPhases.join(', ')}. Add a phase with that key or choose it on each cohort.</p>}
-      {phases.map(([key, phase]) => <fieldset key={key} className="min-w-0 space-y-3 rounded-xl border border-line p-3">
-        <legend className="max-w-full break-words px-1 text-sm font-bold">{phase.label || 'Unnamed phase'}</legend>
-        <label className={label}>Phase name
-          <input className={control} required maxLength={120} value={phase.label} onChange={event => changePhase(key, { ...phase, label: event.target.value })} />
-        </label>
-        <p className="break-all text-xs text-ink-muted">Phase key <code className="ml-1">{key}</code></p>
-        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-          <AnchorField name="Start date" value={phase.start_anchor} phases={email.phase_bindings} modules={modules} onChange={start_anchor => changePhase(key, { ...phase, start_anchor })} />
-          <AnchorField name="End date" value={phase.end_anchor} phases={email.phase_bindings} modules={modules} onChange={end_anchor => changePhase(key, { ...phase, end_anchor })} />
-        </div>
-        {modules.length > 0 && <fieldset className="min-w-0">
-          <legend className="text-sm font-semibold text-ink-secondary">Progress modules</legend>
-          <div className="grid gap-x-4 sm:grid-cols-2">
-            {modules.map(mod => <label key={mod.id} className="flex min-h-11 min-w-0 items-center gap-2 text-sm text-ink">
-              <input type="checkbox" className="size-4 shrink-0" checked={(phase.progress_module_ids ?? []).includes(mod.id)} onChange={event => {
-                const ids = phase.progress_module_ids ?? []
-                changePhase(key, { ...phase, progress_module_ids: event.target.checked ? [...ids, mod.id] : ids.filter(id => id !== mod.id) })
-              }} />
-              <span className="min-w-0 break-words">{mod.name}</span>
-            </label>)}
+      {phases.map(([key, phase]) => {
+        const selectedModules = phase.progress_module_ids ?? []
+        const missingModules = selectedModules.filter(id => !modules.some(mod => mod.id === id))
+        return <fieldset key={key} className="min-w-0 space-y-3 rounded-xl border border-line p-3">
+          <legend className="max-w-full break-words px-1 text-sm font-bold">{phase.label || 'Unnamed phase'}</legend>
+          <label className={label}>Phase name
+            <input className={control} required maxLength={120} value={phase.label} onChange={event => changePhase(key, { ...phase, label: event.target.value })} />
+          </label>
+          <p className="break-all text-xs text-ink-muted">Phase key <code className="ml-1">{key}</code></p>
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <AnchorField name="Start date" value={phase.start_anchor} phases={email.phase_bindings} modules={modules} onChange={start_anchor => changePhase(key, { ...phase, start_anchor })} />
+            <AnchorField name="End date" value={phase.end_anchor} phases={email.phase_bindings} modules={modules} onChange={end_anchor => changePhase(key, { ...phase, end_anchor })} />
           </div>
-        </fieldset>}
-        <Button variant="quiet" onClick={() => change({ phase_bindings: Object.fromEntries(phases.filter(([id]) => id !== key)) })}>Remove phase</Button>
-      </fieldset>)}
+          {(modules.length > 0 || missingModules.length > 0) && <fieldset className="min-w-0">
+            <legend className="text-sm font-semibold text-ink-secondary">Progress modules</legend>
+            {modules.length > 0 && <div className="grid gap-x-4 sm:grid-cols-2">
+              {modules.map(mod => <label key={mod.id} className="flex min-h-11 min-w-0 items-center gap-2 text-sm text-ink">
+                <input type="checkbox" className="size-4 shrink-0" checked={selectedModules.includes(mod.id)} onChange={event => {
+                  changePhase(key, { ...phase, progress_module_ids: event.target.checked ? [...selectedModules, mod.id] : selectedModules.filter(id => id !== mod.id) })
+                }} />
+                <span className="min-w-0 break-words">{mod.name}</span>
+              </label>)}
+            </div>}
+            {missingModules.length > 0 && <div className="mt-2 space-y-1">
+              <p className="text-sm text-warning-ink">{plural(missingModules.length, 'selected module')} {missingModules.length === 1 ? 'is' : 'are'} not included in this template.</p>
+              <Button variant="quiet" onClick={() => {
+                changePhase(key, { ...phase, progress_module_ids: selectedModules.filter(id => !missingModules.includes(id)) })
+              }}>Remove unavailable modules</Button>
+            </div>}
+          </fieldset>}
+          <Button variant="quiet" onClick={() => change({ phase_bindings: Object.fromEntries(phases.filter(([id]) => id !== key)) })}>Remove phase</Button>
+        </fieldset>
+      })}
       <div className="grid min-w-0 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
         <label className={label}>New phase name
           <input className={control} maxLength={120} value={phaseName} onChange={event => setPhaseName(event.target.value)} />
@@ -251,7 +260,8 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
             <label className={label}>Title on emails
               <input className={control} maxLength={120} aria-label={`Title on emails for ${name || key}`} value={role?.title ?? ''} placeholder={school?.title ?? ''} onChange={event => {
                 const title = event.target.value
-                if (!title && school) setRole(key, null)
+                const keepsLabelOverride = Boolean(school && role?.label && role.label !== school.label)
+                if (!title && school && !keepsLabelOverride) setRole(key, null)
                 else setRole(key, { label: name || key, ...(title ? { title } : {}) })
               }} />
             </label>

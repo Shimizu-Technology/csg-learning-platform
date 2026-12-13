@@ -126,7 +126,7 @@ export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCo
         <form id={formId} className="space-y-4" onSubmit={submit}>
           <p className="text-sm text-ink-secondary">The draft reuses the curriculum and starts with an empty roster, fresh conversations and any session drafts for staff to review.</p>
           {library.email && <p className="text-sm text-ink-secondary">
-            Cohort email starts from the class template’s email defaults. This cohort’s own email edits aren’t copied, and if the template has no email defaults, no emails are copied.
+            Cohort email starts from this cohort’s saved class template email defaults. This cohort’s own email edits aren’t copied, and if its saved template defaults contain no email sequence, no emails are copied.
           </p>}
           {error && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm text-danger-ink">{error}</p>}
           <fieldset className="space-y-3" disabled={saving}>

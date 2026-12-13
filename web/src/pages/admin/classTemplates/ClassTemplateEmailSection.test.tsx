@@ -185,3 +185,66 @@ it('hides the section while cohort email is off and passes saved email defaults 
   const defaults = await save()
   expect(defaults.cohort_email).toEqual(stored)
 })
+
+it('shows and removes unavailable progress modules without deleting the phase', async () => {
+  const excludedDefaults: Template['defaults'] = {
+    ...baseDefaults,
+    modules: [
+      baseDefaults.modules[0],
+      { ...baseDefaults.modules[1], assigned: false },
+    ],
+    cohort_email: {
+      ...stored,
+      phase_bindings: {
+        prework: { ...stored.phase_bindings.prework, progress_module_ids: [2, 3] },
+      },
+    },
+  }
+  await renderEditor(excludedDefaults, options)
+  const email = section()!
+  email.open = true
+
+  expect(email.textContent).toContain('1 selected module is not included in this template.')
+  await act(async () => button('Remove unavailable modules', email).click())
+  expect(email.textContent).not.toContain('not included in this template')
+  expect(email.textContent).toContain('Prework')
+
+  const defaults = await save()
+  expect(defaults.cohort_email?.phase_bindings.prework.progress_module_ids).toEqual([2])
+})
+
+it('preserves a distinct role label override when clearing its title', async () => {
+  const customLabelDefaults: Template['defaults'] = {
+    ...baseDefaults,
+    cohort_email: {
+      ...stored,
+      roles: { lead_instructor: { label: 'Bootcamp lead', title: 'Lead' } },
+    },
+  }
+  await renderEditor(customLabelDefaults, options)
+  const email = section()!
+  email.open = true
+
+  await type(field('Title on emails', email) as HTMLInputElement, '')
+  const savedWithLabel = await save()
+  expect(savedWithLabel.cohort_email?.roles).toEqual({
+    lead_instructor: { label: 'Bootcamp lead' },
+  })
+})
+
+it('removes the role override when clearing its title and no distinct label override remains', async () => {
+  const schoolLabelDefaults: Template['defaults'] = {
+    ...baseDefaults,
+    cohort_email: {
+      ...stored,
+      roles: { lead_instructor: { label: 'Lead instructor', title: 'Lead' } },
+    },
+  }
+  await renderEditor(schoolLabelDefaults, options)
+  const email = section()!
+  email.open = true
+
+  await type(field('Title on emails', email) as HTMLInputElement, '')
+  const savedCleared = await save()
+  expect(savedCleared.cohort_email?.roles).toEqual({})
+})

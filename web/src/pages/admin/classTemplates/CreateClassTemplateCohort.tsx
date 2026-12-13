@@ -343,7 +343,7 @@ export function DraftSetupSummary({ cohortId, cohortName, setup, copiedWithEmail
         </RecordLink>
       </div>}
       {copiedWithEmail && !setup.email && <p>
-        <strong className="text-ink">Cohort email</strong> · No emails were copied. The class template has no email defaults, and the copied cohort’s own emails stay with it.
+        <strong className="text-ink">Cohort email</strong> · No emails were copied. The source cohort’s saved template defaults contain no email sequence, and the copied cohort’s own emails stay with it.
       </p>}
       {setup.meetings && <p><strong className="text-ink">Meetings</strong> · {setup.meetings.duration_minutes ? `${setup.meetings.duration_minutes} min · ` : ''}{setup.meetings.weeks ? `${setup.meetings.weeks} weeks · ` : ''}Host needed</p>}
       {setup.attendance.attendance_absence_threshold !== undefined &&

@@ -147,7 +147,7 @@ it('says before and after copying that the cohort’s own email edits are not co
     data: { clone: { ...clone, class_setup: { ...clone.class_setup!, email: { emails: 2 } } }, replayed: false }, error: null, status: 201,
   })
   await render()
-  expect(container.textContent).toContain('Cohort email starts from the class template’s email defaults. This cohort’s own email edits aren’t copied')
+  expect(container.textContent).toContain('Cohort email starts from this cohort’s saved class template email defaults. This cohort’s own email edits aren’t copied, and if its saved template defaults contain no email sequence, no emails are copied.')
   await setStartDate()
   await click(checkboxes()[1])
   await click(button('Create draft cohort'))
@@ -156,14 +156,13 @@ it('says before and after copying that the cohort’s own email edits are not co
   expect(container.textContent).not.toContain('No emails were copied')
 })
 
-it('says no emails were copied when the template has no email defaults', async () => {
+it('says no emails were copied when the source cohort’s saved template defaults contain no email sequence', async () => {
   vi.mocked(api.getClassTemplates).mockResolvedValue({ data: emailLibrary, error: null, status: 200 })
   await render()
   await setStartDate()
   await click(checkboxes()[1])
   await click(button('Create draft cohort'))
-  expect(container.textContent).toContain('Cohort email · No emails were copied.')
-  expect(container.textContent).toContain('the copied cohort’s own emails stay with it.')
+  expect(container.textContent).toContain('Cohort email · No emails were copied. The source cohort’s saved template defaults contain no email sequence, and the copied cohort’s own emails stay with it.')
 })
 
 it('says nothing about email when cohort email is off for the school', async () => {
