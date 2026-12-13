@@ -10,8 +10,6 @@ module CohortEmails
       progress_unavailable].freeze
     TIMING_INPUTS = %w[target_date cutoff_date school_time_zone send_window quiet_window].freeze
     RESET_FANOUT = { initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: nil, staff_fanout_completed_at: nil }.freeze
-    TRIGGER_KINDS = { "first_enrollment" => "first_enrollment", "certificate_issued" => "certificate_issued",
-      "purchase_fulfillment" => "purchase_fulfilled", "first_course_open" => "first_course_open" }.freeze
 
     def self.recipient_local?(entry)
       entry.dig("rules", "recipient_local_send_window") && entry.dig("rules", "audience", "students")
@@ -200,9 +198,8 @@ module CohortEmails
     def matches_trigger?(event, entry)
       return false unless event
 
-      trigger = entry.fetch("rules").fetch("trigger")
-      kind = TRIGGER_KINDS[trigger["kind"] == "personal_start" ? trigger["event"] : trigger["kind"]]
-      event.kind == kind
+      kind = PlanningEntries.trigger_event_kind(entry)
+      kind.present? && event.kind == kind
     end
 
     def reconcile_delivery(delivery, plan)

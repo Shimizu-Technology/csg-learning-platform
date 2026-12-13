@@ -459,3 +459,37 @@ it('does not warn when the School role has a title or the body has no title fiel
     roles={defaults.roles} onSaved={vi.fn()} onClose={vi.fn()} />))
   expect(host.textContent).not.toContain('The School sender has no title')
 })
+
+it('disables selecting Staff on event-trigger templates and lets existing drafts turn Staff off', async () => {
+  api.validateCohortEmailTemplate.mockResolvedValue({ data: { validation_errors: [], warnings: [] } })
+  const staffCheckbox = () => [...host.querySelectorAll('label')]
+    .find(item => item.textContent?.trim() === 'Staff')!
+    .querySelector<HTMLInputElement>('input')!
+
+  await act(async () => root.render(<EmailTemplateEditor version={version}
+    fields={[]} roles={defaults.roles} onSaved={vi.fn()} onClose={vi.fn()} />))
+  expect(staffCheckbox().disabled).toBe(false)
+  expect(host.textContent).not.toContain('Event-triggered emails only send to learners, not staff.')
+
+  for (const trigger of ['personal_start', 'first_enrollment', 'certificate_issued']) {
+    select('Trigger', trigger)
+    expect(staffCheckbox().disabled).toBe(true)
+    expect(staffCheckbox().checked).toBe(false)
+    expect(host.textContent).toContain('Event-triggered emails only send to learners, not staff.')
+  }
+
+  select('Trigger', 'date_offset')
+  expect(staffCheckbox().disabled).toBe(false)
+  expect(host.textContent).not.toContain('Event-triggered emails only send to learners, not staff.')
+
+  // Existing draft with Staff already checked can uncheck it on an event trigger, after which it disables.
+  act(() => staffCheckbox().click())
+  expect(staffCheckbox().checked).toBe(true)
+  select('Trigger', 'personal_start')
+  expect(staffCheckbox().checked).toBe(true)
+  expect(staffCheckbox().disabled).toBe(false)
+
+  act(() => staffCheckbox().click())
+  expect(staffCheckbox().checked).toBe(false)
+  expect(staffCheckbox().disabled).toBe(true)
+})

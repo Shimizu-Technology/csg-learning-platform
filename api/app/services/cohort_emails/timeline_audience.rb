@@ -17,7 +17,8 @@ module CohortEmails
       audience = rules.fetch("audience")
       optional = rules["category"] == "optional"
       learners = audience["students"] ? students(rules, pending_allowed:, on:) : []
-      staff_count = if audience["staff"] && !AudienceEvaluator.progress_rules?(rules)
+      # Staff never receive copy chosen by learner progress or per-learner event triggers.
+      staff_count = if audience["staff"] && !AudienceEvaluator.progress_rules?(rules) && !PlanningEntries.event_trigger?(rules)
         staff.count { |member| !optional || member.optional_cohort_email_enabled != false }
       else
         0

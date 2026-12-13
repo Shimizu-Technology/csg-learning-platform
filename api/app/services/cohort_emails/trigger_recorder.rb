@@ -3,7 +3,9 @@ module CohortEmails
     ONE_TIME_KINDS = %w[first_enrollment purchase_fulfilled first_course_open].freeze
 
     def self.capture_enabled?(school_id)
-      return false unless SchoolContext.enabled? && school_id && CohortEmailTriggerEvent.table_exists?
+      active_slugs = SchoolContext.active_slugs
+      return false unless active_slugs.any? && school_id && CohortEmailTriggerEvent.table_exists?
+      return false unless School.uncached { School.where(id: school_id, slug: active_slugs).exists? }
 
       features = SchoolSetting.uncached { SchoolSetting.where(school_id:).pick(:features) }
       features&.[](Gate::SWITCH) == true
