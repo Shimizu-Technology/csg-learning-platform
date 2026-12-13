@@ -372,11 +372,10 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
 
       show_draft(cohort)
       assert_response :ok
-      assert_equal({}, response.parsed_body.fetch("phase_bindings"))
+      assert_equal unresolved_live, response.parsed_body.fetch("phase_bindings")
       assert_empty response.parsed_body.fetch("validation_errors")
 
       review = read_timeline(cohort)
-      assert_empty review.fetch("phases")
       assert_empty review.fetch("validation_errors")
       assert review.fetch("can_approve")
 
@@ -385,7 +384,7 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "self-paced draft preserves intentionally referenced and dependent phases while omitting unused live phases" do
+  test "self-paced draft keeps reusable phases while validating only referenced and dependent phases" do
     milestone_email = CohortEmailTemplateVersion.create!(
       school: @school, template_key: "milestone-note", version: 1, name: "Milestone note",
       subject: "Milestone on {phase.milestone.start_date}", body: "Hello {first_name}",
@@ -412,7 +411,7 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
     show_draft(cohort)
     assert_response :ok
     draft = response.parsed_body
-    assert_equal %w[anchor_phase milestone], draft.fetch("phase_bindings").keys.sort
+    assert_equal %w[anchor_phase milestone unused_live], draft.fetch("phase_bindings").keys.sort
     assert_equal (cohort.start_date + 7).iso8601, draft.dig("resolved_phases", "milestone", "start_date")
     assert_empty draft.fetch("validation_errors")
 
@@ -425,8 +424,260 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
     broken_cohort = create_cohort(broken_template, name: "Broken milestone self-paced", request_id: "broken-milestone-req")
     show_draft(broken_cohort)
     assert_response :ok
-    assert_equal [ "milestone" ], response.parsed_body.fetch("phase_bindings").keys
-    assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "missing_anchor"
+    assert_equal %w[anchor_phase milestone unused_live], response.parsed_body.fetch("phase_bindings").keys.sort
+    errors = response.parsed_body.fetch("validation_errors")
+    assert_includes errors.pluck("path"), "phase_bindings.milestone.start_anchor"
+    assert_not_includes errors.pluck("path"), "phase_bindings.unused_live.start_anchor"
+  end
+
+  test "self-paced draft ignores unused inherited phase aliases while keeping explicit and used alias checks" do
+    travel_to Time.utc(2027, 1, 4, 15) do
+      @setting.update!(cohort_email_defaults: @setting.cohort_email_defaults.merge(
+        "field_alias_bindings" => { "live_start_date" => "live", "live_class_link" => "live" }
+      ))
+      unresolved_live = { "live" => { "label" => "Live class", "start_anchor" => nil, "end_anchor" => nil } }
+
+      # Case 1: inherited unused aliases with unresolved Live phase in template snapshot.
+      template = create_template(base_defaults.merge(
+        course_delivery: "self_paced",
+        cohort_email: { sequence: [ entry("checkin", @checkin) ], phase_bindings: unresolved_live, roles: {} }
+      ))
+      cohort = create_cohort(template, name: "Self-paced inherited aliases", request_id: "sp-inherited-alias-1")
+      show_draft(cohort)
+      assert_response :ok
+      assert_empty response.parsed_body.fetch("validation_errors")
+      review = read_timeline(cohort)
+      assert_empty review.fetch("validation_errors")
+      assert review.fetch("can_approve")
+      approve(cohort, review)
+      assert_response :ok
+
+      # Case 2: inherited unused aliases when the template has no live phase at all.
+      empty_phases_template = create_template(base_defaults.merge(
+        course_delivery: "self_paced",
+        cohort_email: { sequence: [ entry("checkin", @checkin) ], phase_bindings: {}, roles: {} }
+      ))
+      cohort_no_live = create_cohort(empty_phases_template, name: "Self-paced no live phase", request_id: "sp-inherited-alias-2")
+      show_draft(cohort_no_live)
+      assert_response :ok
+      assert_empty response.parsed_body.fetch("validation_errors")
+      review_no_live = read_timeline(cohort_no_live)
+      assert review_no_live.fetch("can_approve")
+      approve(cohort_no_live, review_no_live)
+      assert_response :ok
+
+      # Explicit cohort alias pointing to a missing phase still reports unresolved_alias.
+      update_draft(cohort_no_live, field_alias_bindings: { live_start_date: "missing_phase" })
+      assert_response :ok
+      assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "unresolved_alias"
+
+      # Unrelated school-only self-paced cohort still reports unresolved_alias.
+      school_only = Cohort.create!(school_id: @school.id, name: "School-only self-paced", curriculum: @curriculum,
+        start_date: Date.new(2027, 2, 1), status: :upcoming, course_delivery: :self_paced)
+      show_draft(school_only)
+      assert_response :ok
+      assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "unresolved_alias"
+
+      # Live class-template cohort still reports missing_anchor / unresolved_alias normally.
+      live_template = create_template(base_defaults.merge(
+        course_delivery: "program",
+        cohort_email: { sequence: [ entry("checkin", @checkin) ], phase_bindings: unresolved_live, roles: {} }
+      ))
+      live_cohort = create_cohort(live_template, name: "Live unresolved phase", request_id: "live-unresolved-alias")
+      show_draft(live_cohort)
+      assert_response :ok
+      assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "missing_anchor"
+    end
+  end
+
+  test "personal-start email with phase date and fallback keeps resolved date, uses fallback when unavailable, and validates enabled variant aliases" do
+    travel_to Time.utc(2027, 1, 4, 15) do
+      @setting.update!(cohort_email_defaults: @setting.cohort_email_defaults.merge(
+        "field_alias_bindings" => { "live_start_date" => "live" }
+      ))
+      fallback_email = CohortEmailTemplateVersion.create!(
+        school: @school, template_key: "milestone-fallback", version: 1, name: "Milestone fallback",
+        subject: "Milestone {phase.milestone.start_date}",
+        body: "Hello {first_name}. Starts {phase.milestone.start_date}. Ends {phase.milestone.end_date}.",
+        rules: {
+          "trigger" => { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 1 },
+          "signer_role_key" => "school",
+          "fields" => {
+            "phase.milestone.start_date" => "the scheduled date",
+            "phase.milestone.end_date" => "the closing date"
+          },
+          "variants" => [
+            {
+              "key" => "not-started", "progress_filter" => "not_started", "enabled" => false,
+              "category" => "optional", "subject" => "Live {live_start_date}",
+              "body" => "Hi {first_name}, live begins {live_start_date}."
+            }
+          ]
+        }
+      )
+      bindings = {
+        "live" => { "label" => "Live class", "start_anchor" => nil, "end_anchor" => nil },
+        "anchor_phase" => { "label" => "Anchor", "start_anchor" => { "kind" => "cohort_start" }, "end_anchor" => nil },
+        "milestone" => {
+          "label" => "Milestone",
+          "start_anchor" => { "kind" => "offset", "relative_to" => "phase_start", "phase_key" => "anchor_phase", "days" => 5 },
+          "end_anchor" => nil
+        }
+      }
+      template = create_template(base_defaults.merge(
+        course_delivery: "self_paced",
+        cohort_email: { sequence: [ entry("milestone", fallback_email) ], phase_bindings: bindings, roles: {} }
+      ))
+      cohort = create_cohort(template, name: "Fallback self-paced", request_id: "sp-fallback-req")
+      expected_date = (cohort.start_date + 5).strftime("%B %-d, %Y")
+
+      review = read_timeline(cohort)
+      assert_empty review.fetch("validation_errors")
+      assert review.fetch("can_approve")
+
+      # Preview uses the actual resolved start_date (not fallback) and uses fallback for unavailable end_date.
+      membership = @school.school_memberships.find_by!(user: @admin)
+      context = SchoolContext.new(user_id: @admin.id, school_id: @school.id, school_slug: @school.slug,
+        membership_id: membership.id, state: membership.state, role: membership.role)
+      rendered = CohortEmails::Preview.new(cohort, school: @school, context: context, setting: @setting,
+        template_key: nil, entry_key: "milestone").synthetic
+      assert_includes rendered.fetch(:body), "Starts #{expected_date}."
+      assert_not_includes rendered.fetch(:body), "the scheduled date"
+      assert_includes rendered.fetch(:body), "Ends the closing date."
+
+      # Approval succeeds and matches ApprovedInputs snapshot.
+      approve(cohort, review)
+      assert_response :ok
+      revision = CohortEmailScheduleRevision.where(cohort: cohort).order(revision: :desc).first!
+      snapshot = revision.schedule_snapshot.fetch("entries").sole
+      inputs = CohortEmails::ApprovedInputs.new(cohort, school: @school, setting: @setting,
+        configuration: CohortEmailConfiguration.find_by!(cohort: cohort), context: context, now: Time.current)
+      fields = inputs.field_names(fallback_email, snapshot.fetch("rules"))
+      assert inputs.matches_snapshot?(snapshot, fallback_email, snapshot.fetch("signer_inputs"), fields, source_kind: "event_trigger")
+
+      # Enabling the variant referencing {live_start_date} (even with a fallback) makes the unresolved live phase a real dependency.
+      fallback_with_variant_default = CohortEmailTemplateVersion.create!(
+        school: @school, template_key: "milestone-fallback-v2", version: 1, name: "Milestone fallback variant",
+        subject: "Milestone {phase.milestone.start_date}",
+        body: "Hello {first_name}",
+        rules: {
+          "trigger" => { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 1 },
+          "signer_role_key" => "school",
+          "fields" => { "phase.milestone.start_date" => "the scheduled date", "live_start_date" => "the live date" },
+          "variants" => [
+            {
+              "key" => "not-started", "progress_filter" => "not_started", "enabled" => true,
+              "category" => "optional", "subject" => "Live {live_start_date}",
+              "body" => "Hi {first_name}, live begins {live_start_date}."
+            }
+          ]
+        }
+      )
+      update_draft(cohort, sequence_overrides: {
+        mode: "custom",
+        entries: [ entry("milestone", fallback_with_variant_default, { "not-started" => true }) ],
+        omitted_keys: []
+      })
+      assert_response :ok
+      assert_includes response.parsed_body.fetch("validation_errors").pluck("path"), "phase_bindings.live.start_anchor"
+    end
+  end
+
+  test "first sequence save and first version adoption retain class snapshot phases without recreating them" do
+    travel_to Time.utc(2027, 1, 4, 15) do
+      milestone_email = CohortEmailTemplateVersion.create!(
+        school: @school, template_key: "milestone-added", version: 1, name: "Milestone added",
+        subject: "Milestone {phase.milestone.start_date}", body: "Hello {first_name}",
+        rules: {
+          "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "milestone", "offset_days" => 0 },
+          "signer_role_key" => "school", "variants" => []
+        }
+      )
+      bindings = {
+        "live" => { "label" => "Live class", "start_anchor" => nil, "end_anchor" => nil },
+        "milestone" => { "label" => "Milestone", "start_anchor" => { "kind" => "cohort_start" }, "end_anchor" => nil }
+      }
+      template = create_template(base_defaults.merge(
+        course_delivery: "self_paced",
+        cohort_email: { sequence: [ entry("checkin", @checkin) ], phase_bindings: bindings, roles: {} }
+      ))
+
+      # 1) First sequence save adds an email newly requiring milestone without sending phase_bindings.
+      cohort_save = create_cohort(template, name: "First save add phase email", request_id: "sp-first-save")
+      update_draft(cohort_save, sequence_overrides: {
+        mode: "custom",
+        entries: [ entry("checkin", @checkin), entry("milestone", milestone_email) ],
+        omitted_keys: []
+      })
+      assert_response :ok, response.body
+      assert_equal %w[live milestone], response.parsed_body.fetch("phase_bindings").keys.sort
+      assert_equal cohort_save.start_date.iso8601, response.parsed_body.dig("resolved_phases", "milestone", "start_date")
+      assert_empty response.parsed_body.fetch("validation_errors")
+      review_save = read_timeline(cohort_save)
+      assert review_save.fetch("can_approve")
+      approve(cohort_save, review_save)
+      assert_response :ok
+
+      # 2) First write via version adoption adopts checkin_v2 which newly requires milestone.
+      cohort_adopt = create_cohort(template, name: "First write adopt phase email", request_id: "sp-first-adopt")
+      checkin_v2 = CohortEmailTemplateVersion.create!(
+        school: @school, template_key: @checkin.template_key, version: 2, name: "Check-in v2",
+        subject: "Check-in before {phase.milestone.start_date}", body: "Hello {first_name}",
+        rules: {
+          "trigger" => { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 3 },
+          "signer_role_key" => "school", "variants" => []
+        }
+      )
+      before_adopt = read_timeline(cohort_adopt)
+      assert_equal checkin_v2.id, before_adopt.fetch("entries").sole.dig("newer_template", "id")
+      patch "/api/v1/cohorts/#{cohort_adopt.id}/email_schedule/template", params: {
+        activation_version: before_adopt.fetch("activation_version"),
+        draft_fingerprint: before_adopt.fetch("draft_fingerprint"),
+        entry_key: "checkin",
+        template_version_id: checkin_v2.id
+      }, headers: auth, as: :json
+      assert_response :ok, response.body
+      after_adopt = response.parsed_body
+      assert_empty after_adopt.fetch("validation_errors")
+      assert after_adopt.fetch("can_approve")
+      assert_equal %w[live milestone], CohortEmailConfiguration.find_by!(cohort: cohort_adopt).phase_bindings.keys.sort
+      approve(cohort_adopt, after_adopt)
+      assert_response :ok
+    end
+  end
+
+  test "mixed self-paced cohort omitting its sole live email keeps form phase bindings and approves" do
+    travel_to Time.utc(2027, 1, 4, 15) do
+      unresolved_live = { "live" => { "label" => "Live class", "start_anchor" => nil, "end_anchor" => nil } }
+      template = create_template(base_defaults.merge(
+        course_delivery: "self_paced",
+        cohort_email: { sequence: [ entry("checkin", @checkin), entry("kickoff", @kickoff) ], phase_bindings: unresolved_live, roles: {} }
+      ))
+      cohort = create_cohort(template, name: "Mixed self-paced omit live", request_id: "sp-omit-live")
+
+      # Initially blocked because kickoff uses unresolved live phase.
+      initial_review = read_timeline(cohort)
+      assert_not initial_review.fetch("can_approve")
+      assert_includes initial_review.fetch("validation_errors").pluck("path"), "phase_bindings.live.start_anchor"
+
+      # Omit kickoff while saving the form's phase_bindings (including an intentional cohort phase edit).
+      form_bindings = unresolved_live.merge(
+        "custom_note" => { "label" => "Custom cohort phase", "start_anchor" => { "kind" => "cohort_start" }, "end_anchor" => nil }
+      )
+      update_draft(cohort,
+        phase_bindings: form_bindings,
+        sequence_overrides: { mode: "custom", entries: [ entry("checkin", @checkin) ], omitted_keys: [ "kickoff" ] })
+      assert_response :ok, response.body
+      assert_equal form_bindings, response.parsed_body.fetch("phase_bindings")
+      assert_empty response.parsed_body.fetch("validation_errors")
+
+      review = read_timeline(cohort)
+      assert_empty review.fetch("validation_errors")
+      assert review.fetch("can_approve")
+      approve(cohort, review)
+      assert_response :ok
+      assert_equal form_bindings, CohortEmailConfiguration.find_by!(cohort: cohort).phase_bindings
+    end
   end
 
   test "changing curriculum while cohort email is off preserves non-module phases and clears stale module references" do

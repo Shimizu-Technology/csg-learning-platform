@@ -6,11 +6,23 @@ module CohortEmails
     BOUNDARIES = %w[start_anchor end_anchor].freeze
 
     PHASE_ANCHORS = { "phase_start" => "start_anchor", "phase_end" => "end_anchor" }.freeze
-    PHASE_MERGE_FIELD = /\{(phase\.[a-z0-9_-]+\.(?:start_date|end_date|session_link)|live_class_link|live_start_date)\}/.freeze
+
+    def self.referenced_phase_fields(entries)
+      Array(entries).flat_map do |entry|
+        template = entry[:template]
+        next [] unless template
+
+        rules = template.rules || {}
+        overrides = entry[:variant_overrides] || {}
+        variants = rules.fetch("variants", []).select { |variant| overrides.fetch(variant["key"], variant["enabled"]) }
+        texts = [ template.subject, template.body ] + variants.flat_map { |variant| variant.values_at("subject", "body") }
+        texts.flat_map { |text| text.to_s.scan(TemplateValidator::MERGE_FIELD).flatten }.select do |field|
+          SchoolDefaults::PHASE_ALIASES.include?(field) || MergeFieldCatalog::PHASE_FIELDS.match?(field)
+        end
+      end.uniq
+    end
 
     def self.referenced_phase_keys(bindings, entries:, aliases: {})
-      return Set.new unless bindings.is_a?(Hash) && bindings.any?
-
       needed = Set.new
       Array(entries).each do |entry|
         template = entry[:template]
@@ -21,32 +33,29 @@ module CohortEmails
           key = rule["phase_key"] if rule.is_a?(Hash)
           needed << key if key.present?
         end
-
-        overrides = entry[:variant_overrides] || {}
-        variants = rules.fetch("variants", []).select { |variant| overrides.fetch(variant["key"], variant["enabled"]) }
-        texts = [ template.subject, template.body ] + variants.flat_map { |variant| variant.values_at("subject", "body") }
-        texts.join("\n").scan(PHASE_MERGE_FIELD).flatten.uniq.each do |field|
-          next if rules.fetch("fields", {})[field].present?
-
-          key = SchoolDefaults::PHASE_ALIASES.include?(field) ? aliases[field] : field.split(".")[1]
-          needed << key if key.present?
-        end
       end
 
-      loop do
-        before = needed.size
-        needed.to_a.each do |key|
-          phase = bindings[key]
-          next unless phase.is_a?(Hash)
+      referenced_phase_fields(entries).each do |field|
+        key = SchoolDefaults::PHASE_ALIASES.include?(field) ? aliases[field] : field.split(".")[1]
+        needed << key if key.present?
+      end
 
-          BOUNDARIES.each do |boundary|
-            anchor = phase[boundary]
-            next unless anchor.is_a?(Hash) && anchor["kind"] == "offset" && PHASE_ANCHORS.key?(anchor["relative_to"])
+      if bindings.is_a?(Hash) && bindings.any?
+        loop do
+          before = needed.size
+          needed.to_a.each do |key|
+            phase = bindings[key]
+            next unless phase.is_a?(Hash)
 
-            needed << anchor["phase_key"] if anchor["phase_key"].present?
+            BOUNDARIES.each do |boundary|
+              anchor = phase[boundary]
+              next unless anchor.is_a?(Hash) && anchor["kind"] == "offset" && PHASE_ANCHORS.key?(anchor["relative_to"])
+
+              needed << anchor["phase_key"] if anchor["phase_key"].present?
+            end
           end
+          break if needed.size == before
         end
-        break if needed.size == before
       end
 
       needed
@@ -156,7 +165,10 @@ module CohortEmails
       @errors = []
     end
 
-    def call(aliases: {}, roles: {}, entries: [])
+    def call(aliases: {}, roles: {}, entries: [], ignore_unused_phases: false, inherited_phase_alias_keys: [])
+      referenced_fields = ignore_unused_phases ? self.class.referenced_phase_fields(entries) : []
+      referenced_phases = ignore_unused_phases ? self.class.referenced_phase_keys(@bindings, entries: entries, aliases: aliases) : nil
+
       phases = @bindings.to_h do |key, phase|
         label = phase.fetch("label")
         start_date, end_date = BOUNDARIES.map { |boundary| resolve(key, boundary) }
@@ -171,7 +183,20 @@ module CohortEmails
         [ key, { start_date: start_date, end_date: end_date } ]
       end
 
-      validate_aliases(aliases, roles)
+      if ignore_unused_phases
+        @errors.select! do |error|
+          phase_key = error[:path][/\Aphase_bindings\.([^.]+)\./, 1]
+          phase_key.nil? || referenced_phases.include?(phase_key)
+        end
+      end
+
+      validate_aliases(
+        aliases,
+        roles,
+        ignore_unused_inherited_phase_aliases: ignore_unused_phases,
+        inherited_phase_alias_keys: inherited_phase_alias_keys,
+        referenced_fields: referenced_fields
+      )
       entries.each { |entry| validate_template_bindings(entry, aliases) }
       { resolved_phases: phases, validation_errors: @errors.uniq }
     end
@@ -203,12 +228,17 @@ module CohortEmails
       end
     end
 
-    def validate_aliases(aliases, roles)
+    def validate_aliases(aliases, roles, ignore_unused_inherited_phase_aliases: false, inherited_phase_alias_keys: [], referenced_fields: [])
       aliases.each do |name, target|
-        group = SchoolDefaults::PHASE_ALIASES.include?(name) ? @bindings : roles
+        is_phase_alias = SchoolDefaults::PHASE_ALIASES.include?(name)
+        group = is_phase_alias ? @bindings : roles
         next if group.key?(target)
 
         next if target.nil?
+        if ignore_unused_inherited_phase_aliases && is_phase_alias &&
+            inherited_phase_alias_keys.include?(name) && !referenced_fields.include?(name)
+          next
+        end
 
         label = MergeFieldCatalog::BASIC_FIELDS.fetch(name)
         @errors << { path: "field_alias_bindings.#{name}", code: "unresolved_alias", message: "Choose a target for #{label.downcase}." }
@@ -234,11 +264,7 @@ module CohortEmails
         end
       end
 
-      variants = rules.fetch("variants", []).select do |variant|
-        entry.fetch(:variant_overrides).fetch(variant["key"], variant["enabled"])
-      end
-      texts = [ template.subject, template.body ] + variants.flat_map { |variant| variant.values_at("subject", "body") }
-      texts.join("\n").scan(PHASE_MERGE_FIELD).flatten.uniq.each do |field|
+      self.class.referenced_phase_fields([ entry ]).each do |field|
         next if rules.fetch("fields", {})[field].present?
 
         case field

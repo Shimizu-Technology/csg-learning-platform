@@ -9,7 +9,12 @@ import { useGuardedLinkClick, useLeaveGuard } from '../../../lib/useLeaveGuard'
 import type { CurriculumSummary } from '../../../types/api'
 import type { components } from '../../../types/api.generated'
 import { DeliveryChoice } from '../cohortSettings/DeliveryChoice'
-import { ClassTemplateEmailSection, type EmailOptions } from './ClassTemplateEmailSection'
+import {
+  ClassTemplateEmailSection,
+  sanitizeEmailPhaseModules,
+  type EmailDefaults,
+  type EmailOptions,
+} from './ClassTemplateEmailSection'
 
 type Template = components['schemas']['ClassTemplate']
 type Defaults = components['schemas']['ClassTemplateDefaults']
@@ -48,6 +53,7 @@ export function ClassTemplateEditor({ template, curricula, email, onClose, onSav
   const [error, setError] = useState('')
   const [askingLeave, setAskingLeave] = useState(false)
   const leaveAnswer = useRef<((leave: boolean) => void) | null>(null)
+  const savedEmailPhasesByCurriculum = useRef(new Map<number, EmailDefaults['phase_bindings']>())
   const initialSnapshot = useRef(JSON.stringify({
     name: template?.name || '',
     curriculum: template?.curriculum_id || 0,
@@ -148,11 +154,28 @@ export function ClassTemplateEditor({ template, curricula, email, onClose, onSav
             <div>
               <label htmlFor={curriculumInputId} className={labelClass}>Curriculum</label>
               <select id={curriculumInputId} required value={curriculum || ''} className={inputClass} onChange={event => {
-                setCurriculum(Number(event.target.value))
-                setDefaults(current => ({
-                  ...current, modules: [], phases: current.phases.map(row => ({ ...row, module_ids: [] })),
-                  ...(current.cohort_email ? { cohort_email: { ...current.cohort_email, phase_bindings: {} } } : {}),
-                }))
+                const nextCurriculum = Number(event.target.value)
+                if (nextCurriculum === curriculum) return
+                setCurriculum(nextCurriculum)
+                setDefaults(current => {
+                  if (curriculum > 0 && current.cohort_email) {
+                    savedEmailPhasesByCurriculum.current.set(curriculum, current.cohort_email.phase_bindings)
+                  }
+                  const restored = nextCurriculum > 0 ? savedEmailPhasesByCurriculum.current.get(nextCurriculum) : undefined
+                  return {
+                    ...current,
+                    modules: [],
+                    phases: current.phases.map(row => ({ ...row, module_ids: [] })),
+                    ...(current.cohort_email
+                      ? {
+                          cohort_email: {
+                            ...current.cohort_email,
+                            phase_bindings: sanitizeEmailPhaseModules(current.cohort_email.phase_bindings, restored),
+                          },
+                        }
+                      : {}),
+                  }
+                })
               }}>
                 <option value="">Choose a curriculum</option>
                 {curricula.filter(row => row.status !== 'archived').map(row => <option value={row.id} key={row.id}>{row.name}</option>)}

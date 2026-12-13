@@ -70,6 +70,40 @@ export function entryKeyFor(templateKey: string, sequence: EmailDefaults['sequen
   return key
 }
 
+function isModuleAnchor(anchor: Phase['start_anchor']): anchor is Extract<Anchor, { kind: 'module_start' | 'module_end' }> {
+  return anchor?.kind === 'module_start' || anchor?.kind === 'module_end'
+}
+
+export function sanitizeEmailPhaseModules(
+  phaseBindings: EmailDefaults['phase_bindings'],
+  restoreFrom?: EmailDefaults['phase_bindings'],
+): EmailDefaults['phase_bindings'] {
+  return Object.fromEntries(
+    Object.entries(phaseBindings).map(([key, phase]) => {
+      const saved = restoreFrom && Object.hasOwn(restoreFrom, key) ? restoreFrom[key] : undefined
+      const cleanBoundary = (
+        anchor: Phase['start_anchor'],
+        savedAnchor: Phase['start_anchor'],
+      ): Phase['start_anchor'] => {
+        if (!isModuleAnchor(anchor)) return anchor
+        const restoredId = isModuleAnchor(savedAnchor) && savedAnchor.kind === anchor.kind
+          ? savedAnchor.module_id ?? null
+          : null
+        return { ...anchor, module_id: restoredId }
+      }
+      const next: Phase = {
+        ...phase,
+        ...(phase.start_anchor !== undefined ? { start_anchor: cleanBoundary(phase.start_anchor, saved?.start_anchor) } : {}),
+        ...(phase.end_anchor !== undefined ? { end_anchor: cleanBoundary(phase.end_anchor, saved?.end_anchor) } : {}),
+      }
+      if (Object.hasOwn(phase, 'progress_module_ids')) {
+        next.progress_module_ids = saved?.progress_module_ids ? [...saved.progress_module_ids] : []
+      }
+      return [key, next]
+    }),
+  )
+}
+
 export function ClassTemplateEmailSection({ value, options, delivery, modules, onChange }: {
   value: EmailDefaults | undefined
   options: EmailOptions
@@ -197,7 +231,7 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
     {selfPaced ? <div role="group" aria-labelledby="template-email-timing" className="space-y-2 rounded-xl border border-line p-3">
       <h4 id="template-email-timing" className="text-sm font-bold text-ink">Self-paced timing</h4>
       <p className="text-sm text-ink-secondary">
-        Emails that follow a learner’s start count from that learner’s purchase or first course open. Cohort phases aren’t used.
+        Emails that follow a learner’s start count from that learner’s purchase or first course open. Cohort dates and phases apply only to emails that use them.
       </p>
       {dateBased.length > 0 && <p className="text-sm text-warning-ink">
         {dateBased.map(option => option.name).join(', ')} {dateBased.length === 1 ? 'uses' : 'use'} cohort dates. Choose an email that follows each learner’s start, or review the date on each cohort.

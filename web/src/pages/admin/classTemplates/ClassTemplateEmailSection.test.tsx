@@ -169,6 +169,7 @@ it('shows purchase-start timing for a self-paced template and keeps live phases'
   await act(async () => button('Add email', email).click())
 
   expect(email.textContent).toContain('Self-paced timing')
+  expect(email.textContent).toContain('Cohort dates and phases apply only to emails that use them.')
   expect(email.textContent).toContain('3 days after each learner’s purchase')
   expect(email.textContent).toContain('Prework welcome uses cohort dates')
   expect(email.textContent).toContain('1 phase saved for live delivery stays with the template')
@@ -294,4 +295,66 @@ it.each([false, true])('only treats an explicitly saved constructor phase as ava
   expect(email.textContent?.includes('Selected emails also use constructor')).toBe(!saved)
   const reference = field('Reference phase', email) as HTMLSelectElement
   expect(reference.selectedOptions[0].textContent).toBe(saved ? 'Orientation' : 'Phase unavailable')
+})
+
+it('sanitizes only stale module references on curriculum change and restores original selections when switching back', async () => {
+  const secondCurriculum: CurriculumResponse['curriculum'] = {
+    ...curriculum,
+    id: 2,
+    name: 'Web Dev',
+    modules: [{ ...moduleRow(20, 'Intro', 0), curriculum_id: 2 }],
+  }
+  vi.mocked(api.getCurriculum).mockImplementation(async id => ({
+    data: { curriculum: id === 2 ? secondCurriculum : curriculum },
+    error: null,
+    status: 200,
+  }))
+  const richPhases: NonNullable<Template['defaults']['cohort_email']>['phase_bindings'] = {
+    orientation: {
+      label: 'Orientation',
+      start_anchor: { kind: 'cohort_start' },
+      end_anchor: { kind: 'offset', relative_to: 'phase_start', phase_key: 'prework', days: 2 },
+    },
+    prework: {
+      label: 'Prework',
+      start_anchor: { kind: 'module_start', module_id: 2 },
+      end_anchor: { kind: 'module_end', module_id: 3 },
+      progress_module_ids: [2, 3],
+    },
+  }
+  const template: Template = {
+    id: 3, template_key: 'bootcamp', version: 1, name: 'Bootcamp template', curriculum_id: 1,
+    defaults: { ...baseDefaults, cohort_email: { ...stored, phase_bindings: richPhases } },
+  }
+  await act(async () => root.render(
+    <MemoryRouter>
+      <ClassTemplateEditor template={template} curricula={[curriculum, secondCurriculum]} email={options} onClose={vi.fn()} onSaved={vi.fn()} />
+    </MemoryRouter>,
+  ))
+
+  const curriculumSelect = container.querySelector<HTMLSelectElement>('select[required]')!
+  await choose(curriculumSelect, '2')
+
+  const email = section()!
+  email.open = true
+  // Labels, cohort-relative anchors, and phase chains stay intact; only stale module references are cleared.
+  expect(email.textContent).toContain('Orientation')
+  expect(email.textContent).toContain('Prework')
+
+  const savedOnSecond = await save()
+  expect(savedOnSecond.cohort_email?.phase_bindings).toEqual({
+    orientation: richPhases.orientation,
+    prework: {
+      label: 'Prework',
+      start_anchor: { kind: 'module_start', module_id: null },
+      end_anchor: { kind: 'module_end', module_id: null },
+      progress_module_ids: [],
+    },
+  })
+
+  // Switching back to the original curriculum before saving restores original module selections.
+  vi.mocked(api.saveClassTemplate).mockClear()
+  await choose(curriculumSelect, '1')
+  const savedBackOnFirst = await save()
+  expect(savedBackOnFirst.cohort_email?.phase_bindings).toEqual(richPhases)
 })

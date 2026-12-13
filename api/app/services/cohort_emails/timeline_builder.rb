@@ -11,7 +11,13 @@ module CohortEmails
       @configuration, @resolver, @bindings, @phase_validator = @inputs.configuration, @inputs.resolver, @inputs.bindings, @inputs.phase_validator
       @sequence = @resolver.sequence
       @versions = @resolver.resolved_entries(@sequence)
-      phase_result = @inputs.resolve_phases(aliases: @resolver.aliases, roles: @resolver.roles, entries: @versions)
+      phase_result = @inputs.resolve_phases(
+        aliases: @resolver.aliases,
+        roles: @resolver.roles,
+        entries: @versions,
+        ignore_unused_phases: @resolver.self_paced_class_defaults?,
+        inherited_phase_alias_keys: @resolver.inherited_only_phase_alias_keys
+      )
       @phases, @errors = phase_result.values_at(:resolved_phases, :validation_errors)
       @dates = TimelineDates.new(cohort, @phases)
       @school_zone = @inputs.school_zone
