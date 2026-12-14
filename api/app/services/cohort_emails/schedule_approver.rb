@@ -121,7 +121,7 @@ module CohortEmails
         first_attempted_at: nil,
         attempt_number: 0,
         ever_ambiguous: false
-      ).where("reason_code = ? OR dispatch_timing ->> 'signer_invalidated' = 'true'", DeletionHandler::REVIEW)
+      ).where(DeletionHandler::UNATTEMPTED_SIGNER_REVIEW_SQL, DeletionHandler::REVIEW)
         .where.not(recipient_user_id: nil)
         .distinct.pluck(:recipient_user_id)
     end

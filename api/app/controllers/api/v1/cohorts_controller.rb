@@ -177,22 +177,35 @@ module Api
 
       # PATCH /api/v1/cohorts/:id
       def update
-        with_school_admin_write(legacy_transaction: true) do
-          lock_cohort_for_update!
-          @cohort.assign_attributes(authorized_cohort_params)
-          assign_next_step(@cohort)
-          @cohort.edited_by = current_user
-          # null (or an empty list) turns learner-chosen pace off.
-          @cohort.learner_pace_weeks = nil if params.key?(:learner_pace_weeks) && params[:learner_pace_weeks].blank?
-          if @cohort.will_save_change_to_public_checkout_enabled? && @cohort.public_checkout_enabled? && !@cohort.setup_readiness(context: current_school_context).values.all?
-            return render json: { errors: @cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready } }, status: :unprocessable_entity
+        extra_recipient_ids = []
+        attempts = 0
+        begin
+          attempts += 1
+          with_school_admin_write(legacy_transaction: true) do
+            lock_cohort_for_update!(extra_recipient_ids:)
+            @cohort.assign_attributes(authorized_cohort_params)
+            assign_next_step(@cohort)
+            @cohort.edited_by = current_user
+            # null (or an empty list) turns learner-chosen pace off.
+            @cohort.learner_pace_weeks = nil if params.key?(:learner_pace_weeks) && params[:learner_pace_weeks].blank?
+            if @cohort.will_save_change_to_public_checkout_enabled? && @cohort.public_checkout_enabled? && !@cohort.setup_readiness(context: current_school_context).values.all?
+              return render json: { errors: @cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready } }, status: :unprocessable_entity
+            end
+            if @cohort.save
+              reconcile_cohort_email_lifecycle!
+              render json: { cohort: cohort_detail_json }
+            else
+              render json: { errors: @cohort.errors.full_messages }, status: :unprocessable_entity
+            end
           end
-          if @cohort.save
-            reconcile_cohort_email_lifecycle!
-            render json: { cohort: cohort_detail_json }
-          else
-            render json: { errors: @cohort.errors.full_messages }, status: :unprocessable_entity
+        rescue CohortEmails::ScheduleApprover::MissingRecipientLocks => error
+          if attempts < CohortEmails::ScheduleApprover::MAX_LOCK_RETRIES
+            extra_recipient_ids |= error.user_ids
+            @cohort.reload
+            retry
           end
+
+          render json: { error: "Cohort email review changed while updating this cohort. Try again.", code: "draft_changed" }, status: :conflict
         end
       rescue ArgumentError => error
         render json: { errors: [ error.message ] }, status: :unprocessable_entity
@@ -337,7 +350,7 @@ module Api
       def reconcile_cohort_email_lifecycle!
         return unless current_school_context && CohortEmailAttentionItem.table_exists?
 
-        lifecycle = CohortEmails::CohortLifecycleHandler.new(@cohort)
+        lifecycle = CohortEmails::CohortLifecycleHandler.new(@cohort, **(@locked_signer_review_recipients || {}))
         if @cohort.saved_change_to_status? && @cohort.archived?
           lifecycle.stop!("cohort_archived")
         elsif @cohort.saved_change_to_course_delivery? && !@cohort.archived?
@@ -409,13 +422,21 @@ module Api
       # key checks don't wait for it). A copy that committed after this
       # request loaded the cohort moved it to another curriculum: refuse with
       # content_moved (409) rather than save a form built for the old one.
-      def lock_cohort_for_update!
+      def lock_cohort_for_update!(extra_recipient_ids: [])
+        @locked_signer_review_recipients = nil
         curriculum_ids = []
         if (cohort_params.keys & %w[curriculum_id status public_checkout_enabled course_delivery]).any?
           requested = Integer(cohort_params[:curriculum_id].to_s, 10, exception: false)
           curriculum_ids = [ @cohort.curriculum_id, requested ].compact.uniq.sort
           curricula = current_school_context ? current_school_context.scope(Curriculum) : Curriculum.all
           curricula.where(id: curriculum_ids).order(:id).lock.pluck(:id)
+        end
+        if cohort_params.key?(:course_delivery) && current_school_context && CohortEmailRecipientDelivery.table_exists?
+          @locked_signer_review_recipients = CohortEmails::CohortLifecycleHandler.lock_signer_review_recipients!(
+            school_id: current_school_context.school_id,
+            cohort_ids: [ @cohort.id ],
+            extra_recipient_ids:
+          )
         end
         loaded_curriculum_id = @cohort.curriculum_id
         @cohort.lock!("FOR NO KEY UPDATE")

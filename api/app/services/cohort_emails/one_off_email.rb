@@ -135,58 +135,88 @@ module CohortEmails
         raise ScheduleApprover::Unavailable.new("invalid_request", "Choose who signs this email and confirm it again.")
       end
 
-      School.transaction do
-        school, setting = enabled_school(lock: true) # L1, L2
-        cohort = @context.cohorts.find(@cohort_id)
-        users, memberships = lock_people([]) # L4, L5
-        cohort.lock!("FOR SHARE") # L6
-        @context.scope(CohortEmailDispatchControl).where(cohort_id: cohort.id).lock("FOR SHARE").load # L7
-        configuration = @context.scope(CohortEmailConfiguration).where(cohort_id: cohort.id).lock("FOR SHARE").first # L8
-        assignments = SignerResolver.assignments_for(cohort).order(:id).lock("FOR SHARE").to_a # L8
-        scope = @context.scope(CohortEmailOccurrence).where(cohort_id: cohort.id, source_kind: "manual")
-        occurrence = AdHocIntent.occurrences(scope).lock("FOR NO KEY UPDATE").find(occurrence_id) # L10
-        now = @clock.call
-        unless occurrence.state.in?(OPEN) && occurrence.activation_version == setting.cohort_email_activation_version &&
-            !(occurrence.expires_at && occurrence.expires_at <= now) && !cohort.archived?
-          raise ScheduleApprover::Unavailable.new("one_off_closed", "This email can no longer be sent. Write a new one.")
-        end
-        if activation_version != setting.cohort_email_activation_version
-          raise ScheduleApprover::Conflict.new("activation_changed", "Cohort email activation changed. Review the email again.")
-        end
+      extra_recipient_ids = []
+      attempts = 0
+      loop do
+        attempts += 1
+        begin
+          return School.transaction do
+            school, setting = enabled_school(lock: true) # L1, L2
+            cohort = @context.cohorts.find(@cohort_id)
+            candidate_ids = (signer_reconfirm_recipient_ids(cohort, occurrence_id) + extra_recipient_ids).uniq
+            locked_user_ids = ([ @actor.id ] + candidate_ids).compact.map(&:to_i).uniq.to_set
+            users, memberships = lock_people(candidate_ids) # L4, L5
+            cohort.lock!("FOR SHARE") # L6
+            @context.scope(CohortEmailDispatchControl).where(cohort_id: cohort.id).lock("FOR SHARE").load # L7
+            configuration = @context.scope(CohortEmailConfiguration).where(cohort_id: cohort.id).lock("FOR SHARE").first # L8
+            assignments = SignerResolver.assignments_for(cohort).order(:id).lock("FOR SHARE").to_a # L8
+            scope = @context.scope(CohortEmailOccurrence).where(cohort_id: cohort.id, source_kind: "manual")
+            occurrence = AdHocIntent.occurrences(scope).lock("FOR NO KEY UPDATE").find(occurrence_id) # L10
+            now = @clock.call
+            unless occurrence.state.in?(OPEN) && occurrence.activation_version == setting.cohort_email_activation_version &&
+                !(occurrence.expires_at && occurrence.expires_at <= now) && !cohort.archived?
+              raise ScheduleApprover::Unavailable.new("one_off_closed", "This email can no longer be sent. Write a new one.")
+            end
+            if activation_version != setting.cohort_email_activation_version
+              raise ScheduleApprover::Conflict.new("activation_changed", "Cohort email activation changed. Review the email again.")
+            end
 
-        deliveries = replannable_deliveries(cohort.school_id, occurrence.id).order(:id).lock("FOR NO KEY UPDATE").to_a # L11
-        held = occurrence.state == "review_required" || deliveries.any? { |delivery| delivery.state == "review_required" }
-        next { one_off: as_json(occurrence, now), replayed: true } unless held
-        if deliveries.empty?
-          raise ScheduleApprover::Unavailable.new("one_off_closed", "There are no copies waiting for confirmation.")
-        end
+            deliveries = replannable_deliveries(cohort.school_id, occurrence.id).order(:id).lock("FOR NO KEY UPDATE").to_a # L11
+            held = occurrence.state == "review_required" || deliveries.any? { |delivery| delivery.state == "review_required" }
+            next { one_off: as_json(occurrence, now), replayed: true } unless held
+            if deliveries.empty?
+              raise ScheduleApprover::Unavailable.new("one_off_closed", "There are no copies waiting for confirmation.")
+            end
 
-        signer = choose_signer!(cohort, school, setting, assignments, signer_role_key, locked_users: users)
-        stored = occurrence.message_snapshot
-        unless ActiveSupport::SecurityUtils.secure_compare(message_digest, stored["message_digest"].to_s)
-          raise ScheduleApprover::Conflict.new("preview_changed", "This email changed since you opened it. Review it again.")
-        end
-        draft = stored_draft(stored).with(signer_role_key:)
-        inputs = inputs_for(cohort, school, setting, configuration, now)
-        snapshot = snapshot_for(draft, signer, inputs, now, original_draft_digest: original_draft_digest(stored))
-        render!(cohort, school, setting, inputs, snapshot, signer, now)
-        policy = EnrollmentPolicy.new(snapshot, cohort:, now:)
-        timing = AdHocIntent.send_timing(policy, now:)
-        unless timing
-          raise ScheduleApprover::Unavailable.new("one_off_closed", "No waiting copy can go out before this email expires. Write a new one.")
-        end
+            signer = choose_signer!(cohort, school, setting, assignments, signer_role_key, locked_users: users)
+            stored = occurrence.message_snapshot
+            unless ActiveSupport::SecurityUtils.secure_compare(message_digest, stored["message_digest"].to_s)
+              raise ScheduleApprover::Conflict.new("preview_changed", "This email changed since you opened it. Review it again.")
+            end
+            draft = stored_draft(stored).with(signer_role_key:)
+            inputs = inputs_for(cohort, school, setting, configuration, now)
+            snapshot = snapshot_for(draft, signer, inputs, now, original_draft_digest: original_draft_digest(stored))
+            render!(cohort, school, setting, inputs, snapshot, signer, now)
+            policy = EnrollmentPolicy.new(snapshot, cohort:, now:)
+            timing = AdHocIntent.send_timing(policy, now:)
+            unless timing
+              raise ScheduleApprover::Unavailable.new("one_off_closed", "No waiting copy can go out before this email expires. Write a new one.")
+            end
 
-        occurrence.update!(message_snapshot: snapshot, created_by_id: @actor.id, state: "active", scheduled_at: now,
-          expires_at: policy.cutoff_at)
-        replanned = deliveries.map do |delivery|
-          preserved = DeletionHandler.preserve_signer_timing(delivery, timing[:dispatch_timing])
-          row_timing = preserved == timing[:dispatch_timing] ? timing : timing.merge(dispatch_timing: preserved)
-          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **row_timing, state: "planned", reason_code: nil, settled_at: nil)
-          delivery.id
+            missing_ids = deliveries.filter_map do |delivery|
+              next unless DeletionHandler.unattempted_signer_tracked?(delivery)
+
+              recipient_id = delivery.recipient_user_id
+              recipient_id if recipient_id && !locked_user_ids.include?(recipient_id)
+            end.uniq
+            raise ScheduleApprover::MissingRecipientLocks.new(missing_ids) if missing_ids.any?
+
+            occurrence.update!(message_snapshot: snapshot, created_by_id: @actor.id, state: "active", scheduled_at: now,
+              expires_at: policy.cutoff_at)
+            users_by_id = users.index_by(&:id)
+            memberships_by_user_id = memberships.index_by(&:user_id)
+            hidden_reviews = []
+            replanned = deliveries.map do |delivery|
+              fenced_ineligible = AdHocIntent.reconfirm_signer_ineligible(
+                delivery:, occurrence:, cohort:, users: users_by_id, memberships: memberships_by_user_id, now: @clock.call
+              )
+              hidden_reviews << delivery if fenced_ineligible
+              preserved = AdHocIntent.preserve_reconfirm_timing(delivery, timing[:dispatch_timing], fenced_ineligible:)
+              row_timing = preserved == timing[:dispatch_timing] ? timing : timing.merge(dispatch_timing: preserved)
+              delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **row_timing, state: "planned", reason_code: nil, settled_at: nil)
+              delivery.id
+            end
+            resolve_reviews(cohort, occurrence, replanned, now, private_deliveries: hidden_reviews) # L12
+            audit("cohort_email.one_off_reconfirmed", occurrence, details: { signer_role_key:, recipients: replanned.size })
+            { one_off: as_json(occurrence, now), replayed: false }
+          end
+        rescue ScheduleApprover::MissingRecipientLocks => error
+          if attempts >= ScheduleApprover::MAX_LOCK_RETRIES
+            raise ScheduleApprover::Conflict.new("preview_changed", "This email changed since you opened it. Review it again.")
+          end
+
+          extra_recipient_ids |= error.user_ids
         end
-        resolve_reviews(cohort, occurrence, replanned, now) # L12
-        audit("cohort_email.one_off_reconfirmed", occurrence, details: { signer_role_key:, recipients: replanned.size })
-        { one_off: as_json(occurrence, now), replayed: false }
       end
     end
 
@@ -271,12 +301,27 @@ module CohortEmails
       { one_off: as_json(occurrence, now), replayed: true }
     end
 
-    def resolve_reviews(cohort, occurrence, delivery_ids, now)
-      items = CohortEmailAttentionItem.open.where(school_id: cohort.school_id, cohort_id: cohort.id, occurrence_id: occurrence.id,
-        reason_code: REVIEW_ITEMS)
-      items = items.where(recipient_delivery_id: [ nil, *delivery_ids ])
-      items.order(:id).lock("FOR NO KEY UPDATE").each do |item|
-        item.update!(resolved_at: now, resolved_by: @actor, resolution_code: "reapproved")
+    def signer_reconfirm_recipient_ids(cohort, occurrence_id)
+      occ_id = CohortEmailOccurrence.uncached do
+        AdHocIntent.occurrences(@context.scope(CohortEmailOccurrence).where(cohort_id: cohort.id, source_kind: "manual"))
+          .where(id: occurrence_id).pick(:id)
+      end
+      AdHocIntent.signer_reconfirm_recipient_ids(school_id: cohort.school_id, occurrence_id: occ_id)
+    end
+
+    def resolve_reviews(cohort, occurrence, delivery_ids, now, private_deliveries: [])
+      private_ids = private_deliveries.map(&:id).to_set
+      public_delivery_ids = delivery_ids.reject { |id| private_ids.include?(id) }
+      all_private = private_ids.any? && public_delivery_ids.empty?
+      items = CohortEmailAttentionItem.open.where(school_id: cohort.school_id, cohort_id: cohort.id, occurrence_id: occurrence.id)
+      public_items = items.where(reason_code: REVIEW_ITEMS, recipient_delivery_id: [ nil, *public_delivery_ids ])
+      lock_scope = private_ids.any? ? public_items.or(items.where(recipient_delivery_id: private_ids.to_a)) : public_items
+      lock_scope.order(:id).lock("FOR NO KEY UPDATE").each do |item|
+        if private_ids.include?(item.recipient_delivery_id) || (item.recipient_delivery_id.nil? && all_private)
+          item.update!(resolved_at: now, resolved_by: nil, resolution_code: "no_longer_applicable")
+        else
+          item.update!(resolved_at: now, resolved_by: @actor, resolution_code: "reapproved")
+        end
       end
     end
 

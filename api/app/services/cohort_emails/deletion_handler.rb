@@ -41,6 +41,7 @@ module CohortEmails
       ))
     SQL
     REVIEW = "signer_needs_reassignment".freeze
+    UNATTEMPTED_SIGNER_REVIEW_SQL = "reason_code = ? OR dispatch_timing ->> 'signer_invalidated' = 'true' OR dispatch_timing ->> 'signer_review_ineligible' = 'true'".freeze
     EPHEMERAL_SIGNER_TIMING_KEYS = %w[signer_cutoff_revision_id signer_cutoff_required signer_review_recheck].freeze
     SIGNER_TIMING_KEYS = (%w[signer_invalidated signer_review_ineligible] + EPHEMERAL_SIGNER_TIMING_KEYS).freeze
     SCRUBBED_DELIVERY = {
@@ -77,6 +78,11 @@ module CohortEmails
       )
     end
 
+    def self.unattempted_signer_tracked?(delivery)
+      !ScheduleReconciler.attempted?(delivery) &&
+        (unattempted_signer_review?(delivery) || AttentionManager.signer_review_ineligible_hidden?(delivery))
+    end
+
     def self.preserve_signer_timing(delivery, dispatch_timing)
       base = dispatch_timing.is_a?(Hash) ? dispatch_timing.except(*EPHEMERAL_SIGNER_TIMING_KEYS) : {}
       extras = {}
@@ -98,19 +104,22 @@ module CohortEmails
     # signer-review cutoff decision without mutating the frozen occurrence copy.
     # Enforces school, cohort, sequence entry, and template boundaries on any
     # persisted deciding revision reference.
-    def self.deciding_approval(delivery, occurrence = delivery.occurrence)
+    def self.deciding_approval(delivery, occurrence = delivery.occurrence, revision_id: :stored)
       default = {
         snapshot: occurrence.message_snapshot,
         anchor_date: occurrence.anchor_date,
         template_version_id: occurrence.template_version_id,
         from_deciding_revision: false
       }
-      return default unless unattempted_signer_review?(delivery) &&
+      return default unless unattempted_signer_tracked?(delivery) &&
         DueWorkSelector.scheduled?(occurrence) &&
-        occurrence.sequence_entry_key.present? &&
-        delivery.dispatch_timing.is_a?(Hash)
+        occurrence.sequence_entry_key.present?
 
-      rev_id = delivery.dispatch_timing["signer_cutoff_revision_id"]
+      rev_id = if revision_id == :stored
+        delivery.dispatch_timing["signer_cutoff_revision_id"] if delivery.dispatch_timing.is_a?(Hash)
+      else
+        revision_id
+      end
       return default unless PhaseBindingValidator.id?(rev_id) && rev_id != occurrence.schedule_revision_id
 
       revision = CohortEmailScheduleRevision.find_by(
@@ -323,6 +332,7 @@ module CohortEmails
     # no locks.
     def authority_references
       scope = "school_id = :school_id#{' AND cohort_id = :cohort_id' if @cohort_id}"
+      occ_scope = "cohort_email_occurrences.school_id = :school_id#{' AND cohort_email_occurrences.cohort_id = :cohort_id' if @cohort_id}"
       named = if @scrub
         <<~SQL.squish
           UNION SELECT 'named', cohort_id FROM cohort_email_schedule_revisions
@@ -358,6 +368,13 @@ module CohortEmails
         SELECT 'named', cohort_id FROM cohort_email_role_assignments WHERE #{scope} AND staff_user_id = :user_id
         UNION SELECT 'approved', cohort_id FROM cohort_email_schedule_revisions
           WHERE #{scope} AND approved_by_id = :user_id AND superseded_at IS NULL
+        UNION SELECT 'approved', cohort_email_occurrences.cohort_id FROM cohort_email_occurrences
+          JOIN cohort_email_schedule_revisions r
+            ON r.school_id = cohort_email_occurrences.school_id
+              AND r.cohort_id = cohort_email_occurrences.cohort_id
+              AND r.id = cohort_email_occurrences.schedule_revision_id
+          WHERE #{occ_scope} AND r.approved_by_id = :user_id
+            AND #{STILL_RELEVANT_OCCURRENCE}
         UNION SELECT 'approved', cohort_id FROM cohort_email_occurrences
           WHERE #{scope} AND created_by_id = :user_id AND source_kind IN (:confirmed)
             AND #{STILL_RELEVANT_OCCURRENCE}
@@ -458,14 +475,17 @@ module CohortEmails
       if @cohorts.empty?
         @revisions = []
         @withdrawn_ids = []
+        @approved_revision_ids = []
         @named_revision_ids = []
         return
       end
 
       locked_cohort_ids = @cohorts.keys
-      withdrawn = scoped(CohortEmailScheduleRevision.active.where(
+      approved_by_user = scoped(CohortEmailScheduleRevision.where(
         approved_by_id: @user_id, school_id: @withdrawn_school_ids, cohort_id: locked_cohort_ids
       ))
+      @approved_revision_ids = @withdrawn_school_ids.empty? ? [] : approved_by_user.pluck(:id)
+      withdrawn = approved_by_user.active
       named = scoped(CohortEmailScheduleRevision.where(cohort_id: @lost_cohort_ids))
         .where("schedule_snapshot -> 'entries' @> CAST(? AS jsonb)", patterns[:entries])
       named = named.active unless @scrub
@@ -522,7 +542,7 @@ module CohortEmails
         .where("message_snapshot -> 'signer_inputs' @> CAST(? AS jsonb)", patterns[:signers])
       named = still_relevant_occurrences(named) unless @scrub
       consented = still_relevant_occurrences(
-        scoped(CohortEmailOccurrence.where(schedule_revision_id: @withdrawn_ids, cohort_id: locked_cohort_ids))
+        scoped(CohortEmailOccurrence.where(schedule_revision_id: @approved_revision_ids, cohort_id: locked_cohort_ids))
           .or(scoped(CohortEmailOccurrence.where(
             source_kind: CONFIRMED_SOURCES, created_by_id: @user_id, school_id: @withdrawn_school_ids, cohort_id: locked_cohort_ids
           )))
@@ -652,13 +672,8 @@ module CohortEmails
           else
             ineligible = currently_ineligible?(delivery, eligibility, decision_now)
             changes = {}
-            timing = delivery.dispatch_timing || {}
-            if !delivery.retry_invalidated?
-              changes[:reason_code] = "reapproval_required"
-              timing = timing.merge("signer_invalidated" => true)
-            elsif delivery.reason_code == "reapproval_required"
-              timing = timing.merge("signer_invalidated" => true)
-            end
+            timing = (delivery.dispatch_timing || {}).merge("signer_invalidated" => true)
+            changes[:reason_code] = "reapproval_required" unless delivery.retry_invalidated?
             if ineligible
               timing = timing.merge("signer_review_ineligible" => true)
               closed_delivery_ids << delivery.id

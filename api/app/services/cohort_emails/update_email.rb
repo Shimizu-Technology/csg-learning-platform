@@ -313,19 +313,10 @@ module CohortEmails
     def signer_reconfirm_recipient_ids(announcement, stored)
       return [] unless @enabled && @request&.enabled && announcement.persisted? && !announcement.draft? && announcement.cohort_id
 
-      CohortEmailRecipientDelivery.uncached do
-        occurrence_id = stored["occurrence_id"] || occurrence_for(announcement, stored)&.id
-        next [] unless occurrence_id
-
-        @context.scope(CohortEmailRecipientDelivery)
-          .where(occurrence_id:, scrubbed: false, state: REPLANNABLE, first_attempted_at: nil, attempt_number: 0, ever_ambiguous: false)
-          .where(
-            "reason_code = ? OR dispatch_timing ->> 'signer_invalidated' = 'true' OR dispatch_timing ->> 'signer_review_ineligible' = 'true'",
-            DeletionHandler::REVIEW
-          )
-          .where.not(recipient_user_id: nil)
-          .distinct.pluck(:recipient_user_id)
+      occurrence_id = CohortEmailOccurrence.uncached do
+        stored["occurrence_id"] || occurrence_for(announcement, stored)&.id
       end
+      AdHocIntent.signer_reconfirm_recipient_ids(school_id: @context.school_id, occurrence_id:)
     end
     private :signer_reconfirm_recipient_ids
 
@@ -911,10 +902,7 @@ module CohortEmails
         end
 
         raw_timing = attrs.fetch(:dispatch_timing, delivery.dispatch_timing)
-        preserved = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
-        unless fenced_ineligible.nil?
-          preserved = fenced_ineligible ? preserved.merge("signer_review_ineligible" => true) : preserved.except("signer_review_ineligible")
-        end
+        preserved = AdHocIntent.preserve_reconfirm_timing(delivery, raw_timing, fenced_ineligible:)
         attrs[:dispatch_timing] = preserved unless preserved == raw_timing
         delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **attrs)
       end
@@ -951,15 +939,14 @@ module CohortEmails
     # Use the recipient fence and current time before resolving any named
     # signer review, including copies replanned or retired as optional.
     def reconfirm_signer_ineligible(delivery, occurrence, cohort)
-      return unless DeletionHandler.unattempted_signer_review?(delivery) ||
-        AttentionManager.signer_review_ineligible_hidden?(delivery)
+      return unless DeletionHandler.unattempted_signer_tracked?(delivery)
 
       recipient_id = delivery.recipient_user_id
       raise Retry if recipient_id && !@locked_user_ids.include?(recipient_id)
 
-      user = @users.find { |record| record.id == recipient_id }
-      membership = @memberships.find { |record| record.user_id == recipient_id }
-      DeletionHandler.recipient_ineligible?(delivery:, occurrence:, cohort:, user:, membership:, now: @clock.call)
+      AdHocIntent.reconfirm_signer_ineligible(
+        delivery:, occurrence:, cohort:, users: @users, memberships: @memberships, now: @clock.call
+      )
     end
 
     # The Update's words changed after its email was confirmed. Unsent copies

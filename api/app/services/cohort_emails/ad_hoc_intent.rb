@@ -76,6 +76,40 @@ module CohortEmails
         occurrence.present? && occurrence?(occurrence)
     end
 
+    def signer_reconfirm_recipient_ids(school_id:, occurrence_id:)
+      return [] unless occurrence_id
+
+      CohortEmailRecipientDelivery.uncached do
+        CohortEmailRecipientDelivery.where(
+          school_id:,
+          occurrence_id:,
+          scrubbed: false,
+          state: OneOffEmail::REPLANNABLE,
+          first_attempted_at: nil,
+          attempt_number: 0,
+          ever_ambiguous: false
+        ).where(DeletionHandler::UNATTEMPTED_SIGNER_REVIEW_SQL, DeletionHandler::REVIEW)
+          .where.not(recipient_user_id: nil)
+          .distinct.pluck(:recipient_user_id)
+      end
+    end
+
+    def reconfirm_signer_ineligible(delivery:, occurrence:, cohort:, users:, memberships:, now:)
+      return unless DeletionHandler.unattempted_signer_tracked?(delivery)
+
+      recipient_id = delivery.recipient_user_id
+      user = users.is_a?(Hash) ? users[recipient_id] : users.find { |record| record.id == recipient_id }
+      membership = memberships.is_a?(Hash) ? memberships[recipient_id] : memberships.find { |record| record.user_id == recipient_id }
+      DeletionHandler.recipient_ineligible?(delivery:, occurrence:, cohort:, user:, membership:, now:)
+    end
+
+    def preserve_reconfirm_timing(delivery, raw_timing, fenced_ineligible:)
+      preserved = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
+      return preserved if fenced_ineligible.nil?
+
+      fenced_ineligible ? preserved.merge("signer_review_ineligible" => true) : preserved.except("signer_review_ineligible")
+    end
+
     def has_actionable_signer_review_work?(school_id, occurrence_id, exclude_private: false)
       scope = CohortEmailRecipientDelivery.where(
         school_id:,

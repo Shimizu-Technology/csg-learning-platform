@@ -115,6 +115,7 @@ class LearningSkipDateBatchService
   # When a transaction_wrapper block (e.g., `with_school_admin_write`) is given,
   # each retry attempt opens and aborts its own top-level transaction.
   def apply!(cohort_id: nil, add: [], remove_ids: [], fingerprint:, cutoff_date: nil, confirm_conflicts: false, confirm_shortening: false, actor:, &transaction_wrapper)
+    extra_recipient_ids = []
     attempts = 0
     begin
       attempts += 1
@@ -128,7 +129,8 @@ class LearningSkipDateBatchService
             cutoff_date: cutoff_date,
             confirm_conflicts: confirm_conflicts,
             confirm_shortening: confirm_shortening,
-            actor: actor
+            actor: actor,
+            extra_recipient_ids: extra_recipient_ids
           )
         end
       end
@@ -142,6 +144,11 @@ class LearningSkipDateBatchService
       retry if attempts < MAX_LOCK_ATTEMPTS
 
       raise BusyError
+    rescue CohortEmails::ScheduleApprover::MissingRecipientLocks => error
+      extra_recipient_ids |= error.user_ids
+      retry if attempts < MAX_LOCK_ATTEMPTS
+
+      raise BusyError
     rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout
       raise BusyError
     end
@@ -149,7 +156,7 @@ class LearningSkipDateBatchService
 
   private
 
-  def apply_once!(cohort_id:, add:, remove_ids:, fingerprint:, cutoff_date:, confirm_conflicts:, confirm_shortening:, actor:)
+  def apply_once!(cohort_id:, add:, remove_ids:, fingerprint:, cutoff_date:, confirm_conflicts:, confirm_shortening:, actor:, extra_recipient_ids: [])
     setting = SchoolSetting.find_or_create_for_context!(@context)
     setting.lock!
     unless FeatureSwitches.enabled?(:learning_skip_dates, school: FeatureSwitches.for_setting(setting, school_id: @school.id, school_slug: @school.slug))
@@ -168,10 +175,11 @@ class LearningSkipDateBatchService
     prelim_removed_rows = resolve_removals!(prelim_skip_dates, prelim_remove_ids, scope_cohort: prelim_cohort)
     affected_cohort_ids = affected_cohort_ids_for(scope_cohort: prelim_cohort, adds: prelim_adds, removed_rows: prelim_removed_rows)
 
-    locked_cohorts, locked_curriculum_ids, locked_actor = lock_batch_resources!(
+    locked_cohorts, locked_curriculum_ids, locked_actor, locked_signer_review_recipients = lock_batch_resources!(
       scope_cohort_id: prelim_cohort&.id,
       affected_cohort_ids: affected_cohort_ids,
-      actor: actor
+      actor: actor,
+      extra_recipient_ids: extra_recipient_ids
     )
     locked_scope_cohort = if prelim_cohort
       locked_cohorts.find { |cohort| cohort.id == prelim_cohort.id } ||
@@ -304,7 +312,8 @@ class LearningSkipDateBatchService
       locked_cohorts: locked_cohorts,
       raw_projections: raw_projections,
       setting: setting,
-      now: commit_time
+      now: commit_time,
+      locked_signer_review_recipients: locked_signer_review_recipients
     )
 
     persisted_skip_dates = load_school_skip_dates
@@ -332,7 +341,7 @@ class LearningSkipDateBatchService
     FeatureSwitches.enabled?(:learning_skip_dates, school: FeatureSwitches.for_setting(SchoolSetting.for_context(@context), school_id: @school.id, school_slug: @school.slug))
   end
 
-  def notify_cohort_email_effective_dates!(locked_cohorts:, raw_projections:, setting:, now:)
+  def notify_cohort_email_effective_dates!(locked_cohorts:, raw_projections:, setting:, now:, locked_signer_review_recipients: {})
     projections_by_cohort_id = raw_projections.index_by { |proj| proj[:cohort_id] }
 
     locked_cohorts.each do |cohort|
@@ -348,7 +357,8 @@ class LearningSkipDateBatchService
         school: @school,
         setting: setting,
         context: @context,
-        now: now
+        now: now,
+        **locked_signer_review_recipients
       )
     end
   end
@@ -763,7 +773,7 @@ class LearningSkipDateBatchService
   # users row (L4) before cohorts (L6), and restarts the transaction from
   # scratch if any locked cohort moved onto an unlocked curriculum. Row locks
   # only (transaction-mode PgBouncer safe).
-  def lock_batch_resources!(scope_cohort_id:, affected_cohort_ids:, actor:)
+  def lock_batch_resources!(scope_cohort_id:, affected_cohort_ids:, actor:, extra_recipient_ids: [])
     cohort_scope = if scope_cohort_id
       @context.cohorts.where(id: scope_cohort_id)
     elsif affected_cohort_ids
@@ -779,9 +789,16 @@ class LearningSkipDateBatchService
       []
     end
 
-    # L4 before L6 (cohorts): account deletion completion locks the requester's
-    # users row FOR NO KEY UPDATE first, then scrubs learning_skip_dates.created_by_id.
-    locked_actor = lock_actor!(actor)
+    # L4/L5 before L6 (cohorts): account deletion completion locks the requester's
+    # users row FOR NO KEY UPDATE first, then scrubs learning_skip_dates.created_by_id,
+    # and signer-review lifecycle checks require L4/L5 recipient fences before L6.
+    candidate_cohort_ids = cohort_scope.pluck(:id)
+    signer_recipient_ids = CohortEmails::CohortLifecycleHandler.signer_review_recipient_ids(
+      school_id: @school.id,
+      cohort_ids: candidate_cohort_ids
+    )
+    target_recipient_ids = (signer_recipient_ids + Array(extra_recipient_ids)).compact.map(&:to_i).uniq
+    locked_actor, locked_signer_review_recipients = lock_actor_and_recipients!(actor, target_recipient_ids)
 
     locked_cohorts = cohort_scope.order(:id).lock("FOR NO KEY UPDATE").to_a
     if scope_cohort_id && locked_cohorts.empty?
@@ -815,16 +832,34 @@ class LearningSkipDateBatchService
       CohortModuleSubmissionWindow.where(cohort_id: locked_cohort_ids, school_id: @school.id).order(:id).lock("FOR SHARE").load
     end
 
-    [ locked_cohorts, actual_curriculum_ids, locked_actor ]
+    [ locked_cohorts, actual_curriculum_ids, locked_actor, locked_signer_review_recipients ]
   end
 
-  def lock_actor!(actor)
-    locked_actor = actor&.id ? User.lock("FOR SHARE").find_by(id: actor.id) : nil
+  def lock_actor_and_recipients!(actor, target_recipient_ids)
+    all_user_ids = ([ actor&.id ] + target_recipient_ids).compact.map(&:to_i).uniq
+    locked_users = if all_user_ids.any?
+      User.where(id: all_user_ids).order(:id).lock("FOR SHARE").index_by(&:id) # L4
+    else
+      {}
+    end
+    locked_actor = actor&.id ? locked_users[actor.id] : nil
     if locked_actor.nil? || locked_actor.archived? || DataDeletionRequest.status_completed.exists?(user_id: locked_actor.id)
       raise SchoolContext::Denied
     end
 
-    locked_actor
+    locked_memberships = if target_recipient_ids.any?
+      SchoolMembership.where(school_id: @school.id, user_id: target_recipient_ids).order(:id).lock("FOR SHARE").index_by(&:user_id) # L5
+    else
+      {}
+    end
+    [
+      locked_actor,
+      {
+        locked_users: locked_users.slice(*target_recipient_ids),
+        locked_memberships:,
+        locked_user_ids: target_recipient_ids.to_set
+      }
+    ]
   end
 
   def load_cohort_dataset(cohorts)
