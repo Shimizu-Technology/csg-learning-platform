@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, X } from 'lucide-react'
 import { IconButton } from '../components/ui/Button'
+import { useMediaQuery } from '../lib/useMediaQuery'
 
 type ToastType = 'success' | 'error'
 export type ToastMobilePlacement = 'default' | 'above-nav'
@@ -25,6 +26,7 @@ const ToastContext = createContext<ToastContextValue | null>(null)
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
+  const isDesktop = useMediaQuery('(min-width: 64rem)')
   const timeoutIds = useRef(new Map<number, number>())
   // Mirrors `toasts` synchronously so two calls in one tick still de-duplicate.
   const toastsRef = useRef<Toast[]>([])
@@ -73,8 +75,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     error: (message: string, options?: ToastOptions) => show('error', message, options),
   }), [show])
 
-  const defaultToasts = toasts.filter((toast) => toast.mobilePlacement !== 'above-nav')
-  const aboveNavToasts = toasts.filter((toast) => toast.mobilePlacement === 'above-nav')
+  // Desktop keeps all notices in arrival order in one top-right stack.
+  const topToasts = isDesktop ? toasts : toasts.filter((toast) => toast.mobilePlacement === 'default')
+  const aboveNavToasts = isDesktop ? [] : toasts.filter((toast) => toast.mobilePlacement === 'above-nav')
 
   const renderToast = (toast: Toast) => {
     const isSuccess = toast.type === 'success'
@@ -101,10 +104,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={value}>
       {children}
       <div className="pointer-events-none fixed right-4 top-4 z-[100] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-3 sm:right-6 sm:top-6">
-        {defaultToasts.map(renderToast)}
+        {topToasts.map(renderToast)}
       </div>
       {aboveNavToasts.length > 0 && (
-        <div className="pointer-events-none fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] z-[100] mx-auto flex w-auto max-w-sm flex-col-reverse gap-3 lg:inset-x-auto lg:bottom-auto lg:right-6 lg:top-6 lg:mx-0 lg:w-[calc(100vw-2rem)] lg:flex-col">
+        <div className="pointer-events-none fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] z-[100] mx-auto flex w-auto max-w-sm flex-col-reverse gap-3">
           {aboveNavToasts.map(renderToast)}
         </div>
       )}

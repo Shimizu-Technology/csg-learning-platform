@@ -15,7 +15,10 @@ function Grab() {
 
 describe('toasts', () => {
   beforeEach(() => vi.useFakeTimers())
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
 
   it('shows an identical message once and keeps it up for the full time again', () => {
     const container = document.createElement('div')
@@ -74,7 +77,35 @@ describe('toasts', () => {
     container.remove()
   })
 
-  it('anchors opt-in above-nav toasts above the mobile bottom bar below lg and top-right on desktop without moving ordinary toasts', () => {
+  it('stacks scheduled and ordinary toasts together on desktop in arrival order', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(min-width: 64rem)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    act(() => root.render(<ToastProvider><Grab /></ToastProvider>))
+
+    try {
+      act(() => {
+        handle.toast!.success('Update scheduled', { mobilePlacement: 'above-nav' })
+        handle.toast!.error('Could not approve these submissions.')
+      })
+
+      const status = container.querySelector('[role="status"]')
+      const alert = container.querySelector('[role="alert"]')
+      expect(status?.parentElement).toBe(alert?.parentElement)
+      expect(Array.from(status?.parentElement?.children ?? [])).toEqual([status, alert])
+      expect(status?.parentElement?.className).toContain('sm:top-6')
+    } finally {
+      act(() => root.unmount())
+      container.remove()
+    }
+  })
+
+  it('anchors opt-in above-nav toasts above the mobile bottom bar below lg without moving ordinary toasts', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
@@ -95,10 +126,6 @@ describe('toasts', () => {
     expect(aboveNavRegion).not.toBe(defaultRegion)
     expect(aboveNavRegion?.className).toContain('bottom-[calc(5rem+env(safe-area-inset-bottom,0px))]')
     expect(aboveNavRegion?.className).toContain('flex-col-reverse')
-    expect(aboveNavRegion?.className).toContain('lg:bottom-auto')
-    expect(aboveNavRegion?.className).toContain('lg:right-6')
-    expect(aboveNavRegion?.className).toContain('lg:top-6')
-    expect(aboveNavRegion?.className).toContain('lg:flex-col')
     expect(aboveNavRegion?.className).not.toContain('top-4')
 
     expect(defaultRegion?.className).toContain('right-4')
