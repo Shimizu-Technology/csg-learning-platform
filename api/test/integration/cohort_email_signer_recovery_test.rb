@@ -3154,7 +3154,16 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_equal true, req_resumed.dispatch_timing["signer_invalidated"]
     assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: req_resumed.id, reason_code: "signer_needs_reassignment")
     selector = CohortEmails::DueWorkSelector.new(school_id: fixture.school.id, clock: -> { NOW + 3.minutes }, live_clock: -> { NOW + 3.minutes })
-    assert_empty selector.claim(token: SecureRandom.uuid, handled_ids: Set.new), "Recovered child under completed parent must not become sendable automatically"
+    planned = delivery(req_occ, learner(fixture, "twice-due-control"), resolved_cutoff_at: NOW + 7.days)
+    token = SecureRandom.uuid
+    begin
+      assert_empty selector.claim(token:, handled_ids: Set.new), "Even a due planned copy must stay unclaimable under a completed occurrence"
+      req_occ.update!(state: "active")
+      assert_equal [ planned.id ], selector.claim(token:, handled_ids: Set.new).map(&:id)
+    ensure
+      selector.release(token:)
+      req_occ.update!(state: "completed")
+    end
 
     assert_nil opt_resumed.reload.dispatch_timing["signer_review_ineligible"]
     assert_nil opt_resumed.dispatch_timing["signer_review_recheck"]
@@ -3612,7 +3621,15 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     exp_u = learner(fixture, "br-exp")
     exp_row = delivery(occ, exp_u, state: "planned", resolved_cutoff_at: NOW - 5.minutes)
 
-    mp = CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW })
+    settlement = CohortEmails::Settlement.new(clock: -> { NOW }, live_clock: -> { NOW })
+    original_recheck = settlement.method(:recheck_signer_review)
+    recheck_after_expiry = ->(candidate) do
+      assert_equal "expired", exp_row.reload.state, "The due row must expire before the first signer recheck"
+      original_recheck.call(candidate)
+    end
+    mp = CohortEmails::Settlement.stub(:new, ->(**) { settlement }) do
+      CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW })
+    end
 
     # Lock locked_row during pass 1: exp_row expires first, trailing_row settles immediately despite 250 irrelevant rows,
     # and locked_row stays pending with more: true and no saved continuation cursor.
@@ -3624,12 +3641,17 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
         release.pop
       end
     end
-    Timeout.timeout(10) { held.pop }
-    pass1 = mp.call(school_id: fixture.school.id)
-    release << true
-    blocker.join(10)
+    begin
+      Timeout.timeout(10) { held.pop }
+      pass1 = settlement.stub(:recheck_signer_review, recheck_after_expiry) do
+        mp.call(school_id: fixture.school.id)
+      end
+    ensure
+      release << true
+      Timeout.timeout(10) { blocker.value }
+    end
 
-    assert_equal 1, pass1[:expired], "Due expiry must run before recheck pass"
+    assert_equal 1, pass1[:expired]
     assert_equal "expired", exp_row.reload.state
     assert_equal 1, pass1[:rechecked], "Trailing unlocked row behind locked row must settle without starvation"
     assert_equal true, pass1[:more]
@@ -5317,9 +5339,10 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
       assert_response :ok
     end
-    [ paused_row, expiring_row, untimeable_control_row ].each do |row|
+    original_reviews = [ paused_row, expiring_row, untimeable_control_row ].to_h do |row|
       assert_nil row.reload.dispatch_timing["signer_review_ineligible"]
-      assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: row.id, reason_code: "signer_needs_reassignment")
+      item = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: row.id, reason_code: "signer_needs_reassignment")
+      [ row.id, item ]
     end
     Enrollment.find_by!(cohort: fixture.cohort, user: paused).update!(status: :paused)
     Enrollment.find_by!(cohort: fixture.cohort, user: expiring).update!(access_expires_at: NOW + 90.seconds)
@@ -5333,19 +5356,26 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
         assert_response :ok, response.body
         preview = response.parsed_body
         original = CohortEmails::UpdateEmail.method(:new)
-        readings = 0
-        clock = -> { (readings += 1) == 1 ? NOW + 1.minute : NOW + 2.minutes }
-        with_clock = ->(**attrs) { original.call(**attrs, clock:) }
-        CohortEmails::UpdateEmail.stub(:new, with_clock) do
-          patch "/api/v1/announcements/#{announcement.id}", headers:, as: :json, params: {
-            title: announcement.title, body: announcement.body,
-            cohort_email: { enabled: true, category: "optional", signer_role_key: "school",
-              preview_digest: preview.fetch("preview_digest"), activation_version: preview.fetch("activation_version"),
-              send_time: preview.fetch("send_time") }
-          }
-          assert_response :ok, response.body
+        prefix_locks = []
+        capture_fence = ->(*, payload) do
+          sql = payload.fetch(:sql)
+          table = sql[/FROM "(users|school_memberships|cohorts)"/, 1]
+          prefix_locks << table if table && sql.include?("FOR SHARE")
         end
-        assert_operator readings, :>, 1
+        clock = -> { prefix_locks.include?("cohorts") ? NOW + 2.minutes : NOW + 1.minute }
+        with_clock = ->(**attrs) { original.call(**attrs, clock:) }
+        ActiveSupport::Notifications.subscribed(capture_fence, "sql.active_record") do
+          CohortEmails::UpdateEmail.stub(:new, with_clock) do
+            patch "/api/v1/announcements/#{announcement.id}", headers:, as: :json, params: {
+              title: announcement.title, body: announcement.body,
+              cohort_email: { enabled: true, category: "optional", signer_role_key: "school",
+                preview_digest: preview.fetch("preview_digest"), activation_version: preview.fetch("activation_version"),
+                send_time: preview.fetch("send_time") }
+            }
+            assert_response :ok, response.body
+          end
+        end
+        assert_equal %w[users school_memberships cohorts], prefix_locks.first(3)
       end
     end
 
@@ -5357,10 +5387,15 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_nil untimeable_control_row.dispatch_timing["signer_review_ineligible"]
 
     hidden_ids = [ paused_row.id, expiring_row.id ]
-    hidden_reviews = CohortEmailAttentionItem.where(recipient_delivery_id: hidden_ids)
-    assert_equal [ "no_longer_applicable" ], hidden_reviews.distinct.pluck(:resolution_code)
-    assert_empty CohortEmails::AttentionManager.visible_scope(fixture.cohort).where(recipient_delivery_id: hidden_ids)
-    assert CohortEmails::AttentionManager.visible_scope(fixture.cohort).exists?(recipient_delivery_id: untimeable_control_row.id)
+    hidden_ids.each do |id|
+      item = original_reviews.fetch(id).reload
+      assert_equal "no_longer_applicable", item.resolution_code
+      assert_equal NOW + 1.minute, item.resolved_at
+      assert_nil item.resolved_by_id
+    end
+    visible = CohortEmails::AttentionManager.visible_scope(fixture.cohort)
+    assert_empty visible.where(recipient_delivery_id: hidden_ids)
+    assert visible.exists?(id: original_reviews.fetch(untimeable_control_row.id).id)
   end
 
   private
