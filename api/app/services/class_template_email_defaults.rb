@@ -53,7 +53,11 @@ class ClassTemplateEmailDefaults
     @input = input
     @school_id = school_id
     @module_ids = module_ids.to_set
-    @previous_ids = Array(previous&.dig("sequence")).filter_map { |entry| entry["template_version_id"] if entry.is_a?(Hash) }
+    @pinned_ids = Array(previous&.dig("sequence")).each_with_object({}) do |entry, pinned|
+      next unless entry.is_a?(Hash) && entry["key"].present? && entry["template_version_id"].present?
+
+      pinned[entry["key"]] = entry["template_version_id"]
+    end
   end
 
   def call
@@ -74,9 +78,15 @@ class ClassTemplateEmailDefaults
 
     ids = entries.pluck("template_version_id")
     current = self.class.library(@school_id).latest_active.where(id: ids).index_by(&:id)
-    pinned = self.class.library(@school_id).where(id: ids & @previous_ids).index_by(&:id)
+    pinned_version_ids = entries.filter_map do |entry|
+      version_id = entry["template_version_id"]
+      version_id if !current.key?(version_id) && @pinned_ids[entry["key"]] == version_id
+    end
+    pinned = self.class.library(@school_id).where(id: pinned_version_ids).index_by(&:id)
     entries.map do |entry|
-      version = current[entry["template_version_id"]] || pinned[entry["template_version_id"]]
+      version_id = entry["template_version_id"]
+      version = current[version_id]
+      version ||= pinned[version_id] if @pinned_ids[entry["key"]] == version_id
       unless version && entry.fetch("template_key", version.template_key) == version.template_key
         raise invalid("Choose an available email version for each template email")
       end

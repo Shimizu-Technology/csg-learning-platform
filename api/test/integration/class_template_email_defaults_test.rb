@@ -1134,6 +1134,99 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "superseded version pinning allows same-entry resave and reorder but rejects cross-key reuse" do
+    template = create_template(live_defaults(sequence: [ entry("prework", @prework), entry("kickoff", @kickoff) ]))
+
+    prework_v2 = version("prework-welcome", number: 2, phase: "prework", offset: 1)
+    kickoff_v2 = version("live-kickoff", number: 2, phase: "live", offset: -2)
+
+    # Same-entry superseded resave and reorder succeed.
+    patch "/api/v1/class_templates/#{template.fetch('id')}", params: {
+      name: "Bootcamp template", curriculum_id: @curriculum.id,
+      defaults: live_defaults(sequence: [ entry("kickoff", @kickoff), entry("prework", @prework) ])
+    }, headers: auth, as: :json
+    assert_response :created, response.body
+    reordered = response.parsed_body.fetch("template")
+    assert_equal [ [ "kickoff", @kickoff.id ], [ "prework", @prework.id ] ],
+      reordered.dig("defaults", "cohort_email", "sequence").map { |row| row.values_at("key", "template_version_id") }
+
+    # Cross-key superseded reuse is rejected: renamed key, duplicated onto a new key alongside the pinned key,
+    # and swapped superseded versions across existing keys.
+    {
+      "renamed entry key" => [ entry("prework-renamed", @prework), entry("kickoff", @kickoff) ],
+      "new entry key alongside pinned entry" => [ entry("prework", @prework), entry("prework-copy", @prework) ],
+      "swapped superseded entries" => [ entry("prework", @kickoff), entry("kickoff", @prework) ]
+    }.each do |label, sequence|
+      assert_no_difference "ClassTemplate.count", label do
+        patch "/api/v1/class_templates/#{reordered.fetch('id')}", params: {
+          name: "Bootcamp template", curriculum_id: @curriculum.id,
+          defaults: live_defaults(sequence: sequence)
+        }, headers: auth, as: :json
+        assert_response :unprocessable_entity, label
+      end
+    end
+
+    # Removing a superseded entry succeeds, and re-adding that superseded version later is rejected.
+    patch "/api/v1/class_templates/#{reordered.fetch('id')}", params: {
+      name: "Bootcamp template", curriculum_id: @curriculum.id,
+      defaults: live_defaults(sequence: [ entry("kickoff", @kickoff) ])
+    }, headers: auth, as: :json
+    assert_response :created, response.body
+    removed = response.parsed_body.fetch("template")
+    assert_equal [ [ "kickoff", @kickoff.id ] ],
+      removed.dig("defaults", "cohort_email", "sequence").map { |row| row.values_at("key", "template_version_id") }
+
+    assert_no_difference "ClassTemplate.count" do
+      patch "/api/v1/class_templates/#{removed.fetch('id')}", params: {
+        name: "Bootcamp template", curriculum_id: @curriculum.id,
+        defaults: live_defaults(sequence: [ entry("kickoff", @kickoff), entry("prework", @prework) ])
+      }, headers: auth, as: :json
+      assert_response :unprocessable_entity
+    end
+
+    # Active current versions remain selectable on existing, new, and multiple entry keys, while archived versions stay blocked.
+    archived_only = version("archived-note", phase: "prework", offset: 2)
+    archived_only.archive!
+    assert_no_difference "ClassTemplate.count" do
+      patch "/api/v1/class_templates/#{removed.fetch('id')}", params: {
+        name: "Bootcamp template", curriculum_id: @curriculum.id,
+        defaults: live_defaults(sequence: [ entry("kickoff", @kickoff), entry("archived", archived_only) ])
+      }, headers: auth, as: :json
+      assert_response :unprocessable_entity
+    end
+
+    patch "/api/v1/class_templates/#{removed.fetch('id')}", params: {
+      name: "Bootcamp template", curriculum_id: @curriculum.id,
+      defaults: live_defaults(sequence: [ entry("kickoff", kickoff_v2), entry("prework", prework_v2), entry("prework-followup", prework_v2) ])
+    }, headers: auth, as: :json
+    assert_response :created, response.body
+    upgraded = response.parsed_body.fetch("template")
+    assert_equal [ [ "kickoff", kickoff_v2.id ], [ "prework", prework_v2.id ], [ "prework-followup", prework_v2.id ] ],
+      upgraded.dig("defaults", "cohort_email", "sequence").map { |row| row.values_at("key", "template_version_id") }
+
+    # Existing tenant and school-library boundaries still block foreign-school and cohort-only versions even on matching keys.
+    foreign = CohortEmailTemplateVersion.create!(school: @other, template_key: "foreign-pin", version: 1,
+      name: "Foreign pin", subject: "Hi", body: "Hello")
+    probe = Cohort.create!(school_id: @school.id, curriculum: @curriculum, name: "Boundary probe",
+      start_date: Date.new(2027, 3, 1), status: :active)
+    cohort_copy = CohortEmailTemplateVersion.create!(school: @school, cohort: probe, template_key: "cohort-pin", version: 1,
+      name: "Cohort pin", subject: "Hi", body: "Hello")
+    {
+      "foreign school version on matching key" => entry("foreign", foreign),
+      "cohort-only version on matching key" => entry("cohort-only", cohort_copy)
+    }.each do |label, row|
+      previous_payload = { "sequence" => [ row.deep_stringify_keys ], "phase_bindings" => {}, "roles" => {} }
+      assert_raises(ClassTemplateDefaults::Invalid, label) do
+        ClassTemplateEmailDefaults.new(
+          { "sequence" => [ row.deep_stringify_keys ], "phase_bindings" => {}, "roles" => {} },
+          school_id: @school.id,
+          module_ids: [ @prework_module.id, @live_module.id ],
+          previous: previous_payload
+        ).call
+      end
+    end
+  end
+
   private
 
   def base_defaults
