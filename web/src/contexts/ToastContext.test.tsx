@@ -36,4 +36,26 @@ describe('toasts', () => {
     act(() => root.unmount())
     container.remove()
   })
+
+  it('anchors toasts above the mobile bottom bar below lg and top-right on desktop while keeping live announcements', () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    act(() => root.render(<ToastProvider><Grab /></ToastProvider>))
+    act(() => { handle.toast!.success('Update scheduled') })
+
+    const status = container.querySelector('[role="status"]')
+    expect(status?.textContent).toContain('Update scheduled')
+    const region = status?.parentElement
+    expect(region?.className).toContain('bottom-[calc(5rem+env(safe-area-inset-bottom,0px))]')
+    expect(region?.className).toContain('flex-col-reverse')
+    expect(region?.className).toContain('lg:bottom-auto')
+    expect(region?.className).toContain('lg:right-6')
+    expect(region?.className).toContain('lg:top-6')
+    expect(region?.className).toContain('lg:flex-col')
+    expect(region?.className).not.toContain('top-4')
+
+    act(() => root.unmount())
+    container.remove()
+  })
 })

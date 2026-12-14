@@ -61,7 +61,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed right-4 top-4 z-[100] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-3 sm:right-6 sm:top-6">
+      <div className="pointer-events-none fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] z-[100] mx-auto flex w-auto max-w-sm flex-col-reverse gap-3 lg:inset-x-auto lg:bottom-auto lg:right-6 lg:top-6 lg:mx-0 lg:w-[calc(100vw-2rem)] lg:flex-col">
         {toasts.map((toast) => {
           const isSuccess = toast.type === 'success'
           const Icon = isSuccess ? CheckCircle2 : AlertCircle
