@@ -511,7 +511,41 @@ it('shows each version’s sender role, so a sender-only change is visible when 
   await click('Compare version 2')
   const versions = Array.from(host.querySelectorAll('section section'), (section) => section.textContent)
   expect(versions[0]).toContain('Sender role · Lead instructor')
+  expect(versions[0]).not.toContain('(lead_instructor)')
   expect(versions[1]).toContain('Sender role · School')
+  expect(versions[1]).not.toContain('(school)')
+})
+
+it('distinguishes colliding sender role labels with role keys when comparing versions with different role keys', async () => {
+  const current = baseline.entries[0]
+  const collidingRoles: Timeline = { ...baseline, entries: [{
+    ...current,
+    template: { ...current.template!, body: 'Same copy', signer_role: { key: 'lead_instructor', label: 'Lead instructor' } },
+    newer_template: { ...current.template!, id: 12, version: 2, body: 'Same copy', signer_role: { key: 'cohort_lead', label: 'Lead instructor' } },
+  }] }
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: collidingRoles, error: null })
+  await mount()
+  await click('Compare version 2')
+  const versions = Array.from(host.querySelectorAll('section section'), (section) => section.textContent)
+  expect(versions[0]).toContain('Sender role · Lead instructor (lead_instructor)')
+  expect(versions[1]).toContain('Sender role · Lead instructor (cohort_lead)')
+})
+
+it('keeps the label-only sender role presentation when both compared versions use the same role key', async () => {
+  const current = baseline.entries[0]
+  const unchangedRole: Timeline = { ...baseline, entries: [{
+    ...current,
+    template: { ...current.template!, body: 'Previous copy', signer_role: { key: 'lead_instructor', label: 'Lead instructor' } },
+    newer_template: { ...current.template!, id: 12, version: 2, body: 'New copy', signer_role: { key: 'lead_instructor', label: 'Lead instructor' } },
+  }] }
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: unchangedRole, error: null })
+  await mount()
+  await click('Compare version 2')
+  const versions = Array.from(host.querySelectorAll('section section'), (section) => section.textContent)
+  expect(versions[0]).toContain('Sender role · Lead instructor')
+  expect(versions[0]).not.toContain('(lead_instructor)')
+  expect(versions[1]).toContain('Sender role · Lead instructor')
+  expect(versions[1]).not.toContain('(lead_instructor)')
 })
 
 it('counts one learner in the singular', async () => {

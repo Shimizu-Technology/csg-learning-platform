@@ -13,7 +13,7 @@ vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.f
 vi.mock('../../lib/api', () => ({ api: {
   getCohort: async () => ({ data: { cohort: { id: 4, name: 'Cohort', status: 'active', modules: [], students: [], curriculum_name: 'Python', features: state.features } } }),
   getCohortEmailHistory: vi.fn(async () => ({ data: null, error: "Unavailable", status: 403 })),
-  getCohortEmailAttention: vi.fn(async () => ({ data: { actionable: false, paused_at: null, items: [] }, error: null })),
+  getCohortEmailAttention: vi.fn(async () => ({ data: { actionable: false, paused_at: null, school_time_zone: 'America/Chicago', items: [] }, error: null })),
   getCohortEmailTimeline: vi.fn(async () => ({ data: null, error: 'Timeline unavailable' })),
   getCohortEmailConfiguration: vi.fn(async () => ({ data: null, error: 'Configuration unavailable' })),
   getCohortEmailOneOffs: vi.fn(async () => ({ data: null, error: 'Composer unavailable' })),
@@ -349,7 +349,7 @@ it('refreshes history and the timeline after saving an outside resolution', asyn
   const timeline = vi.mocked(api.getCohortEmailTimeline).mockClear()
   const attention = vi.mocked(api.getCohortEmailAttention)
   history.mockResolvedValue({ data: { deliveries: [], next_cursor: null }, error: null })
-  attention.mockResolvedValueOnce({ data: { actionable: true, paused_at: null, items: [item] }, error: null })
+  attention.mockResolvedValueOnce({ data: { actionable: true, paused_at: null, school_time_zone: 'America/Chicago', items: [item] }, error: null })
   vi.mocked(api.resolveCohortEmailAttention).mockResolvedValueOnce({
     data: { ...item, resolved_at: '2027-03-15T09:00:00Z', resolution_code: 'resolved_separately' }, error: null,
   })

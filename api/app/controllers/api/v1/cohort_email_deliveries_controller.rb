@@ -37,11 +37,13 @@ module Api
         cohort = history_cohort!
         return attention_unavailable unless [ CohortEmailAttentionItem, CohortEmailDispatchControl, CohortEmailOccurrence, CohortEmailRecipientDelivery ].all?(&:table_exists?)
 
-        actionable = enabled?(cohort)
+        school = School.find(cohort.school_id)
+        actionable = enabled?(cohort, school:)
         scope = CohortEmails::AttentionManager.visible_scope(cohort).includes(:occurrence, recipient_delivery: :recipient_user)
         items = (scope.open.order(id: :asc) + scope.where(resolved_at: 7.days.ago..).order(resolved_at: :desc, id: :desc).limit(25))
         paused_at = CohortEmailDispatchControl.find_by(school_id: cohort.school_id, cohort_id: cohort.id)&.paused_at
-        render json: { actionable:, paused_at:, items: items.map { |item| CohortEmails::AttentionResolution.payload(item, actionable:) } }
+        school_time_zone = SchoolContext.enabled? ? school.time_zone : LearningCalendar.time_zone(school_id: nil)
+        render json: { actionable:, paused_at:, school_time_zone:, items: items.map { |item| CohortEmails::AttentionResolution.payload(item, actionable:) } }
       end
 
       def resolve_attention
@@ -64,8 +66,8 @@ module Api
         render json: { error: "Cohort email review is unavailable" }, status: :service_unavailable
       end
 
-      def enabled?(cohort)
-        !cohort.archived? && CohortEmails::Gate.new(School.find(cohort.school_id), current_school_setting).enabled?
+      def enabled?(cohort, school: School.find(cohort.school_id))
+        !cohort.archived? && CohortEmails::Gate.new(school, current_school_setting).enabled?
       end
 
       def history_cohort!

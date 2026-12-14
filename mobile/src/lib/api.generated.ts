@@ -22508,6 +22508,7 @@ export interface components {
             actionable: boolean;
             /** Format: date-time */
             paused_at: string | null;
+            school_time_zone: string;
             items: components["schemas"]["CohortEmailAttentionItem"][];
         };
         CohortEmailAttentionResolution: {

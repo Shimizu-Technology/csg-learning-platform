@@ -158,7 +158,29 @@ function windowLabel(window: Timeline['send_window']) {
   return `${weekdays.map((day) => capitalized(day.slice(0, 3))).join(', ')} · ${time(start_minute)}–${time(end_minute)}`
 }
 
-function TemplateVersion({ version, phases, current }: { version: Template; phases: Phase[]; current: boolean }) {
+type SignerRole = NonNullable<Template['signer_role']>
+
+function signerRoleDisplay(role: SignerRole): string {
+  return role.label?.trim() || role.key
+}
+
+function signerRolesCollide(current?: SignerRole | null, available?: SignerRole | null): boolean {
+  if (!current || !available || current.key === available.key) return false
+  return signerRoleDisplay(current).toLowerCase() === signerRoleDisplay(available).toLowerCase()
+}
+
+function signerRoleLabel(role: SignerRole, disambiguate: boolean): string {
+  const display = signerRoleDisplay(role)
+  if (!disambiguate || display === role.key) return display
+  return `${display} (${role.key})`
+}
+
+function TemplateVersion({ version, phases, current, disambiguateSignerRole = false }: {
+  version: Template
+  phases: Phase[]
+  current: boolean
+  disambiguateSignerRole?: boolean
+}) {
   const audience = version.audience_rule
   return (
     <section className="min-w-0 space-y-2 rounded-xl border border-line bg-surface p-3">
@@ -172,7 +194,7 @@ function TemplateVersion({ version, phases, current }: { version: Template; phas
         humanize(audience.progress_filter, COHORT_EMAIL_PROGRESS_FILTER_LABELS),
         audience.threshold_percent && `${audience.threshold_percent}% threshold`,
       ].filter(Boolean).join(' · ')}</p>}
-      {version.signer_role && <p className="break-words text-sm">Sender role · {version.signer_role.label ?? version.signer_role.key}</p>}
+      {version.signer_role && <p className="break-words text-sm">Sender role · {signerRoleLabel(version.signer_role, disambiguateSignerRole)}</p>}
       {version.category && <p className="text-sm">{version.category === 'optional' ? 'Optional' : 'Required logistics'}</p>}
       <p className="text-sm">{version.recipient_local ? 'Recipient’s local time for learners' : 'School time'}</p>
       {Boolean(version.variant_keys?.length) && <p className="break-words text-sm">Variants · {version.variant_keys?.join(', ')}</p>}
@@ -470,15 +492,20 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
                   onClick={() => setComparison(comparison === entry.key ? null : entry.key)}>
                   {comparison === entry.key ? 'Close comparison' : `Compare version ${entry.newer_template.version}`}
                 </Button>
-                {comparison === entry.key && <div className="space-y-3 rounded-xl bg-surface-sunken p-3 text-ink-secondary">
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <TemplateVersion version={entry.template} phases={timeline.phases} current />
-                    <TemplateVersion version={entry.newer_template} phases={timeline.phases} current={false} />
-                  </div>
-                  <Button variant="secondary" disabled={working || needsReload} onClick={() => void updateSchedule(entry)}>
-                    Adopt version {entry.newer_template.version}
-                  </Button>
-                </div>}
+                {comparison === entry.key && (() => {
+                  const disambiguateSignerRole = signerRolesCollide(entry.template.signer_role, entry.newer_template.signer_role)
+                  return (
+                    <div className="space-y-3 rounded-xl bg-surface-sunken p-3 text-ink-secondary">
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <TemplateVersion version={entry.template} phases={timeline.phases} current disambiguateSignerRole={disambiguateSignerRole} />
+                        <TemplateVersion version={entry.newer_template} phases={timeline.phases} current={false} disambiguateSignerRole={disambiguateSignerRole} />
+                      </div>
+                      <Button variant="secondary" disabled={working || needsReload} onClick={() => void updateSchedule(entry)}>
+                        Adopt version {entry.newer_template.version}
+                      </Button>
+                    </div>
+                  )
+                })()}
               </>}
             </div>
           </li>)}

@@ -197,7 +197,7 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
             {(item.template_name || item.recipient_name) && <p className="break-words text-ink-secondary">
               {[item.template_name, item.recipient_name].filter(Boolean).join(' · ')}
             </p>}
-            {item.cutoff_at && <p className="text-ink-secondary">Cutoff <time dateTime={item.cutoff_at}>{formatShortDateTime(item.cutoff_at)}</time></p>}
+            {item.cutoff_at && <p className="text-ink-secondary">Cutoff <time dateTime={item.cutoff_at}>{formatShortDateTime(item.cutoff_at, 'TBD', data.school_time_zone)}</time></p>}
             {item.resolved_at ? <p className="text-ink-secondary">{resolutions[item.resolution_code || ''] || 'Resolved'}</p> :
               data.actionable && review?.item.id !== item.id && <div className="flex flex-wrap gap-2">
                 {item.can_reapprove && <a href="#email-timeline" className="app-link inline-flex min-h-11 items-center px-2">Review schedule</a>}

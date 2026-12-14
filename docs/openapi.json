@@ -51737,6 +51737,7 @@
         "required": [
           "actionable",
           "paused_at",
+          "school_time_zone",
           "items"
         ],
         "properties": {
@@ -51749,6 +51750,9 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "school_time_zone": {
+            "type": "string"
           },
           "items": {
             "type": "array",
