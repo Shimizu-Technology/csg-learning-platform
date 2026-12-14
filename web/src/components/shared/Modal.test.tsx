@@ -269,4 +269,34 @@ describe('Modal', () => {
     act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(document.querySelector('[data-app-modal]')).toBeNull()
   })
+
+  it('combines subtitle and extra describedBy ids on the dialog aria-describedby attribute', () => {
+    act(() => root.render(
+      <Modal open onClose={() => {}} title="Request account deletion?" subtitle="Primary summary." describedBy="extra-note">
+        <p id="extra-note">Extra consequence note.</p>
+      </Modal>,
+    ))
+    const dialog = container.querySelector<HTMLElement>('[role="dialog"]')!
+    const ids = dialog.getAttribute('aria-describedby')?.split(/\s+/) ?? []
+    expect(ids).toHaveLength(2)
+    expect(ids[1]).toBe('extra-note')
+    expect(ids.map((id) => document.getElementById(id)?.textContent)).toEqual([
+      'Primary summary.',
+      'Extra consequence note.',
+    ])
+  })
+
+  it('supports describedBy without a subtitle and omits aria-describedby when neither is set', () => {
+    act(() => root.render(
+      <Modal open onClose={() => {}} title="Notice" describedBy="solo-note">
+        <p id="solo-note">Only note.</p>
+      </Modal>,
+    ))
+    const dialogWithNote = container.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialogWithNote.getAttribute('aria-describedby')).toBe('solo-note')
+
+    act(() => root.render(<Modal open onClose={() => {}} title="Bare dialog" />))
+    const bareDialog = container.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(bareDialog.hasAttribute('aria-describedby')).toBe(false)
+  })
 })

@@ -9,6 +9,7 @@ import { useStaffResource } from '../../../lib/useStaffResource'
 import type { CurriculumSummary } from '../../../types/api'
 import type { components } from '../../../types/api.generated'
 import { ClassTemplateEditor } from './ClassTemplateEditor'
+import type { EmailOptions } from './ClassTemplateEmailSection'
 import { DELIVERY_LABELS } from './CreateClassTemplateCohort'
 
 type Template = components['schemas']['ClassTemplate']
@@ -18,12 +19,12 @@ export function ClassTemplateLibrary() {
   const [archiving, setArchiving] = useState(0)
   const [archiveError, setArchiveError] = useState('')
   const confirm = useConfirm()
-  const { data, error, loading, reload } = useStaffResource<{ templates: Template[]; curricula: CurriculumSummary[] }>(
+  const { data, error, loading, reload } = useStaffResource<{ templates: Template[]; curricula: CurriculumSummary[]; email?: EmailOptions }>(
     'class-template-library',
     async () => {
       const [library, curricula] = await Promise.all([api.getClassTemplates(), api.getCurricula()])
       if (!library.data || !curricula.data) return { error: library.error || curricula.error }
-      return { data: { templates: library.data.templates, curricula: curricula.data.curricula } }
+      return { data: { templates: library.data.templates, curricula: curricula.data.curricula, email: library.data.email } }
     },
   )
 
@@ -77,7 +78,7 @@ export function ClassTemplateLibrary() {
         </ul>
       )}
       {data.templates.length > 0 && <Link to="/admin/cohorts" className="app-link inline-flex min-h-11 items-center text-sm font-semibold">Open cohorts</Link>}
-      {editor && <ClassTemplateEditor template={editor.template} curricula={data.curricula} onClose={() => setEditor(null)} onSaved={() => {
+      {editor && <ClassTemplateEditor template={editor.template} curricula={data.curricula} email={data.email} onClose={() => setEditor(null)} onSaved={() => {
         setEditor(null)
         void reload()
       }} />}

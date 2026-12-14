@@ -27,12 +27,12 @@ module CohortEmails
     end
     private_class_method :valid_entry?
 
-    # A class template can supply selected versions and defaults through the
-    # same contract without requiring its table or associations to be present.
-    def initialize(cohort, setting:, configuration:, class_defaults: {})
+    # A class template supplies selected versions and defaults through the
+    # same contract. They come from the cohort's setup snapshot unless given.
+    def initialize(cohort, setting:, configuration:, class_defaults: nil)
       @cohort = cohort
       @school_defaults = setting.cohort_email_defaults
-      @class_defaults = class_defaults
+      @class_defaults = class_defaults || ClassDefaults.for(cohort)
       @configuration = configuration
     end
 
@@ -52,8 +52,26 @@ module CohortEmails
       inherited_aliases.slice(*SchoolDefaults::PHASE_ALIASES)
     end
 
+    def inherited_only_phase_alias_keys
+      inherited_phase_aliases.keys - aliases_for_save.keys
+    end
+
     def inherited_aliases
       SchoolDefaults.new(@school_defaults).aliases.merge(@class_defaults.fetch("field_alias_bindings", {}))
+    end
+
+    def self_paced_class_defaults?
+      @cohort.self_paced? && @class_defaults.key?("phase_bindings")
+    end
+
+    def phase_validation_options(entries)
+      {
+        aliases: aliases,
+        roles: roles,
+        entries: entries,
+        ignore_unused_phases: self_paced_class_defaults?,
+        inherited_phase_alias_keys: inherited_only_phase_alias_keys
+      }
     end
 
     def default_for(key)

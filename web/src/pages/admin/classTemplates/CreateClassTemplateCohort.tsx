@@ -255,7 +255,13 @@ function TemplateCohortForm({ template, library, saving, setSaving, getClientReq
   )
 }
 
-export function DraftSetupSummary({ cohortId, cohortName, setup }: { cohortId: number; cohortName: string; setup: DraftSetup }) {
+export function DraftSetupSummary({ cohortId, cohortName, setup, copiedWithEmail = false }: {
+  cohortId: number
+  cohortName: string
+  setup: DraftSetup
+  // Set when a running cohort was copied while cohort email is on for the school.
+  copiedWithEmail?: boolean
+}) {
   return (
     <div className="space-y-4 text-sm text-ink-secondary">
       {setup.source && <p>From <strong className="break-words">{setup.source.name}</strong>, version {setup.source.version}.</p>}
@@ -326,6 +332,20 @@ export function DraftSetupSummary({ cohortId, cohortName, setup }: { cohortId: n
           )}
         </div>
       )}
+      {(setup.email || copiedWithEmail) && <div className="space-y-1">
+        {setup.email ? <p>
+          <strong className="text-ink">Cohort email</strong> · {setup.email.emails === 1 ? '1 email' : `${setup.email.emails} emails`} from the template, saved as a draft.
+          Choose signers and approve the schedule before anything is sent.
+        </p> : <p>
+          <strong className="text-ink">Cohort email</strong> · {setup.source
+            ? 'Review the email defaults saved with the source’s class template.'
+            : 'An ordinary cohort can inherit the school’s default emails.'}
+        </p>}
+        {copiedWithEmail && <p>The copied cohort’s own email edits weren’t copied.</p>}
+        <RecordLink record={{ type: 'cohort', id: cohortId, tab: 'communication' }} variant="app" touchTarget className="font-semibold">
+          Review cohort email
+        </RecordLink>
+      </div>}
       {setup.meetings && <p><strong className="text-ink">Meetings</strong> · {setup.meetings.duration_minutes ? `${setup.meetings.duration_minutes} min · ` : ''}{setup.meetings.weeks ? `${setup.meetings.weeks} weeks · ` : ''}Host needed</p>}
       {setup.attendance.attendance_absence_threshold !== undefined &&
         <p><strong className="text-ink">Attendance</strong> · Absence threshold {setup.attendance.attendance_absence_threshold}</p>}

@@ -108,9 +108,7 @@ module CohortEmails
       changed = prior&.fetch("material_digest", nil) != entry["material_digest"]
       unless changed || reopening || signer_held
         occurrence.update!(schedule_revision: @revision, activation_version: @revision.activation_version)
-        return plan.merge(progress_retry: true) if occurrence.state != "completed" && @progress_held.include?(occurrence.id)
-
-        return
+        return progress_retry_plan(plan)
       end
 
       target = Date.iso8601(entry["target_date"]) if entry["target_date"]
@@ -147,8 +145,10 @@ module CohortEmails
     # approved entry still renders that copy, the occasion moves to the new
     # revision with the new entry as its snapshot (so dispatch accepts its
     # binding), and unsent deliveries take any new timing, such as a changed
-    # send window. A review hold reopens. Any copy change stops unsent mail,
-    # and the admin confirms the newly approved version again if needed.
+    # send window. A review hold reopens, and an unchanged occasion retries
+    # unattempted progress_unavailable holds before cutoff. Any copy change
+    # stops unsent mail, and the admin confirms the newly approved version
+    # again if needed.
     def reconcile_manual(plan)
       occurrence, prior, entry = plan.values_at(:occurrence, :prior, :entry)
       if occurrence.state == "cancelled" || entry.nil? || entry.fetch("template_key") != occurrence.template_key ||
@@ -171,7 +171,7 @@ module CohortEmails
       occurrence.state = "active" if reopening
       occurrence.save!
       resolve_review(occurrence:, code: "reapproved")
-      return unless rebinding || reopening || signer_held
+      return progress_retry_plan(plan) unless rebinding || reopening || signer_held
 
       timing_changed = prior.nil? || prior.slice(*TIMING_INPUTS) != entry.slice(*TIMING_INPUTS) ||
         self.class.recipient_local?(prior) != self.class.recipient_local?(entry)
@@ -350,6 +350,11 @@ module CohortEmails
       delivery.save! if delivery.changed?
       update_delivery_attention(delivery, plan, signer_review: signer_tracked, deferred_signer_expiry:,
         pre_cutoff_deferred_review:, private_review:)
+    end
+
+    def progress_retry_plan(plan)
+      occurrence = plan.fetch(:occurrence)
+      plan.merge(progress_retry: true) if occurrence.state != "completed" && @progress_held.include?(occurrence.id)
     end
 
     # Occurrences whose unchanged entry holds a learner because their progress

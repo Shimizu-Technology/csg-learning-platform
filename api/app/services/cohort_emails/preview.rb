@@ -18,6 +18,7 @@ module CohortEmails
       approved_occurrence: nil, approved_inputs: nil, approved_signers: nil)
       @cohort, @school, @context, @now = cohort, school, context, now
       @approved_occurrence = approved_occurrence
+      @library_preview = !approved_occurrence && template_key.present?
       @inputs = approved_inputs || ApprovedInputs.new(cohort, school:, setting:, now:, context:,
         configuration: context.scope(CohortEmailConfiguration).find_by(cohort:))
       @configuration, @resolver, @bindings, @phases = @inputs.configuration, @inputs.resolver, @inputs.bindings, @inputs.phase_validator
@@ -326,9 +327,10 @@ module CohortEmails
     end
 
     def phase_date(key, attribute)
-      @phase_result ||= @inputs.resolve_phases
-      return if @phase_result[:validation_errors].any? { |issue| issue[:path].start_with?("phase_bindings.#{key}.") && issue[:code] == "contradictory_dates" }
+      return if @inputs.contradictory_phase_dates?(key, template: @template, rules: @rules,
+        variant_overrides: @entry.fetch(:variant_overrides), strict: @library_preview)
 
+      @phase_result ||= @inputs.resolve_phases
       format_date(@phase_result.dig(:resolved_phases, key, attribute.to_sym))
     end
 

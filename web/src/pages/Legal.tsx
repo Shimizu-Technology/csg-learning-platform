@@ -174,21 +174,21 @@ export function AccountDeletionPage() {
       <h2>What happens next</h2>
       <p>{platformDeletion ? HAFA_CLASS_DELETION_SUPPORT : 'We'} will verify account ownership, confirm the scope, and process the request. Personal data associated with the account will be deleted unless a limited record must be retained for academic records, security, fraud prevention, dispute resolution, safeguarding, or another legal obligation. If retention is required, we will explain the category and reason.</p>
       <p>Submitting a request does not immediately delete or lock your account, and it does not delete another person’s messages or records.</p>
-      <p><strong>While your request is pending or being processed:</strong></p>
-      <ul>
+      <p id="account-deletion-pending-heading"><strong>While your request is pending or being processed:</strong></p>
+      <ul aria-labelledby="account-deletion-pending-heading">
         <li>We stop planning and sending new school cohort emails to your account across schools, and skip any already-planned cohort emails for your account.</li>
         <li>We immediately revoke your private calendar links across schools and block new or replacement links. Your external calendar app controls refresh timing and may keep events it already downloaded.</li>
         <li>If you are a staff member assigned to sign or confirm school cohort emails, your signer role stays in place while the request is pending or being processed so eligible learners still receive scheduled school mail.</li>
       </ul>
-      <p><strong>When your request is completed:</strong></p>
-      <ul>
+      <p id="account-deletion-completed-heading"><strong>When your request is completed:</strong></p>
+      <ul aria-labelledby="account-deletion-completed-heading">
         <li>We immediately cancel your queued cohort emails across schools.</li>
         <li>We immediately scrub your account link, name, email address, personalized content, and other identifying details from cohort email send history and trigger records across schools. Only minimal non-identifying delivery keys and outcomes remain to prevent duplicate sends. Separate bounce and complaint suppression records for an email address can remain after deletion, so an address that bounced or complained is not emailed again.</li>
         <li>If you were assigned to sign or confirm school cohort emails, your signer role is detached and your name is removed from stored email schedule and message records.</li>
         <li>Your private calendar links remain revoked.</li>
       </ul>
-      <p><strong>If your request is declined:</strong></p>
-      <ul>
+      <p id="account-deletion-declined-heading"><strong>If your request is declined:</strong></p>
+      <ul aria-labelledby="account-deletion-declined-heading">
         <li>You become eligible for future cohort emails again, but emails skipped while the request was pending or processing are not sent afterward. You can still find missed class information in the app, such as in Updates and your cohort schedule.</li>
         <li>Previously revoked private calendar links stay invalid, though an eligible account can create a new link.</li>
       </ul>

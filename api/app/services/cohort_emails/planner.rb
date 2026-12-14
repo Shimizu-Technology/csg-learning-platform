@@ -7,6 +7,7 @@ module CohortEmails
     TRIGGERS = 50
     TRIGGER_PAGES = 4
     MAX_SECONDS = 10
+    LOCK_TIMEOUT = "100ms"
 
     def initialize(clock: -> { Time.current }, monotonic: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }, key_ring: nil)
       @clock, @monotonic, @key_ring = clock, monotonic, key_ring
@@ -593,7 +594,7 @@ module CohortEmails
 
       def locked(cohort_id, revision_id: nil, user_ids: [])
         School.transaction do
-          School.connection.execute("SET LOCAL lock_timeout = '100ms'")
+          School.connection.execute("SET LOCAL lock_timeout = #{School.connection.quote(LOCK_TIMEOUT)}")
           school = School.lock("FOR SHARE").find_by(id: @school_id)
           setting = SchoolSetting.lock("FOR SHARE").find_by(school_id: @school_id)
           next unless school && Gate.new(school, setting).enabled? && setting.cohort_email_activation_version == @activation

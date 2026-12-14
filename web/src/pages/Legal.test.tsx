@@ -120,3 +120,23 @@ it('explains school cohort email and private calendar privacy without naming a s
   expect(deletion).toContain('Your private calendar links remain revoked.')
   expect(deletion).toContain('emails skipped while the request was pending or processing are not sent afterward')
 })
+
+it('names all three What happens next phase lists on /account-deletion via aria-labelledby', () => {
+  const host = document.createElement('div')
+  host.innerHTML = renderToStaticMarkup(<MemoryRouter><AccountDeletionPage /></MemoryRouter>)
+  const lists = [...host.querySelectorAll('article ul')]
+  expect(lists).toHaveLength(3)
+
+  const labels = lists.map((list) => {
+    const labelId = list.getAttribute('aria-labelledby')
+    expect(labelId).toBeTruthy()
+    const heading = host.querySelector(`[id="${labelId}"]`)
+    expect(heading).not.toBeNull()
+    return heading?.textContent
+  })
+  expect(labels).toEqual([
+    'While your request is pending or being processed:',
+    'When your request is completed:',
+    'If your request is declined:',
+  ])
+})
