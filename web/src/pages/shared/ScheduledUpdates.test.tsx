@@ -74,7 +74,7 @@ describe('Scheduled updates (U-3.6)', () => {
     // The cohort the page is scoped to: no audience check, as for posting.
     expect(mocks.confirm).not.toHaveBeenCalled()
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ status: 'draft', scheduled_for: nineAm, send_push: true, audience: 'cohort', cohort_id: 5 }))
-    expect(mocks.toast.success).toHaveBeenCalledWith('Update scheduled')
+    expect(mocks.toast.success).toHaveBeenCalledWith('Update scheduled', { mobilePlacement: 'above-nav' })
     expect(container.querySelector('output')?.textContent).toContain('status=scheduled')
     expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'manage', status: 'scheduled', sort: 'scheduled_asc' }))
   })
@@ -126,7 +126,7 @@ describe('Scheduled updates (U-3.6)', () => {
     await setValue('select:not([aria-label])', '10', 'change')
     await act(async () => button('Save schedule')!.click())
     expect(mocks.update).toHaveBeenCalledWith(21, expect.objectContaining({ status: 'draft', scheduled_for: '2030-01-15T00:00:00.000Z', send_push: true }))
-    expect(mocks.toast.success).toHaveBeenCalledWith('Update scheduled')
+    expect(mocks.toast.success).toHaveBeenCalledWith('Update scheduled', { mobilePlacement: 'above-nav' })
   })
 
   it('saving a scheduled update as a plain draft cancels its schedule', async () => {

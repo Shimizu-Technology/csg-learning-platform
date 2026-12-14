@@ -37,23 +37,81 @@ describe('toasts', () => {
     container.remove()
   })
 
-  it('anchors toasts above the mobile bottom bar below lg and top-right on desktop while keeping live announcements', () => {
+  it('keeps default success and error toasts top-anchored at every breakpoint with live roles and dismiss', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
     act(() => root.render(<ToastProvider><Grab /></ToastProvider>))
-    act(() => { handle.toast!.success('Update scheduled') })
+    act(() => {
+      handle.toast!.success('Draft saved')
+      handle.toast!.error('Could not approve these submissions.')
+    })
 
     const status = container.querySelector('[role="status"]')
-    expect(status?.textContent).toContain('Update scheduled')
+    const alert = container.querySelector('[role="alert"]')
+    expect(status?.textContent).toContain('Draft saved')
+    expect(alert?.textContent).toContain('Could not approve these submissions.')
+    expect(status?.className).toContain('app-toast')
+    expect(status?.className).not.toContain('app-toast-above-nav')
+    expect(alert?.className).toContain('app-toast')
+    expect(alert?.className).not.toContain('app-toast-above-nav')
+
     const region = status?.parentElement
-    expect(region?.className).toContain('bottom-[calc(5rem+env(safe-area-inset-bottom,0px))]')
-    expect(region?.className).toContain('flex-col-reverse')
-    expect(region?.className).toContain('lg:bottom-auto')
-    expect(region?.className).toContain('lg:right-6')
-    expect(region?.className).toContain('lg:top-6')
-    expect(region?.className).toContain('lg:flex-col')
-    expect(region?.className).not.toContain('top-4')
+    expect(region).toBe(alert?.parentElement)
+    expect(region?.className).toContain('right-4')
+    expect(region?.className).toContain('top-4')
+    expect(region?.className).toContain('sm:right-6')
+    expect(region?.className).toContain('sm:top-6')
+    expect(region?.className).toContain('flex-col')
+    expect(region?.className).not.toContain('bottom-[')
+
+    const dismissButton = alert?.querySelector<HTMLButtonElement>('button[aria-label="Dismiss notification"]')
+    act(() => { dismissButton?.click() })
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.querySelector('[role="status"]')).not.toBeNull()
+
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  it('anchors opt-in above-nav toasts above the mobile bottom bar below lg and top-right on desktop without moving ordinary toasts', () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    act(() => root.render(<ToastProvider><Grab /></ToastProvider>))
+    act(() => {
+      handle.toast!.success('Update scheduled', { mobilePlacement: 'above-nav' })
+      handle.toast!.error('Could not approve these submissions.')
+    })
+
+    const status = container.querySelector('[role="status"]')
+    const alert = container.querySelector('[role="alert"]')
+    expect(status?.textContent).toContain('Update scheduled')
+    expect(status?.className).toContain('app-toast')
+    expect(status?.className).toContain('app-toast-above-nav')
+
+    const aboveNavRegion = status?.parentElement
+    const defaultRegion = alert?.parentElement
+    expect(aboveNavRegion).not.toBe(defaultRegion)
+    expect(aboveNavRegion?.className).toContain('bottom-[calc(5rem+env(safe-area-inset-bottom,0px))]')
+    expect(aboveNavRegion?.className).toContain('flex-col-reverse')
+    expect(aboveNavRegion?.className).toContain('lg:bottom-auto')
+    expect(aboveNavRegion?.className).toContain('lg:right-6')
+    expect(aboveNavRegion?.className).toContain('lg:top-6')
+    expect(aboveNavRegion?.className).toContain('lg:flex-col')
+    expect(aboveNavRegion?.className).not.toContain('top-4')
+
+    expect(defaultRegion?.className).toContain('right-4')
+    expect(defaultRegion?.className).toContain('top-4')
+    expect(defaultRegion?.className).toContain('sm:right-6')
+    expect(defaultRegion?.className).toContain('sm:top-6')
+    expect(defaultRegion?.className).not.toContain('bottom-[')
+
+    // Deduplication and timeout still apply to opt-in toasts.
+    act(() => { handle.toast!.success('Update scheduled', { mobilePlacement: 'above-nav' }) })
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1)
+    act(() => vi.advanceTimersByTime(4500))
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(0)
 
     act(() => root.unmount())
     container.remove()
