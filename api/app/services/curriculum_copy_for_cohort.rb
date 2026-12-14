@@ -431,6 +431,7 @@ class CurriculumCopyForCohort
     # caught under the lock instead of stranding untagged learner work.
     @locked_cohort = cohort_scope.lock("FOR NO KEY UPDATE").find(@cohort.id)
     @enrollment_ids = Enrollment.where(cohort_id: @locked_cohort.id).order(:id).lock("FOR NO KEY UPDATE").pluck(:id)
+    @legacy_user_ids = nil
     @module_ids = module_scope.where(curriculum_id: @source_id).order(:id).lock("FOR SHARE").pluck(:id)
     @lesson_ids = lesson_scope.where(module_id: @module_ids).order(:id).lock("FOR SHARE").pluck(:id)
     @block_ids = content_block_scope.where(lesson_id: @lesson_ids).order(:id).lock("FOR SHARE").pluck(:id)

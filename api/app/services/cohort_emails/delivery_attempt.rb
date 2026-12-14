@@ -159,7 +159,7 @@ module CohortEmails
         settle_elapsed_deadline(delivery, now, reason, locks:, remaining:)
         return
       end
-      if pending_past_start?(delivery, locks, now) || enrollment_access_expired?(delivery, locks, now)
+      if pending_access_elapsed?(delivery, locks, now) || enrollment_access_expired?(delivery, locks, now)
         settle_excluded(delivery, now, remaining:)
         return
       end
@@ -189,7 +189,7 @@ module CohortEmails
           raise ActiveRecord::Rollback unless pass_time?(remaining)
 
           if admitted && (elapsed_deadline(delivery, now, live_now) ||
-            pending_past_start?(delivery, locks, now) ||
+            pending_access_elapsed?(delivery, locks, now) ||
             enrollment_access_expired?(delivery, locks, now) ||
             !WindowCalculator.eligible_at?(delivery, instant: now, quiet_window:))
             raise ActiveRecord::Rollback
@@ -206,7 +206,7 @@ module CohortEmails
           settle_elapsed_deadline(delivery, now, reason, locks:, remaining:)
           return
         end
-        if pending_past_start?(delivery, locks, now) || enrollment_access_expired?(delivery, locks, now)
+        if pending_access_elapsed?(delivery, locks, now) || enrollment_access_expired?(delivery, locks, now)
           settle_excluded(delivery, now, remaining:)
           return
         end
@@ -326,7 +326,7 @@ module CohortEmails
 
       if (next_tick = next_tick_before_deadlines(delivery, now, live_now, quiet_window))
         delivery.update!(next_eligible_at: next_tick, queue_lease_token: nil, queue_lease_expires_at: nil)
-      elsif pending_past_start?(delivery, locks, now) ||
+      elsif pending_access_elapsed?(delivery, locks, now) ||
           enrollment_access_expired?(delivery, locks, now) ||
           signer_review_ineligible?(delivery, locks, now)
         settle_excluded(delivery, now, remaining:)
@@ -349,7 +349,7 @@ module CohortEmails
     end
 
     def settle_elapsed_deadline(delivery, now, reason, locks:, remaining: nil)
-      if pending_past_start?(delivery, locks, now) ||
+      if pending_access_elapsed?(delivery, locks, now) ||
           enrollment_access_expired?(delivery, locks, now) ||
           signer_review_ineligible?(delivery, locks, now)
         settle_excluded(delivery, now, remaining:)
@@ -508,13 +508,16 @@ module CohortEmails
       expires_at.present? && expires_at <= now
     end
 
-    def pending_past_start?(delivery, locks, now)
-      cohort = locks.cohort
-      return false unless cohort.start_date
-
+    def pending_access_elapsed?(delivery, locks, now)
       user = locks.users.find { |record| record.id == delivery.recipient_user_id }
       membership = locks.memberships.find { |record| record.user_id == delivery.recipient_user_id }
       return false unless membership&.student? && (membership.pending? || user&.invite_pending?)
+
+      invitation_sent_at = membership.current_invitation_sent_at
+      return true unless invitation_sent_at && invitation_sent_at > now - User::INVITE_LINK_LIFETIME
+
+      cohort = locks.cohort
+      return false unless cohort.start_date
 
       zone = SchoolContext.enabled? ? locks.school.time_zone : LearningCalendar.time_zone(school_id: nil)
       now.in_time_zone(zone).to_date >= cohort.start_date

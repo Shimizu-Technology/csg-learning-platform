@@ -709,13 +709,17 @@ module CohortEmails
         end
 
         ineligible = currently_ineligible?(delivery, eligibility, decision_now)
+        if ScheduleReconciler.attempted?(delivery)
+          timing = (delivery.dispatch_timing || {}).except(*EPHEMERAL_SIGNER_TIMING_KEYS).merge("signer_invalidated" => true)
+        end
         if ScheduleReconciler.ambiguous_attempt?(delivery)
           if ineligible
             closed_delivery_ids << delivery.id
             delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", reason_code: "not_eligible_for_email", settled_at: @now,
               dispatch_timing: private_signer_timing(delivery))
           else
-            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", reason_code: REVIEW, settled_at: @now)
+            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", reason_code: REVIEW, settled_at: @now,
+              dispatch_timing: timing)
             if required?(delivery)
               @issues << [ delivery, "required_mail_uncertain" ]
             else
@@ -728,7 +732,8 @@ module CohortEmails
             delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "skipped", reason_code: "not_eligible_for_email", settled_at: @now,
               dispatch_timing: private_signer_timing(delivery))
           else
-            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "failed", reason_code: REVIEW, settled_at: @now)
+            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "failed", reason_code: REVIEW, settled_at: @now,
+              dispatch_timing: timing)
             if required?(delivery)
               @issues << [ delivery, "required_mail_failed" ]
             else

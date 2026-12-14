@@ -30,13 +30,11 @@ module CohortEmails
       seen = []
       expired = 0
       more = false
-      expiry_budget_hit = false
       inline_rechecks = []
       inline_rechecks_more = false
       MAX_PAGES.times do |page_index|
         if exhausted?(deadline, remaining)
           more = true
-          expiry_budget_hit = true
           break
         end
 
@@ -64,12 +62,13 @@ module CohortEmails
           break
         elsif page_index == MAX_PAGES - 1
           more = true
-          expiry_budget_hit = true
         end
       end
 
       has_pending_rechecks = inline_rechecks.any?
-      if expiry_budget_hit || exhausted?(deadline, remaining)
+      # Expiry gets the first pages. Reaching its row limit still leaves
+      # a bounded recheck budget when time remains.
+      if exhausted?(deadline, remaining)
         more ||= has_pending_rechecks
         return { expired:, rechecked: 0, processed: seen.size, more: }
       end

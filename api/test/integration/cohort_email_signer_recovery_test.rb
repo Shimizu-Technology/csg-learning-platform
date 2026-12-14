@@ -3681,8 +3681,12 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     end
     begin
       Timeout.timeout(10) { held.pop }
-      pass1 = settlement.stub(:recheck_signer_review, recheck_after_expiry) do
-        mp.call(school_id: fixture.school.id)
+      # A single expiry fills the expiry-page budget for this pass. Candidate
+      # rechecks have their own row budget and can use the remaining time.
+      pass1 = stub_const(CohortEmails::MaintenancePass, :PAGE_SIZE, 1) do
+        stub_const(CohortEmails::MaintenancePass, :MAX_PAGES, 1) do
+          settlement.stub(:recheck_signer_review, recheck_after_expiry) { mp.call(school_id: fixture.school.id) }
+        end
       end
     ensure
       release << true
@@ -5515,8 +5519,8 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     original_discover = CohortEmails::AdHocIntent.method(:signer_reconfirm_recipient_ids)
     discover_stub = lambda do |**kwargs|
       discovery_calls += 1
-      ids = original_discover.call(**kwargs)
-      discovery_calls == 1 ? (ids - [ paused_u.id ]) : ids
+      l11_locked = false
+      original_discover.call(**kwargs) - [ paused_u.id ]
     end
 
     travel_to(NOW + 1.minute) do
@@ -6548,7 +6552,7 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_includes returned_ids, ord_hold.id
   end
 
-  test "signer-attributed authorized rows keep provenance through reclaim and expiry quarantine so a late 2xx after a pause settles privately" do
+  test "signer-attributed attempts keep provenance through signer loss, reclaim and expiry quarantine so a late 2xx after a pause settles privately" do
     fixture = school("ReceiptProvenance")
     approve(fixture)
     occ = occurrence(fixture)
@@ -6557,6 +6561,7 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     elig_u = learner(fixture, "rp-elig")
     scrub_u = learner(fixture, "rp-scrub")
     plain_u = learner(fixture, "rp-plain")
+    retry_u = learner(fixture, "rp-retry")
     auth = lambda do |user, cutoff: (NOW + 2.days)|
       { state: "authorized", reason_code: nil, attempt_number: 1, attempt_token: SecureRandom.uuid,
         first_attempted_at: NOW - 2.minutes, attempt_lease_expires_at: NOW + 2.minutes, replay_deadline_at: NOW + 22.hours,
@@ -6567,6 +6572,10 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     expire_row = delivery(occ, expire_u, **auth.call(expire_u, cutoff: NOW + 10.minutes))
     elig_row = delivery(occ, elig_u, **auth.call(elig_u))
     scrub_row = delivery(occ, scrub_u, **auth.call(scrub_u))
+    retry_row = delivery(occ, retry_u, **auth.call(retry_u))
+    outstanding_retry = retry_row.dup
+    outstanding_retry.id = retry_row.id
+    retry_row.update!(state: "retryable_uncertain", ever_ambiguous: true, attempt_token: nil, attempt_lease_expires_at: nil)
 
     travel_to(NOW) do
       as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
@@ -6575,6 +6584,10 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     [ reclaim_row, expire_row, elig_row, scrub_row ].each do |row|
       assert_equal [ "authorized", "reapproval_required", true ], row.reload.values_at(:state, :reason_code).push(row.dispatch_timing["signer_invalidated"])
     end
+    assert_equal [ "uncertain", "signer_needs_reassignment" ], retry_row.reload.values_at(:state, :reason_code)
+    assert_equal true, retry_row.dispatch_timing["signer_invalidated"]
+    assert_nil retry_row.dispatch_timing["signer_review_ineligible"]
+
     # A non-signer control on a school-signed occasion.
     ord_rules = CohortEmails::TemplateRules.normalize(RULES.merge("signer_role_key" => "school"))
     plain_occ = CohortEmailOccurrence.create!(school: fixture.school, cohort: fixture.cohort,
@@ -6587,8 +6600,9 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: NOW, staff_fanout_completed_at: NOW)
     plain_row = delivery(plain_occ, plain_u, **auth.call(plain_u), reason_code: "reapproval_required")
     attempts = [ reclaim_row, expire_row, elig_row, scrub_row, plain_row ].to_h { |row| [ row.id, row.dup.tap { |copy| copy.id = row.id } ] }
+    attempts[retry_row.id] = outstanding_retry
     frozen_keys = %w[attempt_approval_digest attempt_required_logistics first_attempted_at attempt_number]
-    frozen = [ reclaim_row, expire_row ].to_h { |row| [ row.id, row.reload.attributes.slice(*frozen_keys) ] }
+    frozen = [ reclaim_row, expire_row, retry_row ].to_h { |row| [ row.id, row.reload.attributes.slice(*frozen_keys) ] }
 
     # Reclaim and expiry quarantine eligible learners as uncertain with a
     # required alert, keeping durable signer provenance.
@@ -6608,18 +6622,18 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     end
     assert_equal "uncertain", plain_row.reload.state
     assert_nil plain_row.dispatch_timing["signer_invalidated"]
-    alerts = [ reclaim_row, expire_row, elig_row, plain_row ].to_h do |row|
+    alerts = [ reclaim_row, expire_row, retry_row, elig_row, plain_row ].to_h do |row|
       [ row.id, CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: row.id, reason_code: "required_mail_uncertain") ]
     end
     CohortEmails::AttentionManager.new(fixture.school, clock: -> { expire_now }).call
 
     # The learners pause; the scrubbed learner's deletion completes.
-    [ reclaim_u, expire_u, plain_u ].each { |user| Enrollment.find_by!(cohort: fixture.cohort, user:).update!(status: :paused) }
+    [ reclaim_u, expire_u, retry_u, plain_u ].each { |user| Enrollment.find_by!(cohort: fixture.cohort, user:).update!(status: :paused) }
     complete(processing_request(scrub_u), operator: fixture.backup)
 
     ok = ->(id) { CohortEmails::Transport::Response.new(status: 200, body: JSON.generate(id:), headers: "") }
     settlement = CohortEmails::Settlement.new(clock: -> { expire_now + 1.minute }, live_clock: -> { expire_now + 1.minute })
-    [ reclaim_row, expire_row ].each do |row|
+    [ reclaim_row, expire_row, retry_row ].each do |row|
       assert_equal "late-#{row.id}", settlement.call(attempts.fetch(row.id), ok.call("late-#{row.id}"))
       assert_equal [ "accepted", nil, "late-#{row.id}" ], row.reload.values_at(:state, :reason_code, :provider_id)
       assert_equal true, row.dispatch_timing["signer_review_ineligible"]
@@ -6646,12 +6660,14 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     visible = Notification.visible_to(fixture.admin, context: ctx).where(notifiable_type: "CohortEmailAttentionItem")
     refute visible.exists?(notifiable_id: alerts.fetch(reclaim_row.id).id)
     refute visible.exists?(notifiable_id: alerts.fetch(expire_row.id).id)
+    refute visible.exists?(notifiable_id: alerts.fetch(retry_row.id).id)
     assert visible.exists?(notifiable_id: alerts.fetch(elig_row.id).id)
     as(fixture.admin, fixture) { |headers| get "/api/v1/cohorts/#{fixture.cohort.id}/email_attention_items", headers: }
     assert_response :ok
     returned_ids = response.parsed_body.fetch("items").map { |item| item.fetch("id") }
     assert_not_includes returned_ids, alerts.fetch(reclaim_row.id).id
     assert_not_includes returned_ids, alerts.fetch(expire_row.id).id
+    assert_not_includes returned_ids, alerts.fetch(retry_row.id).id
     assert_includes returned_ids, alerts.fetch(elig_row.id).id
     assert_includes returned_ids, alerts.fetch(plain_row.id).id
   end

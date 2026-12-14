@@ -506,6 +506,35 @@ module CohortEmails
       assert_equal 0, charges
     end
 
+    test "an invitation that expires during admission rolls back the charge and settles signer review privately" do
+      @cohort.update!(start_date: @now.to_date + 1)
+      pre_start = create_occurrence("pending-expiry-admit", target_date: @now.to_date,
+        "audience" => { "staff" => false, "students" => true, "include_pending_students" => true })
+      @delivery.update!(state: "skipped")
+      pending, member = plan(pre_start, 2)
+      sent_at = @now - User::INVITE_LINK_LIFETIME + 1.second
+      member.update_columns(state: "pending", updated_at: sent_at, invitation_sent_at: sent_at)
+      pending.update!(dispatch_timing: pending.dispatch_timing.merge("signer_invalidated" => true))
+
+      actual = SendBudget.method(:consume)
+      admissions = 0
+      crossing_expiry = lambda do |*args, **kwargs|
+        actual.call(*args, **kwargs).tap do |decision|
+          assert decision.allowed?
+          admissions += 1
+          @now += 2.seconds
+        end
+      end
+      SendBudget.stub(:consume, crossing_expiry) { assert_empty run_pass }
+
+      assert_equal 1, admissions
+      assert_equal [ "skipped", "not_eligible_for_email", nil, 0 ],
+        pending.reload.values_at(:state, :reason_code, :queue_lease_token, :attempt_number)
+      assert_equal true, pending.dispatch_timing["signer_review_ineligible"]
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery: pending)
+      assert_equal 0, charges
+    end
+
     [ :cutoff, :window ].each do |gate|
       test "closing #{gate} after the budget callback discards the registered charge" do
         @delivery.update!(resolved_cutoff_at: @now + 1.second) if gate == :cutoff
