@@ -69,54 +69,65 @@ export function visibleReadingArea(): Span {
   return area
 }
 
+type ExtraTarget = HTMLElement | null | undefined
+export type ExtraTargets = ExtraTarget | ReadonlyArray<ExtraTarget>
+
+function pickExtraBottom(anchorTop: number, anchorBottom: number, room: number, extra?: ExtraTargets): number | null {
+  const candidates = Array.isArray(extra) ? extra : extra ? [extra] : []
+  for (const candidate of candidates) {
+    if (!candidate?.isConnected) continue
+    const candidateRect = candidate.getBoundingClientRect()
+    if (candidateRect.height > 0 && candidateRect.bottom > anchorBottom && candidateRect.bottom - anchorTop <= room) {
+      return candidateRect.bottom
+    }
+  }
+  return null
+}
+
 /**
  * Scrolls `element` into the readable area above any sticky lesson bar so a
  * newly arrived helper reply isn't obscured when the bar returns. When `extra`
  * elements are given (in preference order, furthest first), also brings the
  * first one that fits together with `element` inside the reading area — such
- * as the composer box, falling back to its label on a long reply — while
- * always letting `element` win when they don't fit together. Never moves focus.
+ * as the reminder or composer action row, falling back to the box or label on
+ * a long reply — while always letting `element` win when they don't fit
+ * together. Never moves focus.
  */
 export function revealElement(
   element: HTMLElement,
   behavior: ScrollBehavior,
-  extra?: HTMLElement | null | ReadonlyArray<HTMLElement | null | undefined>,
+  extra?: ExtraTargets,
 ) {
   const rect = element.getBoundingClientRect()
   if (!rect.height) return
   const area = visibleReadingArea()
   const room = area.bottom - area.top - REVEAL_GAP_PX * 2
-  const candidates = Array.isArray(extra) ? extra : extra ? [extra] : []
-  let extraBottom: number | null = null
-  for (const candidate of candidates) {
-    if (!candidate?.isConnected) continue
-    const candidateRect = candidate.getBoundingClientRect()
-    if (candidateRect.height > 0 && candidateRect.bottom > rect.bottom && candidateRect.bottom - rect.top <= room) {
-      extraBottom = candidateRect.bottom
-      break
-    }
-  }
+  const extraBottom = pickExtraBottom(rect.top, rect.bottom, room, extra)
   const delta = revealDelta({ top: rect.top, bottom: rect.bottom }, area, extraBottom)
   if (delta) window.scrollBy({ top: delta, behavior })
 }
 
 /**
  * While `field` keeps focus, keeps `group` (the field with its counter and
- * notes) fully above the on-screen keyboard, and `extra` too when it fits.
+ * notes) fully above the on-screen keyboard, and the furthest `extra` target
+ * that fits with it (for example the reminder under Send, falling back to Send).
  * Runs once the keyboard has had time to open, again whenever the visual
  * viewport resizes, and again when the group grows (a cut-off note appearing
  * under the counter). The learner's own scrolling never triggers it. Stops on
  * blur; the caller also runs the returned stop when the field goes away
  * without a blur (unmount, disabled while sending).
  */
-export function keepFieldAboveKeyboard(field: HTMLElement, group: HTMLElement, extra: HTMLElement | null, behavior: ScrollBehavior) {
+export function keepFieldAboveKeyboard(field: HTMLElement, group: HTMLElement, extra: ExtraTargets, behavior: ScrollBehavior) {
   const viewport = window.visualViewport
   let frame = 0
   let height = group.getBoundingClientRect().height
   const reveal = () => {
     if (document.activeElement !== field || !group.isConnected) return stop()
     const rect = group.getBoundingClientRect()
-    const delta = revealDelta({ top: rect.top, bottom: rect.bottom }, visibleArea(), extra?.isConnected ? extra.getBoundingClientRect().bottom : null)
+    const area = visibleArea()
+    const room = area.bottom - area.top - REVEAL_GAP_PX * 2
+    const extraBottom = pickExtraBottom(rect.top, rect.bottom, room, extra)
+    const delta = revealDelta({ top: rect.top, bottom: rect.bottom }, area, extraBottom)
     if (delta) window.scrollBy({ top: delta, behavior })
   }
   const onResize = () => {

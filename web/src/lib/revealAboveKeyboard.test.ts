@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { REVEAL_GAP_PX, revealDelta, revealElement, visibleArea, visibleReadingArea } from './revealAboveKeyboard'
+import { REVEAL_DELAY_MS, REVEAL_GAP_PX, keepFieldAboveKeyboard, revealDelta, revealElement, visibleArea, visibleReadingArea } from './revealAboveKeyboard'
 
 describe('revealDelta', () => {
   const area = { top: 56, bottom: 380 }
@@ -186,5 +186,55 @@ describe('visibleReadingArea and revealElement', () => {
     actionsRect.mockReturnValue({ top: 940, bottom: 984, height: 44 } as DOMRect)
     revealElement(reply, 'auto', [actions, box, label])
     expect(scrollBy).toHaveBeenCalledWith({ top: 120 - (56 + REVEAL_GAP_PX), behavior: 'auto' })
+  })
+})
+
+describe('keepFieldAboveKeyboard', () => {
+  const originalViewport = window.visualViewport
+  const originalScrollBy = window.scrollBy
+  afterEach(() => {
+    vi.useRealTimers()
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: originalViewport })
+    window.scrollBy = originalScrollBy
+    document.body.innerHTML = ''
+  })
+
+  it('brings the furthest extra target that fits with the field above the keyboard, falling back to Send', () => {
+    vi.useFakeTimers()
+    const scrollBy = vi.fn()
+    window.scrollBy = scrollBy as unknown as typeof window.scrollBy
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: { offsetTop: 0, height: 420, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+    })
+
+    const group = document.createElement('div')
+    const field = document.createElement('textarea')
+    const send = document.createElement('button')
+    const reminder = document.createElement('p')
+    group.append(field)
+    document.body.append(group, send, reminder)
+    field.focus()
+
+    // Field (110px) + Send + 3-line reminder (total 224px) fit inside 404px room: clears the reminder.
+    const groupRect = vi.spyOn(group, 'getBoundingClientRect').mockReturnValue({ top: 320, bottom: 430, height: 110 } as DOMRect)
+    const sendRect = vi.spyOn(send, 'getBoundingClientRect').mockReturnValue({ top: 442, bottom: 486, height: 44 } as DOMRect)
+    const reminderRect = vi.spyOn(reminder, 'getBoundingClientRect').mockReturnValue({ top: 494, bottom: 544, height: 50 } as DOMRect)
+
+    let stop = keepFieldAboveKeyboard(field, group, [reminder, send], 'smooth')
+    vi.advanceTimersByTime(REVEAL_DELAY_MS)
+    expect(scrollBy).toHaveBeenCalledWith({ top: 544 - (420 - REVEAL_GAP_PX), behavior: 'smooth' })
+    stop()
+
+    // Taller field (300px): field + reminder (430px) exceed 404px room, but field + Send (360px) fit: falls back to Send.
+    scrollBy.mockClear()
+    groupRect.mockReturnValue({ top: 180, bottom: 480, height: 300 } as DOMRect)
+    sendRect.mockReturnValue({ top: 496, bottom: 540, height: 44 } as DOMRect)
+    reminderRect.mockReturnValue({ top: 548, bottom: 610, height: 62 } as DOMRect)
+
+    stop = keepFieldAboveKeyboard(field, group, [reminder, send], 'auto')
+    vi.advanceTimersByTime(REVEAL_DELAY_MS)
+    expect(scrollBy).toHaveBeenCalledWith({ top: 540 - (420 - REVEAL_GAP_PX), behavior: 'auto' })
+    stop()
   })
 })
