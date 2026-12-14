@@ -759,7 +759,7 @@ a {
   animation: popover-enter 150ms var(--ease-out);
 }
 
-/* Toasts drop in quickly from the top edge. */
+/* Toasts drop in quickly from the top edge; opt-in mobile bottom toasts rise from below lg. */
 @keyframes toast-enter {
   from {
     opacity: 0;
@@ -767,8 +767,23 @@ a {
   }
 }
 
+@keyframes toast-enter-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 .app-toast {
   animation: toast-enter var(--duration-local) var(--ease-out);
+}
+
+.app-toast-above-nav {
+  animation-name: toast-enter-bottom;
+
+  @variant lg {
+    animation-name: toast-enter;
+  }
 }
 
 /* ---------- Motion set (U-6.2, spec §6): accordion, tabs, list insert, page ---------- */

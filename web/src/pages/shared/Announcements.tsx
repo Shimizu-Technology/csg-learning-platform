@@ -329,7 +329,11 @@ function AnnouncementFeed() {
 
   const handleComposerSaved = async (saved: Announcement, outcome: UpdateSaveOutcome) => {
     resetComposer()
-    toast.success(outcome === 'draft' ? 'Draft saved' : outcome === 'scheduled' ? 'Update scheduled' : saved.status === 'published' ? 'Update posted' : 'Saved')
+    if (outcome === 'scheduled') {
+      toast.success('Update scheduled', { mobilePlacement: 'above-nav' })
+    } else {
+      toast.success(outcome === 'draft' ? 'Draft saved' : saved.status === 'published' ? 'Update posted' : 'Saved')
+    }
     // Show the update where it now lives: its status, and a "Sent to" that includes it.
     const current = searchParamsRef.current
     if (current.get('scope') !== 'manage') return
@@ -345,7 +349,7 @@ function AnnouncementFeed() {
     setEditing(false)
     setDetailNotice({ id: saved.id ?? 0, text: outcome === 'posted' ? 'Update posted.' : outcome === 'scheduled' ? 'Schedule saved. Nobody is notified until it posts.' : outcome === 'draft' ? 'Draft saved.' : 'Changes saved. Readers see “Edited”; nobody was notified again.' })
     if (outcome === 'posted') toast.success('Update posted')
-    if (outcome === 'scheduled') toast.success('Update scheduled')
+    if (outcome === 'scheduled') toast.success('Update scheduled', { mobilePlacement: 'above-nav' })
     void loadAnnouncements({ background: true })
   }
 
