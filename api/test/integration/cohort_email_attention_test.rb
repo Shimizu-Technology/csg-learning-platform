@@ -426,6 +426,24 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     refute SchoolAuditEvent.exists?(school_id: @school.id, action: "cohort_email.paused")
   end
 
+  test "attention_items returns the current authoritative school_time_zone after a mid-session school timezone change" do
+    item("required_mail_at_cutoff")
+    call(:get, "email_attention_items")
+    assert_response :ok
+    assert_equal "private, no-store", response.headers["Cache-Control"]
+    assert_equal "UTC", response.parsed_body.fetch("school_time_zone")
+
+    @school.update!(time_zone: "America/Los_Angeles")
+    @other.update!(time_zone: "Asia/Tokyo")
+
+    call(:get, "email_attention_items")
+    assert_response :ok
+    assert_equal "America/Los_Angeles", response.parsed_body.fetch("school_time_zone")
+
+    call(:get, "email_attention_items", cohort: @foreign)
+    assert_response :not_found
+  end
+
   private
 
   def create_cohort(school)

@@ -22,16 +22,16 @@ it('shows the in-progress count and requires review and duplicate-risk confirmat
     can_reapprove: true, can_reconfirm_one_off: false, can_reconfirm_update: false, announcement_id: null, can_resolve_separately: false, can_record_replacement: false,
   }
   const get = vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({
-    data: { actionable: true, paused_at: null, items: [item, scheduleReview] }, error: null,
+    data: { actionable: true, paused_at: null, school_time_zone: 'Pacific/Guam', items: [item, scheduleReview] }, error: null,
   })
   const pause = vi.spyOn(api, 'setCohortEmailPause').mockImplementation(async () => {
     const paused_at = '2027-03-15T09:00:00Z'
-    get.mockResolvedValue({ data: { actionable: true, paused_at, items: [item] }, error: null })
+    get.mockResolvedValue({ data: { actionable: true, paused_at, school_time_zone: 'Pacific/Guam', items: [item] }, error: null })
     return { data: { paused_at, in_flight_count: 2, current_queued_count: 3 }, error: null }
   })
   const resolved = { ...item, resolved_at: '2027-03-15T09:00:00Z', resolution_code: 'replaced_with_one_off' }
   const resolve = vi.spyOn(api, 'resolveCohortEmailAttention').mockImplementation(async () => {
-    get.mockResolvedValue({ data: { actionable: true, paused_at: '2027-03-15T09:00:00Z', items: [resolved] }, error: null })
+    get.mockResolvedValue({ data: { actionable: true, paused_at: '2027-03-15T09:00:00Z', school_time_zone: 'Pacific/Guam', items: [resolved] }, error: null })
     return { data: resolved, error: null }
   })
   const host = document.createElement('div')
@@ -60,7 +60,7 @@ it('shows the in-progress count and requires review and duplicate-risk confirmat
     expect(host.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].checked).toBe(true)
 
     get.mockResolvedValue({
-      data: { actionable: true, paused_at: null, items: [{ ...item, outcome_version: 'new-outcome' }] }, error: null,
+      data: { actionable: true, paused_at: null, school_time_zone: 'Pacific/Guam', items: [{ ...item, outcome_version: 'new-outcome' }] }, error: null,
     })
     await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={2} />))
     expect(button('Confirm resolution')).toBeUndefined()
@@ -88,7 +88,7 @@ it('keeps the committed pause across a stale read and reports an outside resolut
     requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: false, announcement_id: null, can_resolve_separately: true, can_record_replacement: false, outcome_version: 'prior-outcome',
     update_email: null,
   }
-  const unpaused = { actionable: true, paused_at: null, items: [item] }
+  const unpaused = { actionable: true, paused_at: null, school_time_zone: 'Pacific/Guam', items: [item] }
   const paused_at = '2027-03-15T09:00:00Z'
   const paused = { ...unpaused, paused_at }
   let finishStaleRead!: (result: { data: typeof unpaused; error: null }) => void
@@ -137,7 +137,7 @@ it('shows the cutoff in the page’s date-time format with the school zone', asy
     requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: false, announcement_id: null, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'v1',
     update_email: null,
   }
-  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [item] }, error: null })
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, school_time_zone: 'Pacific/Guam', items: [item] }, error: null })
   const host = document.createElement('div')
   const root = createRoot(host)
   try {
@@ -151,6 +151,36 @@ it('shows the cutoff in the page’s date-time format with the school zone', asy
   }
 })
 
+it('formats cutoff using the authoritative attention school_time_zone after a mid-session non-CSG zone change while the viewer session is stale', async () => {
+  configureSchoolTime({ time_zone: 'America/New_York', time_zone_label: 'EDT' })
+  const item: components['schemas']['CohortEmailAttentionItem'] = {
+    id: 111, reason_code: 'required_mail_at_cutoff', cutoff_at: '2027-04-17T18:00:00Z', resolved_at: null, resolution_code: null,
+    delivery_id: 61, prior_state: 'expired', recipient_name: 'Sample Learner', template_name: 'Non-CSG welcome',
+    requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: false, announcement_id: null, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'v1',
+    update_email: null,
+  }
+  vi.spyOn(api, 'getCohortEmailAttention')
+    .mockResolvedValueOnce({ data: { actionable: true, paused_at: null, school_time_zone: 'America/New_York', items: [item] }, error: null })
+    .mockResolvedValueOnce({ data: { actionable: true, paused_at: null, school_time_zone: 'America/Los_Angeles', items: [item] }, error: null })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const cutoffText = () => Array.from(host.querySelectorAll('p')).find((node) => node.textContent?.startsWith('Cutoff'))
+  try {
+    await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={0} />))
+    expect(cutoffText()?.textContent).toBe('Cutoff Apr 17, 2027, 2:00 PM EDT')
+    expect(cutoffText()?.querySelector('time')?.dateTime).toBe('2027-04-17T18:00:00Z')
+
+    // Viewer session remains stale at America/New_York; attention reload carries the updated authoritative zone.
+    await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={1} />))
+    expect(cutoffText()?.textContent).toBe('Cutoff Apr 17, 2027, 11:00 AM PDT')
+    expect(cutoffText()?.querySelector('time')?.dateTime).toBe('2027-04-17T18:00:00Z')
+  } finally {
+    await act(async () => root.unmount())
+    configureSchoolTime({ time_zone: 'Pacific/Guam', time_zone_label: 'ChST' })
+    vi.restoreAllMocks()
+  }
+})
+
 it('routes one-off reassignment alerts to the one-off composer instead of the schedule', async () => {
   const oneOffAlert: components['schemas']['CohortEmailAttentionItem'] = {
     id: 12, reason_code: 'signer_needs_reassignment', cutoff_at: '2027-04-20T05:00:00Z', resolved_at: null, resolution_code: null,
@@ -158,7 +188,7 @@ it('routes one-off reassignment alerts to the one-off composer instead of the sc
     requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: true, can_reconfirm_update: false, announcement_id: null, can_resolve_separately: true, can_record_replacement: false, outcome_version: 'v2',
     update_email: null,
   }
-  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [oneOffAlert] }, error: null })
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, school_time_zone: 'Pacific/Guam', items: [oneOffAlert] }, error: null })
   const host = document.createElement('div')
   const root = createRoot(host)
   try {
@@ -181,7 +211,7 @@ it('routes held Update alerts to the Update editor instead of the schedule or on
     can_resolve_separately: true, can_record_replacement: false, outcome_version: 'v3',
     update_email: { update_id: 42, school_signed: false },
   }
-  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [updateAlert] }, error: null })
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, school_time_zone: 'Pacific/Guam', items: [updateAlert] }, error: null })
   const host = document.createElement('div')
   const root = createRoot(host)
   try {
@@ -211,7 +241,7 @@ it('says an update’s held email is confirmed again from the update, and when t
     { ...base, id: 23, can_reapprove: true, can_reconfirm_update: false, announcement_id: null, update_email: null },
     { ...base, id: 24, can_reconfirm_update: false, resolved_at: '2027-03-15T09:00:00Z', resolution_code: 'reapproved' },
   ]
-  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items }, error: null })
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, school_time_zone: 'Pacific/Guam', items }, error: null })
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -249,7 +279,7 @@ it('explains send window and quiet hours when an update email has no eligible ti
     { ...base, id: 32, announcement_id: 43, update_email: { update_id: 43, school_signed: false, no_eligible_tick: false } },
     { ...base, id: 33, can_reconfirm_update: false, announcement_id: null, resolved_at: '2027-03-15T09:00:00Z', resolution_code: 'reapproved' },
   ]
-  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items }, error: null })
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, school_time_zone: 'Pacific/Guam', items }, error: null })
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
