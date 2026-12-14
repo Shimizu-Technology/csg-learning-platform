@@ -410,6 +410,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const noticeRef = useRef<HTMLParagraphElement | null>(null)
   const labelRef = useRef<HTMLLabelElement | null>(null)
   const actionsRef = useRef<HTMLDivElement | null>(null)
+  const reminderRef = useRef<HTMLParagraphElement | null>(null)
   const limitRef = useRef<HTMLDivElement | null>(null)
   const askLeonRef = useRef<HTMLElement | null>(null)
   // The fixed text of a new worrying answer, for screen readers, whether it
@@ -488,8 +489,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     if (!primary) return
     const ask = askLeonRef.current?.dataset.studyHelperAskLeon === 'prominent' ? askLeonRef.current : null
     const extras = revealReply.target === 'reply'
-      ? [ask, actionsRef.current, boxRef.current, labelRef.current, limitRef.current]
-      : [ask, actionsRef.current, boxRef.current, labelRef.current]
+      ? [ask, reminderRef.current, actionsRef.current, boxRef.current, labelRef.current, limitRef.current]
+      : [ask, reminderRef.current, actionsRef.current, boxRef.current, labelRef.current]
     revealElement(primary, prefersReducedMotion() ? 'auto' : 'smooth', extras)
   }, [revealReply])
 
@@ -745,7 +746,9 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     const behavior = prefersReducedMotion() ? 'auto' : 'smooth'
     const group = box.closest<HTMLElement>('[data-study-helper-field]')
     if (group && window.matchMedia?.(PHONE_LAYOUT_QUERY).matches) {
-      stopKeepInView.current = keepFieldAboveKeyboard(box, group, box.form?.querySelector<HTMLElement>('button[type="submit"]') ?? null, behavior)
+      const submit = box.form?.querySelector<HTMLElement>('button[type="submit"]') ?? null
+      const reminder = box.form?.contains(reminderRef.current) ? reminderRef.current : null
+      stopKeepInView.current = keepFieldAboveKeyboard(box, group, [reminder, submit], behavior)
       return
     }
     const timer = window.setTimeout(() => box.scrollIntoView?.({ block: 'center', behavior }), 300)
@@ -1030,7 +1033,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           )}
           <Button type="submit" className="ml-auto" disabled={sending || !draft.trim()}><Send className="h-4 w-4" aria-hidden="true" />Send</Button>
         </div>
-        <p className="mt-2 text-xs leading-5 text-ink-muted">{panel.disclosure.reminder}</p>
+        <p ref={reminderRef} data-study-helper-reminder className="mt-2 text-xs leading-5 text-ink-muted">{panel.disclosure.reminder}</p>
       </form>
       {ask?.route === 'help_request' ? (
         <StudyHelperAskLeon

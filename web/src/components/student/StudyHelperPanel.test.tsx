@@ -1081,6 +1081,36 @@ it('scrolls newly arrived worrying and ordinary replies clear of a sticky lesson
       await type('Very long reply')
       await submit()
       expect(scrollBy).toHaveBeenLastCalledWith({ top: 120 - (56 + 8), behavior: 'auto' })
+
+      // When the 3-line reminder under Send fits with the reply, scrolls far enough to clear the reminder above the sticky bar;
+      // when reply + reminder exceed the 634px reading room, falls back to clearing Send (actions row).
+      let reminderBounds = rect(920, 980)
+      const reminderSpy = vi.spyOn(HTMLParagraphElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLParagraphElement) {
+        if (this.hasAttribute('data-study-helper-reminder')) return reminderBounds
+        return rect(0, 0)
+      })
+      try {
+        scrollBy.mockClear()
+        rectSpy.mockReturnValue(rect(536, 698))
+        labelSpy.mockReturnValue(rect(713, 732))
+        boxSpy.mockReturnValue(rect(742, 836))
+        actionsBounds = rect(868, 912)
+        reminderBounds = rect(920, 980)
+        mocks.send.mockResolvedValueOnce(completed('c4', [student, { ...reply, id: 15 }]))
+        await type('Short reply with reminder')
+        await submit()
+        expect(scrollBy).toHaveBeenLastCalledWith({ top: 980 - (706 - 8), behavior: 'auto' })
+
+        // Reply + reminder (980 - 300 = 680 > 634) does not fit, but reply + actions (912 - 300 = 612 <= 634) fits: falls back to Send.
+        scrollBy.mockClear()
+        rectSpy.mockReturnValue(rect(300, 698))
+        mocks.send.mockResolvedValueOnce(completed('c5', [student, { ...reply, id: 16 }]))
+        await type('Medium reply where reminder overflows')
+        await submit()
+        expect(scrollBy).toHaveBeenLastCalledWith({ top: 912 - (706 - 8), behavior: 'auto' })
+      } finally {
+        reminderSpy.mockRestore()
+      }
     } finally {
       header.remove()
       labelSpy.mockRestore()
