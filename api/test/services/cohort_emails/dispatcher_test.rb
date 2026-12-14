@@ -444,6 +444,97 @@ module CohortEmails
       assert_equal 0, charges
     end
 
+    test "suppression discovered after signer recovery access expires settles privately" do
+      Enrollment.find_by!(cohort: @cohort, user_id: @delivery.recipient_user_id).update!(access_expires_at: @now + 1.second)
+      @delivery.update!(dispatch_timing: @delivery.dispatch_timing.merge("signer_invalidated" => true))
+      handled = Set.new
+      SchoolMailDelivery.stub(:suppressed_for_cohort_email?, ->(*) { @now += 2.seconds; true }) do
+        assert_empty run_pass(handled_ids: handled)
+      end
+
+      assert_equal [ "skipped", "not_eligible_for_email", nil, 0 ],
+        @delivery.reload.values_at(:state, :reason_code, :queue_lease_token, :attempt_number)
+      assert_equal true, @delivery.dispatch_timing["signer_review_ineligible"]
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery: @delivery)
+      assert_equal Set[@delivery.id], handled
+      assert_equal 0, charges
+    end
+
+    test "over-budget denial after signer recovery cutoff expires preserves the school hold and settles privately" do
+      ENV["SCHOOL_SEND_BUDGETS"] = { @school.slug => { "email" => 1 } }.to_json
+      DeliveryCounter.increment!(SendBudget.key_for(@school.id, "email"), window: SendBudget::WINDOW, now: @now)
+      Enrollment.find_by!(cohort: @cohort, user_id: @delivery.recipient_user_id).update!(access_expires_at: @now + 1.second)
+      @delivery.update!(resolved_cutoff_at: @now + 1.second,
+        dispatch_timing: @delivery.dispatch_timing.merge("signer_invalidated" => true))
+      actual = SendBudget.method(:consume)
+      handled = Set.new
+      SendBudget.stub(:consume, ->(*args, **kwargs) {
+        actual.call(*args, **kwargs).tap do |decision|
+          refute decision.allowed?
+          @now += 2.seconds
+        end
+      }) { assert_empty run_pass(handled_ids: handled) }
+
+      assert_equal [ "skipped", "not_eligible_for_email", nil, 0 ],
+        @delivery.reload.values_at(:state, :reason_code, :queue_lease_token, :attempt_number)
+      assert_equal true, @delivery.dispatch_timing["signer_review_ineligible"]
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery: @delivery)
+      assert_equal Set[@delivery.id], handled
+      assert_equal "email_budget", SchoolSendHold.active_for(@school.id).reason
+      assert_equal 1, charges
+    end
+
+    test "hold arriving after an allowed budget read rolls back its charge when signer recovery access expires" do
+      Enrollment.find_by!(cohort: @cohort, user_id: @delivery.recipient_user_id).update!(access_expires_at: @now + 1.second)
+      @delivery.update!(dispatch_timing: @delivery.dispatch_timing.merge("signer_invalidated" => true))
+      actual = SendBudget.method(:consume)
+      handled = Set.new
+      SendBudget.stub(:consume, ->(*args, **kwargs) {
+        actual.call(*args, **kwargs).tap do |decision|
+          assert decision.allowed?
+          assert on_second_connection { SchoolSendHold.trip!(@school.id, "email_budget", {}) }
+          @now += 2.seconds
+        end
+      }) { assert_empty run_pass(handled_ids: handled) }
+
+      assert_equal [ "skipped", "not_eligible_for_email", nil, 0 ],
+        @delivery.reload.values_at(:state, :reason_code, :queue_lease_token, :attempt_number)
+      assert_equal true, @delivery.dispatch_timing["signer_review_ineligible"]
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery: @delivery)
+      assert_equal Set[@delivery.id], handled
+      assert_equal "email_budget", SchoolSendHold.active_for(@school.id).reason
+      assert_equal 0, charges
+    end
+
+    test "an invitation that expires during admission rolls back the charge and settles signer review privately" do
+      @cohort.update!(start_date: @now.to_date + 1)
+      pre_start = create_occurrence("pending-expiry-admit", target_date: @now.to_date,
+        "audience" => { "staff" => false, "students" => true, "include_pending_students" => true })
+      @delivery.update!(state: "skipped")
+      pending, member = plan(pre_start, 2)
+      sent_at = @now - User::INVITE_LINK_LIFETIME + 1.second
+      member.update_columns(state: "pending", updated_at: sent_at, invitation_sent_at: sent_at)
+      pending.update!(dispatch_timing: pending.dispatch_timing.merge("signer_invalidated" => true))
+
+      actual = SendBudget.method(:consume)
+      admissions = 0
+      crossing_expiry = lambda do |*args, **kwargs|
+        actual.call(*args, **kwargs).tap do |decision|
+          assert decision.allowed?
+          admissions += 1
+          @now += 2.seconds
+        end
+      end
+      SendBudget.stub(:consume, crossing_expiry) { assert_empty run_pass }
+
+      assert_equal 1, admissions
+      assert_equal [ "skipped", "not_eligible_for_email", nil, 0 ],
+        pending.reload.values_at(:state, :reason_code, :queue_lease_token, :attempt_number)
+      assert_equal true, pending.dispatch_timing["signer_review_ineligible"]
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery: pending)
+      assert_equal 0, charges
+    end
+
     [ :cutoff, :window ].each do |gate|
       test "closing #{gate} after the budget callback discards the registered charge" do
         @delivery.update!(resolved_cutoff_at: @now + 1.second) if gate == :cutoff

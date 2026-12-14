@@ -490,6 +490,31 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
     assert service(@f.instructor).preview[:already_copied]
   end
 
+  test "a recipient lock retry recomputes ownership of learner rows without enrollments" do
+    original_block_id = @f.rows.fetch(:legacy_progresses).sole.content_block_id
+    enrollment = @f.cohort.enrollments.find_by!(user: @f.classmate)
+    copier = service(@f.instructor)
+    copy_once = copier.method(:copy_once!)
+    attempts = 0
+    attempt = lambda do |**options|
+      attempts += 1
+      enrollment.update_columns(cohort_id: @f.other_cohort.id) if attempts == 2
+      copy_once.call(**options)
+    end
+    CurriculumCopyForCohort.stage_hook = lambda do |stage|
+      if stage == :learner_data && attempts == 1
+        raise CohortEmails::ScheduleApprover::MissingRecipientLocks.new([ @f.classmate.id ])
+      end
+    end
+
+    copier.stub(:copy_once!, attempt) { copier.copy! }
+
+    assert_equal 2, attempts
+    assert_equal @f.other_cohort.id, enrollment.reload.cohort_id
+    assert_equal original_block_id, @f.rows.fetch(:legacy_progresses).sole.reload.content_block_id
+    refute_equal @f.curriculum.id, @f.cohort.reload.curriculum_id
+  end
+
   CurriculumCopyForCohort::STAGES.each do |stage|
     test "a failure after the #{stage} stage rolls everything back, and a retry then copies" do
       before = everything

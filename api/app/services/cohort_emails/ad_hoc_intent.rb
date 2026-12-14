@@ -71,6 +71,143 @@ module CohortEmails
       scope.where(template_key: TEMPLATE_KEY, source_kind: SOURCE_KINDS, schedule_revision_id: nil)
     end
 
+    def signer_review_summary?(item, occurrence = item.occurrence)
+      item.recipient_delivery_id.nil? && item.reason_code == REVIEW &&
+        occurrence.present? && occurrence?(occurrence)
+    end
+
+    def signer_reconfirm_recipient_ids(school_id:, occurrence_id:)
+      return [] unless occurrence_id
+
+      CohortEmailRecipientDelivery.uncached do
+        CohortEmailRecipientDelivery.where(
+          school_id:,
+          occurrence_id:,
+          scrubbed: false,
+          state: OneOffEmail::REPLANNABLE,
+          first_attempted_at: nil,
+          attempt_number: 0,
+          ever_ambiguous: false
+        ).where(DeletionHandler::UNATTEMPTED_SIGNER_REVIEW_SQL, DeletionHandler::REVIEW)
+          .where.not(recipient_user_id: nil)
+          .distinct.pluck(:recipient_user_id)
+      end
+    end
+
+    def reconfirm_signer_ineligible(delivery:, occurrence:, cohort:, users:, memberships:, now:)
+      return unless DeletionHandler.unattempted_signer_tracked?(delivery)
+
+      recipient_id = delivery.recipient_user_id
+      user = users.is_a?(Hash) ? users[recipient_id] : users.find { |record| record.id == recipient_id }
+      membership = memberships.is_a?(Hash) ? memberships[recipient_id] : memberships.find { |record| record.user_id == recipient_id }
+      DeletionHandler.recipient_ineligible?(delivery:, occurrence:, cohort:, user:, membership:, now:)
+    end
+
+    def preserve_reconfirm_timing(delivery, raw_timing, fenced_ineligible:)
+      preserved = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
+      return preserved if fenced_ineligible.nil?
+
+      fenced_ineligible ? preserved.merge("signer_review_ineligible" => true) : preserved.except("signer_review_ineligible")
+    end
+
+    def has_actionable_signer_review_work?(school_id, occurrence_id, exclude_private: false)
+      scope = CohortEmailRecipientDelivery.where(
+        school_id:,
+        occurrence_id:,
+        scrubbed: false,
+        state: OneOffEmail::REPLANNABLE,
+        first_attempted_at: nil,
+        attempt_number: 0,
+        ever_ambiguous: false
+      )
+      scope = scope.where.not(id: AttentionManager.hidden_deliveries(school_id).select(:id)) if exclude_private
+      scope.exists?
+    end
+
+    # Locks the delivery's matching open attention items and (when ad-hoc) the
+    # occurrence's open signer review summary in one ascending id query (L12),
+    # preventing lock-order inversions when the summary id is lower than a
+    # delivery alert id while serializing concurrent expiries.
+    def resolve_delivery_attention_and_summary!(delivery, now, resolution: "no_longer_applicable", reasons: nil, lock_timeout_ms: nil)
+      occurrence = delivery.occurrence
+      scope = CohortEmailAttentionItem.open.where(
+        school_id: delivery.school_id,
+        cohort_id: occurrence.cohort_id,
+        recipient_delivery_id: delivery.id
+      )
+      scope = scope.where(reason_code: reasons) if reasons
+
+      if occurrence && occurrence?(occurrence)
+        summary_scope = CohortEmailAttentionItem.open.where(
+          school_id: occurrence.school_id,
+          cohort_id: occurrence.cohort_id,
+          occurrence_id: occurrence.id,
+          recipient_delivery_id: nil,
+          dedupe_key: "#{REVIEW}:occurrence:#{occurrence.id}"
+        )
+        scope = scope.or(summary_scope)
+      end
+
+      items = with_local_lock_budget(lock_timeout_ms) do
+        scope.order(:id).lock("FOR NO KEY UPDATE").to_a
+      end
+      summary = nil
+      items.each do |item|
+        if item.recipient_delivery_id.nil?
+          summary = item
+        else
+          item.update!(resolved_at: now, resolution_code: resolution)
+        end
+      end
+
+      if summary && !has_actionable_signer_review_work?(occurrence.school_id, occurrence.id, exclude_private: true)
+        summary.update!(resolved_at: now, resolution_code: "no_longer_applicable")
+      end
+    end
+
+    # Closes an ad-hoc occurrence-level signer review summary at L12 when no
+    # other L12 attention items are locked in the transaction.
+    def close_exhausted_signer_summary!(occurrence, now, lock_timeout_ms: nil)
+      return unless occurrence && occurrence?(occurrence)
+
+      summary = with_local_lock_budget(lock_timeout_ms) do
+        CohortEmailAttentionItem.open.where(
+          school_id: occurrence.school_id,
+          cohort_id: occurrence.cohort_id,
+          occurrence_id: occurrence.id,
+          recipient_delivery_id: nil,
+          dedupe_key: "#{REVIEW}:occurrence:#{occurrence.id}"
+        ).lock("FOR NO KEY UPDATE").first
+      end
+      return unless summary
+
+      return if has_actionable_signer_review_work?(occurrence.school_id, occurrence.id, exclude_private: true)
+
+      summary.update!(resolved_at: now, resolution_code: "no_longer_applicable")
+    end
+
+    # Bounds the total lock wait of a multi-row SELECT ... FOR NO KEY UPDATE
+    # within the remaining pass budget using transaction-local statement_timeout
+    # alongside lock_timeout (since lock_timeout applies per row lock wait).
+    def with_local_lock_budget(lock_timeout_ms)
+      return yield if lock_timeout_ms.nil?
+
+      ms = lock_timeout_ms.to_i
+      raise ActiveRecord::LockWaitTimeout, "Attention lock budget exhausted" unless ms.positive?
+
+      connection = CohortEmailAttentionItem.connection
+      previous_statement_timeout = connection.select_value("SELECT current_setting('statement_timeout')")
+      connection.execute("SET LOCAL lock_timeout = '#{ms}ms'")
+      connection.execute("SET LOCAL statement_timeout = '#{ms}ms'")
+      begin
+        result = yield
+        connection.execute("SET LOCAL statement_timeout = #{connection.quote(previous_statement_timeout)}")
+        result
+      rescue ActiveRecord::QueryCanceled => error
+        raise ActiveRecord::LockWaitTimeout, error.message
+      end
+    end
+
     # The confirmed copy as a template Preview can render. Never saved.
     def template_for(snapshot)
       CohortEmailTemplateVersion.new(template_key: TEMPLATE_KEY, name: snapshot["subject"].to_s.truncate(120),

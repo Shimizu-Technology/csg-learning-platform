@@ -251,13 +251,18 @@ class CurriculumCopyForCohort
   end
 
   def copy!
+    extra_recipient_ids = []
     attempts = 0
     begin
       attempts += 1
-      copy_once!
+      copy_once!(extra_recipient_ids:)
     rescue MediaChanged
       retry if attempts < MAX_ATTEMPTS
       raise Blocked.new("media_changed", "Videos in this curriculum kept changing while it was being copied. Try again.")
+    rescue CohortEmails::ScheduleApprover::MissingRecipientLocks => error
+      extra_recipient_ids |= error.user_ids
+      retry if attempts < MAX_ATTEMPTS
+      raise Blocked.new("busy", BUSY_MESSAGE)
     rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked => error
       Rails.logger.warn("[CurriculumCopy] busy cohort_id=#{@cohort.id} #{error.class}: #{error.message.lines.first&.strip}")
       raise Blocked.new("busy", BUSY_MESSAGE)
@@ -279,12 +284,12 @@ class CurriculumCopyForCohort
 
   # --- The copy ---------------------------------------------------------------
 
-  def copy_once!
+  def copy_once!(extra_recipient_ids: [])
     ApplicationRecord.transaction do
       @now = Time.current
       set_timeouts!
       verified = verify_video_keys!
-      lock!
+      lock!(extra_recipient_ids:)
       cohort = @locked_cohort
       if (existing = existing_copy(cohort))
         return Result.new(copy: existing, already_copied: true, counts: existing.counts, lesson_ids: existing_lesson_ids(existing))
@@ -390,7 +395,7 @@ class CurriculumCopyForCohort
     end
   end
 
-  def lock!
+  def lock!(extra_recipient_ids: [])
     raise Blocked.new("source_missing", "Choose the curriculum this cohort uses.") unless @source_id
     raise SchoolContext::Denied if @scoped && !@context
 
@@ -399,12 +404,34 @@ class CurriculumCopyForCohort
       raise ActiveRecord::RecordNotFound.new("Couldn't find Curriculum with 'id'=#{@source_id}", "Curriculum", "id", @source_id)
     end
     @source = curriculum_scope.find(locked_source_id)
+    @locked_signer_review_recipients = if @scoped && @cohort.school_id && CohortEmailRecipientDelivery.table_exists?
+      recipient_ids = CohortEmails::CohortLifecycleHandler.signer_review_recipient_ids(
+        school_id: @cohort.school_id,
+        cohort_ids: [ @cohort.id ]
+      )
+      target_ids = (recipient_ids + Array(extra_recipient_ids)).compact.map(&:to_i).uniq
+      if target_ids.any?
+        # Lock L4 (users) -> L5 (memberships) in ascending ID order including @user
+        # before LessonEditAccess locks @user's membership and before Cohort (L6).
+        all_ids = (target_ids + [ @user.id ]).compact.map(&:to_i).uniq
+        users = User.where(id: all_ids).order(:id).lock("FOR SHARE").index_by(&:id)
+        memberships = SchoolMembership.where(school_id: @cohort.school_id, user_id: all_ids).order(:id).lock("FOR SHARE").index_by(&:user_id)
+        {
+          locked_users: users.slice(*target_ids),
+          locked_memberships: memberships.slice(*target_ids),
+          locked_user_ids: target_ids.to_set
+        }
+      else
+        { locked_users: {}, locked_memberships: {}, locked_user_ids: Set.new }
+      end
+    end
     @access = LessonEditAccess.for(@user, @source, lock: true, context: @context)
     # Lock order steps 3-5 (see the top of this file). Lock every enrollment
     # on the cohort regardless of ownership tag so partially tagged cohorts are
     # caught under the lock instead of stranding untagged learner work.
     @locked_cohort = cohort_scope.lock("FOR NO KEY UPDATE").find(@cohort.id)
     @enrollment_ids = Enrollment.where(cohort_id: @locked_cohort.id).order(:id).lock("FOR NO KEY UPDATE").pluck(:id)
+    @legacy_user_ids = nil
     @module_ids = module_scope.where(curriculum_id: @source_id).order(:id).lock("FOR SHARE").pluck(:id)
     @lesson_ids = lesson_scope.where(module_id: @module_ids).order(:id).lock("FOR SHARE").pluck(:id)
     @block_ids = content_block_scope.where(lesson_id: @lesson_ids).order(:id).lock("FOR SHARE").pluck(:id)
@@ -851,7 +878,7 @@ class CurriculumCopyForCohort
       end
 
       if affected_occurrence_ids.any?
-        CohortEmails::CohortLifecycleHandler.new(cohort, now: @now).review! do |occurrence|
+        CohortEmails::CohortLifecycleHandler.new(cohort, now: @now, **(@locked_signer_review_recipients || {})).review! do |occurrence|
           affected_occurrence_ids.include?(occurrence.id)
         end
       end

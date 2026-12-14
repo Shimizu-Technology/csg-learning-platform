@@ -5,7 +5,8 @@ module CohortEmails
     # School → Cohort transaction. Direct callers may still pass `changed_module_ids:`
     # to invalidate both boundaries. An exception rolls back both the teaching
     # changes and the mail review transitions.
-    def self.call(cohort:, changed_module_ids: [], changed_module_boundaries: nil, school: nil, setting: nil, context: SchoolContext.current, now: Time.current)
+    def self.call(cohort:, changed_module_ids: [], changed_module_boundaries: nil, school: nil, setting: nil, context: SchoolContext.current, now: Time.current,
+      locked_users: nil, locked_memberships: nil, locked_user_ids: nil)
       return if changed_module_boundaries.nil? ? changed_module_ids.empty? : changed_module_boundaries.empty?
       return unless CohortEmailConfiguration.table_exists? && CohortEmailOccurrence.table_exists?
 
@@ -29,7 +30,7 @@ module CohortEmails
         now: now
       )
 
-      CohortLifecycleHandler.new(cohort, now:).review! do |occurrence|
+      CohortLifecycleHandler.new(cohort, now:, locked_users:, locked_memberships:, locked_user_ids:).review! do |occurrence|
         snapshot_affected?(occurrence.message_snapshot, occurrence.template_version, inputs, affected)
       end
 

@@ -37,9 +37,14 @@ module CohortEmails
       candidate_scope(@clock.call).limit(max_items).count
     end
 
+    def self.signer_review_ineligible_hidden?(delivery)
+      delivery.dispatch_timing.is_a?(Hash) && delivery.dispatch_timing["signer_review_ineligible"] == true
+    end
+
     def self.private_skip?(delivery)
       delivery && (delivery.scrubbed? || delivery.recipient_user_id.nil? || delivery.state == "skipped" ||
         delivery.reason_code == "not_eligible_for_email" ||
+        signer_review_ineligible_hidden?(delivery) ||
         DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: delivery.recipient_user_id))
     end
 
@@ -49,10 +54,20 @@ module CohortEmails
 
     def self.visible_in_school(school_id)
       scope = CohortEmailAttentionItem.where(school_id:)
-      hidden_deliveries = private_deliveries(school_id).select(:id)
+      hidden_delivery_ids = hidden_deliveries(school_id).select(:id)
       hidden_occurrences = private_only_occurrences(school_id).select(:id)
-      visible = scope.where(recipient_delivery_id: nil).or(scope.where.not(recipient_delivery_id: hidden_deliveries))
+      visible = scope.where(recipient_delivery_id: nil).or(scope.where.not(recipient_delivery_id: hidden_delivery_ids))
       visible.where(occurrence_id: nil).or(visible.where.not(occurrence_id: hidden_occurrences))
+    end
+
+    # Deliveries whose named attention items (open or resolved history) must be
+    # hidden from admins, including recoverable nonterminal signer-review rows
+    # whose recipient is currently ineligible.
+    def self.hidden_deliveries(school_id)
+      private_deliveries(school_id).or(
+        CohortEmailRecipientDelivery.where(school_id:)
+          .where("cohort_email_recipient_deliveries.dispatch_timing ->> 'signer_review_ineligible' = 'true'")
+      )
     end
 
     def self.private_deliveries(school_id)
@@ -155,6 +170,9 @@ module CohortEmails
             d.dispatch_timing AS delivery_dispatch_timing,
             o.expires_at AS occurrence_expires_at,
             o.scheduled_at AS occurrence_scheduled_at,
+            o.template_key AS occurrence_template_key,
+            o.source_kind AS occurrence_source_kind,
+            o.schedule_revision_id AS occurrence_schedule_revision_id,
             CASE WHEN d.recipient_user_id IS NOT NULL THEN EXISTS (
               SELECT 1 FROM data_deletion_requests ddr
               WHERE ddr.status IN (:excluded_statuses) AND ddr.user_id = d.recipient_user_id
@@ -176,7 +194,10 @@ module CohortEmails
 
         now = @clock.call
         if private_delivery_row?(item) ||
-            (!has_delivery && item.occurrence_id && self.class.private_only_occurrences(item.school_id).exists?(item.occurrence_id))
+            (!has_delivery && item.occurrence_id && (
+              self.class.private_only_occurrences(item.school_id).exists?(item.occurrence_id) ||
+              exhausted_ad_hoc_signer_summary?(item)
+            ))
           item.update!(resolved_at: now, resolution_code: "no_longer_applicable")
           next 0
         end
@@ -201,11 +222,23 @@ module CohortEmails
       return false unless item[:delivery_id].present?
 
       cast = ActiveModel::Type::Boolean.new
+      timing = item[:delivery_dispatch_timing]
+      timing = JSON.parse(timing) if timing.is_a?(String)
       cast.cast(item[:delivery_scrubbed]) ||
         item[:delivery_recipient_user_id].nil? ||
         item[:delivery_state] == "skipped" ||
         item[:delivery_reason_code] == "not_eligible_for_email" ||
+        (timing.is_a?(Hash) && timing["signer_review_ineligible"] == true) ||
         cast.cast(item[:delivery_recipient_excluded])
+    end
+
+    def exhausted_ad_hoc_signer_summary?(item)
+      return false unless item.reason_code == AdHocIntent::REVIEW &&
+        item[:occurrence_template_key] == AdHocIntent::TEMPLATE_KEY &&
+        AdHocIntent::SOURCE_KINDS.include?(item[:occurrence_source_kind]) &&
+        item[:occurrence_schedule_revision_id].nil?
+
+      !AdHocIntent.has_actionable_signer_review_work?(item.school_id, item.occurrence_id, exclude_private: true)
     end
 
     def due_stages_from_row(item, now)

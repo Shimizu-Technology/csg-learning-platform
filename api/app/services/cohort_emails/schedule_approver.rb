@@ -1,5 +1,7 @@
 module CohortEmails
   class ScheduleApprover
+    MAX_LOCK_RETRIES = 3
+
     class Conflict < StandardError
       attr_reader :code
 
@@ -11,12 +13,21 @@ module CohortEmails
 
     class Unavailable < Conflict; end
 
+    class MissingRecipientLocks < StandardError
+      attr_reader :user_ids
+
+      def initialize(user_ids)
+        @user_ids = Array(user_ids).compact.uniq
+        super("Missing L4/L5 recipient locks")
+      end
+    end
+
     def initialize(cohort_id, actor:, context:)
       @cohort_id, @actor, @context = cohort_id, actor, context
     end
 
     def approve!(fingerprint:, activation_version:, acknowledge:)
-      with_locked_timeline(fingerprint, activation_version) do |timeline|
+      with_locked_timeline(fingerprint, activation_version, reconciling: true) do |timeline, locked_users, locked_memberships, locked_user_ids|
         if timeline.errors.any?
           raise Unavailable.new("schedule_invalid", timeline.errors.map { |error| error[:message] }.uniq.join(" "))
         end
@@ -30,7 +41,7 @@ module CohortEmails
         if timeline.configuration.new_record? || timeline.configuration.sequence_overrides != timeline.sequence
           timeline.pin!(timeline.sequence)
         end
-        save_revision!(timeline, acknowledge: acknowledge == true)
+        save_revision!(timeline, acknowledge: acknowledge == true, locked_users:, locked_memberships:, locked_user_ids:)
       end
     end
 
@@ -44,44 +55,75 @@ module CohortEmails
 
     private
 
-    def with_locked_timeline(fingerprint, activation_version)
-      School.transaction do
-        school = School.lock("FOR NO KEY UPDATE").find(@context.school_id)
-        setting = SchoolSetting.for_context(@context)
-        setting&.lock!("FOR SHARE")
-        require_activation!(school, setting, activation_version)
+    def with_locked_timeline(fingerprint, activation_version, reconciling: false)
+      extra_recipient_ids = []
+      attempts = 0
+      loop do
+        attempts += 1
+        begin
+          return School.transaction do
+            school = School.lock("FOR NO KEY UPDATE").find(@context.school_id)
+            setting = SchoolSetting.for_context(@context)
+            setting&.lock!("FOR SHARE")
+            require_activation!(school, setting, activation_version)
 
-        cohorts = @context.cohorts
-        cohort = cohorts.find(@cohort_id)
-        assignments = SignerResolver.assignments_for(cohort)
-        signer_ids = assignments.pluck(:staff_user_id)
-        actor_ids = (signer_ids + [ @actor.id ]).uniq
-        User.where(id: actor_ids).order(:id).lock("FOR SHARE").load
-        memberships = @context.memberships.where(user_id: actor_ids).order(:id).lock("FOR SHARE").to_a
-        actor_membership = memberships.find { |member| member.user_id == @actor.id && member.id == @context.membership_id }
-        # Under the actor's users row lock, which account deletion completion takes first.
-        unless actor_membership&.active? && actor_membership.admin? && User.not_archived.exists?(@actor.id) &&
-            !DataDeletionRequest.status_completed.exists?(user_id: @actor.id)
-          raise SchoolContext::Denied
+            cohorts = @context.cohorts
+            cohort = cohorts.find(@cohort_id)
+            assignments = SignerResolver.assignments_for(cohort)
+            signer_ids = assignments.pluck(:staff_user_id)
+            review_recipient_ids = reconciling ? signer_review_recipient_ids(cohort) : []
+            locked_user_ids = (signer_ids + [ @actor.id ] + review_recipient_ids + extra_recipient_ids).compact.uniq
+            users = User.where(id: locked_user_ids).order(:id).lock("FOR SHARE").to_a
+            memberships = @context.memberships.where(user_id: locked_user_ids).order(:id).lock("FOR SHARE").to_a
+            actor_membership = memberships.find { |member| member.user_id == @actor.id && member.id == @context.membership_id }
+            # Under the actor's users row lock, which account deletion completion takes first.
+            unless actor_membership&.active? && actor_membership.admin? && users.any? { |user| user.id == @actor.id && user.archived_at.nil? } &&
+                !DataDeletionRequest.status_completed.exists?(user_id: @actor.id)
+              raise SchoolContext::Denied
+            end
+
+            cohort.lock!("FOR NO KEY UPDATE")
+            @context.scope(CohortEmailDispatchControl).where(cohort_id: cohort.id).lock("FOR SHARE").load
+            @context.scope(CohortEmailConfiguration).where(cohort_id: cohort.id).lock("FOR NO KEY UPDATE").load
+            current_signer_ids = assignments.order(:id).lock("FOR SHARE").pluck(:staff_user_id)
+            if (current_signer_ids - signer_ids).any?
+              raise Conflict.new("draft_changed", "The schedule changed. Review the current timeline before continuing.")
+            end
+
+            timeline = TimelineBuilder.new(cohort, school:, setting:, context: @context, admin: true)
+            unless fingerprint.is_a?(String) && ActiveSupport::SecurityUtils.secure_compare(fingerprint, timeline.fingerprint)
+              raise Conflict.new("draft_changed", "The schedule changed. Review the current timeline before continuing.")
+            end
+
+            yield timeline, users.index_by(&:id), memberships.index_by(&:user_id), locked_user_ids.to_set
+            # Build from the committed values within this same lock order.
+            TimelineBuilder.new(cohort, school:, setting:, context: @context, admin: true).call
+          end
+        rescue MissingRecipientLocks => error
+          raise Conflict.new("draft_changed", "The schedule changed. Review the current timeline before continuing.") if attempts >= MAX_LOCK_RETRIES
+
+          extra_recipient_ids |= error.user_ids
         end
-
-        cohort.lock!("FOR NO KEY UPDATE")
-        @context.scope(CohortEmailDispatchControl).where(cohort_id: cohort.id).lock("FOR SHARE").load
-        @context.scope(CohortEmailConfiguration).where(cohort_id: cohort.id).lock("FOR NO KEY UPDATE").load
-        current_signer_ids = assignments.order(:id).lock("FOR SHARE").pluck(:staff_user_id)
-        if (current_signer_ids - signer_ids).any?
-          raise Conflict.new("draft_changed", "The schedule changed. Review the current timeline before continuing.")
-        end
-
-        timeline = TimelineBuilder.new(cohort, school:, setting:, context: @context, admin: true)
-        unless fingerprint.is_a?(String) && ActiveSupport::SecurityUtils.secure_compare(fingerprint, timeline.fingerprint)
-          raise Conflict.new("draft_changed", "The schedule changed. Review the current timeline before continuing.")
-        end
-
-        yield timeline
-        # Build from the committed values within this same lock order.
-        TimelineBuilder.new(cohort, school:, setting:, context: @context, admin: true).call
       end
+    end
+
+    def signer_review_recipient_ids(cohort)
+      return [] unless CohortEmailScheduleRevision.where(school_id: cohort.school_id, cohort_id: cohort.id).exists?
+
+      occ_ids = DueWorkSelector.scheduled_occurrences(
+        CohortEmailOccurrence.where(school_id: cohort.school_id, cohort_id: cohort.id)
+      ).where(state: ScheduleReconciler::OPEN_OCCURRENCES + %w[cancelled completed expired]).select(:id)
+      CohortEmailRecipientDelivery.where(
+        school_id: cohort.school_id,
+        occurrence_id: occ_ids,
+        scrubbed: false,
+        state: ScheduleReconciler::PENDING_DELIVERIES + %w[cancelled],
+        first_attempted_at: nil,
+        attempt_number: 0,
+        ever_ambiguous: false
+      ).where(DeletionHandler::UNATTEMPTED_SIGNER_REVIEW_SQL, DeletionHandler::REVIEW)
+        .where.not(recipient_user_id: nil)
+        .distinct.pluck(:recipient_user_id)
     end
 
     def require_activation!(school, setting, version)
@@ -93,7 +135,7 @@ module CohortEmails
       end
     end
 
-    def save_revision!(timeline, acknowledge:)
+    def save_revision!(timeline, acknowledge:, locked_users: nil, locked_memberships: nil, locked_user_ids: nil)
       revisions = timeline.revision_scope
       latest = timeline.latest_revision
       epoch = latest if latest&.activation_version == timeline.activation_version
@@ -110,7 +152,7 @@ module CohortEmails
         approval_seq: next_seq, epoch_first_approval_seq: epoch&.epoch_first_approval_seq || next_seq,
         schedule_snapshot: { entries: entries, date_shift_warnings_acknowledged: acknowledge && timeline.timing_warning? }
       )
-      ScheduleReconciler.new(revision, actor: @actor).call if latest
+      ScheduleReconciler.new(revision, actor: @actor, locked_users:, locked_memberships:, locked_user_ids:).call if latest
       SchoolAuditLedger::Current.set(actor: @actor) do
         SchoolAuditLedger.record!(school_id: revision.school_id, action: "cohort_email.schedule_approved",
           subject_type: revision.class.name, subject_id: revision.id, details: { revision: revision.revision })
