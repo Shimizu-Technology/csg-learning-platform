@@ -836,13 +836,15 @@ class LearningSkipDateBatchService
   end
 
   def lock_actor_and_recipients!(actor, target_recipient_ids)
-    all_user_ids = ([ actor&.id ] + target_recipient_ids).compact.map(&:to_i).uniq
-    locked_users = if all_user_ids.any?
-      User.where(id: all_user_ids).order(:id).lock("FOR SHARE").index_by(&:id) # L4
+    raise SchoolContext::Denied unless actor&.id
+
+    users = User.lock("FOR SHARE") # L4
+    locked_users = if target_recipient_ids.empty?
+      [ users.find_by(id: actor.id) ].compact.index_by(&:id)
     else
-      {}
+      users.where(id: [ actor.id, *target_recipient_ids ]).order(:id).index_by(&:id)
     end
-    locked_actor = actor&.id ? locked_users[actor.id] : nil
+    locked_actor = locked_users[actor.id]
     if locked_actor.nil? || locked_actor.archived? || DataDeletionRequest.status_completed.exists?(user_id: locked_actor.id)
       raise SchoolContext::Denied
     end
