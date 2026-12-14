@@ -374,7 +374,8 @@ module CohortEmails
           .merge("signer_review_ineligible" => true)
       elsif clear_signer_flags && delivery.dispatch_timing.is_a?(Hash) &&
           DeletionHandler::SIGNER_TIMING_KEYS.any? { |key| delivery.dispatch_timing.key?(key) }
-        attrs[:dispatch_timing] = delivery.dispatch_timing.except(*DeletionHandler::SIGNER_TIMING_KEYS)
+        timing = DeletionHandler.cleared_signer_timing(delivery, state)
+        attrs[:dispatch_timing] = timing unless timing == delivery.dispatch_timing
       elsif delivery.dispatch_timing.is_a?(Hash) &&
           DeletionHandler::EPHEMERAL_SIGNER_TIMING_KEYS.any? { |key| delivery.dispatch_timing.key?(key) }
         attrs[:dispatch_timing] = delivery.dispatch_timing.except(*DeletionHandler::EPHEMERAL_SIGNER_TIMING_KEYS)

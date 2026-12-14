@@ -83,12 +83,29 @@ module CohortEmails
         (unattempted_signer_review?(delivery) || AttentionManager.signer_review_ineligible_hidden?(delivery))
     end
 
-    def self.preserve_signer_timing(delivery, dispatch_timing)
+    def self.preserve_signer_timing(delivery, dispatch_timing, keep_cutoff_marker: false)
       base = dispatch_timing.is_a?(Hash) ? dispatch_timing.except(*EPHEMERAL_SIGNER_TIMING_KEYS) : {}
+      if keep_cutoff_marker && dispatch_timing.is_a?(Hash) && dispatch_timing.key?("signer_cutoff_revision_id")
+        base = base.merge("signer_cutoff_revision_id" => dispatch_timing["signer_cutoff_revision_id"])
+      end
       extras = {}
       extras["signer_invalidated"] = true if unattempted_signer_review?(delivery)
       extras["signer_review_ineligible"] = true if AttentionManager.signer_review_ineligible_hidden?(delivery)
       extras.empty? ? base : base.merge(extras)
+    end
+
+    # States a late provider receipt can still accept (Settlement#accept_fast).
+    RECEIPT_CAPABLE_STATES = %w[uncertain].freeze
+
+    # Timing for a settled row whose signer review flags no longer apply. A
+    # row that a late 2xx can still accept keeps its durable signer
+    # provenance, so the receipt settles under the recipient fence
+    # (Settlement#accept_signer_attributed) rather than the fast path.
+    def self.cleared_signer_timing(delivery, state)
+      timing = delivery.dispatch_timing.is_a?(Hash) ? delivery.dispatch_timing.except(*SIGNER_TIMING_KEYS) : {}
+      return timing unless RECEIPT_CAPABLE_STATES.include?(state) && signer_attributed?(delivery)
+
+      timing.merge("signer_invalidated" => true)
     end
 
     def self.definite_required_unattempted?(occurrence_or_entry)

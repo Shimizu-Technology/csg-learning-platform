@@ -29,7 +29,8 @@ module CohortEmails
 
     # Locks L4 (users) then L5 (school_memberships) in ascending ID order before
     # outer cohort locks (L6). Fast path takes zero locks when no signer-reviewed
-    # deliveries exist and no extra_user_ids are requested.
+    # deliveries exist and no extra_user_ids are requested. extra_user_ids (an
+    # actor the caller already fences at L4) join the users lock only.
     def self.lock_signer_review_recipients!(school_id:, cohort_ids:, extra_recipient_ids: [], extra_user_ids: [])
       recipient_ids = signer_review_recipient_ids(school_id:, cohort_ids:)
       target_recipient_ids = (recipient_ids + Array(extra_recipient_ids)).compact.map(&:to_i).uniq
@@ -39,11 +40,15 @@ module CohortEmails
       end
 
       users = User.where(id: all_user_ids).order(:id).lock("FOR SHARE").to_a # L4
-      memberships = SchoolMembership.where(school_id:, user_id: all_user_ids).order(:id).lock("FOR SHARE").to_a # L5
+      memberships = if target_recipient_ids.empty?
+        []
+      else
+        SchoolMembership.where(school_id:, user_id: target_recipient_ids).order(:id).lock("FOR SHARE").to_a # L5
+      end
       {
         locked_users: users.index_by(&:id),
         locked_memberships: memberships.index_by(&:user_id),
-        locked_user_ids: all_user_ids.to_set
+        locked_user_ids: target_recipient_ids.to_set
       }
     end
 
@@ -102,7 +107,7 @@ module CohortEmails
       occurrences = occurrences.index_by(&:id)
       deliveries = CohortEmailRecipientDelivery.where(school_id: @school_id, occurrence_id: occurrences.keys, scrubbed: false)
         .where(state: PENDING_STATES + %w[authorized]).order(:id).lock(LOCK).to_a
-      verify_locked_signer_recipients!(deliveries) unless reason
+      verify_locked_signer_recipients!(deliveries)
       excluded = DataDeletionRequest.excluding_from_grade_exports.where(user_id: deliveries.map(&:recipient_user_id))
         .distinct.pluck(:user_id).to_set
       private_occurrence_ids = AttentionManager.private_only_occurrences(@school_id).where(id: occurrences.keys).ids.to_set
@@ -147,13 +152,23 @@ module CohortEmails
             reason_code: private_skip ? "not_eligible_for_email" : (reason || "reapproval_after_ambiguous_attempt"))
           issues << [ occurrence, delivery, "required_mail_uncertain" ] if required && !private_skip
         elsif reason || private_skip
-          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: private_skip ? "skipped" : "cancelled", settled_at: @now,
-            reason_code: private_skip ? "not_eligible_for_email" : reason)
+          attrs = { **ScheduleReconciler::CLEAR_RETRY, state: private_skip ? "skipped" : "cancelled", settled_at: @now,
+            reason_code: private_skip ? "not_eligible_for_email" : reason }
+          # A stop keeps its cancel disposition (and reactivation), but a
+          # signer-reviewed learner who is no longer eligible under the
+          # recipient fence closes their named review privately.
+          if !private_skip && signer_tracked && fenced_signer_locks? && evaluate_fenced_signer_ineligible(delivery, occurrence)
+            attrs[:dispatch_timing] = (delivery.dispatch_timing || {}).merge("signer_review_ineligible" => true)
+            private_delivery_ids << delivery.id
+          end
+          delivery.update!(attrs)
         elsif delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= @now
           if !attempted && signer_tracked && fenced_signer_locks?
             fenced_ineligible = evaluate_fenced_signer_ineligible(delivery, occurrence)
             if fenced_ineligible
-              timing = AdHocIntent.preserve_reconfirm_timing(delivery, delivery.dispatch_timing, fenced_ineligible: true)
+              # Keep the deciding approval marker for Settlement#expire.
+              timing = DeletionHandler.preserve_signer_timing(delivery, delivery.dispatch_timing, keep_cutoff_marker: true)
+                .merge("signer_review_ineligible" => true)
               delivery.update!(dispatch_timing: timing) unless timing == delivery.dispatch_timing
               private_delivery_ids << delivery.id
             end
@@ -206,9 +221,9 @@ module CohortEmails
       unless reason
         attention = attention.where(recipient_delivery_id: changed_ids).where.not(reason_code: "reapproval_required")
           .or(attention.where(recipient_delivery_id: retired_ids))
-        if private_delivery_ids.any?
-          attention = attention.or(all_open.where(recipient_delivery_id: private_delivery_ids))
-        end
+      end
+      if private_delivery_ids.any?
+        attention = attention.or(all_open.where(recipient_delivery_id: private_delivery_ids))
       end
       attention.order(:id).lock(LOCK).each { |item| item.update!(resolved_at: @now, resolved_by: nil, resolution_code: "no_longer_applicable") }
       issues.uniq { |occurrence, delivery, code| [ occurrence.id, delivery&.id, code ] }.each do |occurrence, delivery, code|
@@ -241,12 +256,18 @@ module CohortEmails
         raise ScheduleApprover::MissingRecipientLocks.new([ recipient_id ])
       end
 
-      approval = {
-        snapshot: occurrence.message_snapshot,
-        anchor_date: occurrence.anchor_date,
-        template_version_id: occurrence.template_version_id,
-        from_deciding_revision: false
-      }
+      # Past its cutoff, the validated approval that decided expiry governs
+      # (the stored signer_cutoff_revision_id); otherwise the occurrence's own.
+      approval = if delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= @now
+        DeletionHandler.deciding_approval(delivery, occurrence)
+      else
+        {
+          snapshot: occurrence.message_snapshot,
+          anchor_date: occurrence.anchor_date,
+          template_version_id: occurrence.template_version_id,
+          from_deciding_revision: false
+        }
+      end
       DeletionHandler.recipient_ineligible?(
         delivery:,
         occurrence:,

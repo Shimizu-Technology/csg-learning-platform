@@ -179,10 +179,14 @@ module Api
       def update
         extra_recipient_ids = []
         attempts = 0
+        # The curriculum this request's form was built for. A retry after a
+        # missing recipient lock reloads the cohort but keeps this baseline, so
+        # a copy that moved it in between still refuses with content_moved.
+        baseline_curriculum_id = @cohort.curriculum_id
         begin
           attempts += 1
           with_school_admin_write(legacy_transaction: true) do
-            lock_cohort_for_update!(extra_recipient_ids:)
+            lock_cohort_for_update!(extra_recipient_ids:, baseline_curriculum_id:)
             @cohort.assign_attributes(authorized_cohort_params)
             assign_next_step(@cohort)
             @cohort.edited_by = current_user
@@ -422,7 +426,7 @@ module Api
       # key checks don't wait for it). A copy that committed after this
       # request loaded the cohort moved it to another curriculum: refuse with
       # content_moved (409) rather than save a form built for the old one.
-      def lock_cohort_for_update!(extra_recipient_ids: [])
+      def lock_cohort_for_update!(extra_recipient_ids: [], baseline_curriculum_id: @cohort.curriculum_id)
         @locked_signer_review_recipients = nil
         curriculum_ids = []
         if (cohort_params.keys & %w[curriculum_id status public_checkout_enabled course_delivery]).any?
@@ -431,16 +435,18 @@ module Api
           curricula = current_school_context ? current_school_context.scope(Curriculum) : Curriculum.all
           curricula.where(id: curriculum_ids).order(:id).lock.pluck(:id)
         end
-        if cohort_params.key?(:course_delivery) && current_school_context && CohortEmailRecipientDelivery.table_exists?
+        # Archiving stops unsent mail and a course delivery change reviews it:
+        # both decide signer-reviewed learners under L4/L5 before the cohort.
+        lifecycle_change = cohort_params.key?(:course_delivery) || cohort_params[:status].to_s == "archived"
+        if lifecycle_change && current_school_context && CohortEmailRecipientDelivery.table_exists?
           @locked_signer_review_recipients = CohortEmails::CohortLifecycleHandler.lock_signer_review_recipients!(
             school_id: current_school_context.school_id,
             cohort_ids: [ @cohort.id ],
             extra_recipient_ids:
           )
         end
-        loaded_curriculum_id = @cohort.curriculum_id
         @cohort.lock!("FOR NO KEY UPDATE")
-        return if @cohort.curriculum_id == loaded_curriculum_id
+        return if @cohort.curriculum_id == baseline_curriculum_id
 
         raise Enrollment::StaleLearningWrite.new(Cohort::CONTENT_MOVED_MESSAGE, code: "content_moved")
       end

@@ -106,9 +106,14 @@ module CohortEmails
       reopening = occurrence.state.in?(%w[cancelled review_required])
       signer_held = @signer_held_delivery_occurrence_ids.include?(occurrence.id)
       changed = prior&.fetch("material_digest", nil) != entry["material_digest"]
-      unless changed || reopening || signer_held
+      unless changed || reopening
         occurrence.update!(schedule_revision: @revision, activation_version: @revision.activation_version)
-        return progress_retry_plan(plan)
+        return progress_retry_plan(plan) unless signer_held
+
+        # Unchanged copy with signer-held rows: replan only those rows and
+        # keep the occurrence, its fan-out and every other row (including
+        # the progress retry) as they are.
+        return signer_targeted_plan(plan, event)
       end
 
       target = Date.iso8601(entry["target_date"]) if entry["target_date"]
@@ -138,7 +143,31 @@ module CohortEmails
       occurrence.save!
       resolve_review(occurrence:, code: "reapproved")
 
-      plan.merge(target:, cutoff_date:, cutoff:, event:, timing_changed: timing_changed || reopening || signer_held, future:, window:)
+      plan.merge(target:, cutoff_date:, cutoff:, event:, timing_changed: timing_changed || reopening, future:, window:)
+    end
+
+    # The plan for an unchanged scheduled entry whose occurrence holds signer
+    # reviews. Only signer-held rows take new timing (the full path below for
+    # them); the occurrence keeps its state, schedule and fan-out, and other
+    # rows keep their leases and timing. An entry that no longer validates
+    # falls back to the unchanged plan, as before signer recovery.
+    def signer_targeted_plan(plan, event)
+      occurrence, entry = plan.values_at(:occurrence, :entry)
+      unchanged = progress_retry_plan(plan)
+      target = Date.iso8601(entry["target_date"]) if entry["target_date"]
+      fixed = TimelineDates::FIXED.include?(entry.dig("rules", "trigger", "kind"))
+      if fixed != (occurrence.source_kind == "fixed_schedule") || (!fixed && !matches_trigger?(event, entry)) || (fixed && !target)
+        return unchanged
+      end
+
+      window = WindowCalculator.new(school_zone: entry.fetch("school_time_zone"), window: entry.fetch("send_window"),
+        quiet_window: @cohort.quiet_window)
+      cutoff_date = Date.iso8601(entry["cutoff_date"]) if entry["cutoff_date"]
+      cutoff = window.school_cutoff(cutoff_date)
+      scheduled_at = target ? TimelineDates.fixed_planning_at(target) : event.occurred_at
+      resolve_review(occurrence:, code: "reapproved")
+      plan.merge(target:, cutoff_date:, cutoff:, event:, timing_changed: false, future: scheduled_at >= @now, window:,
+        signer_targeted: true, progress_retry: unchanged.present?)
     end
 
     # A confirmed manual send keeps the copy that was confirmed. When the
@@ -175,8 +204,11 @@ module CohortEmails
 
       timing_changed = prior.nil? || prior.slice(*TIMING_INPUTS) != entry.slice(*TIMING_INPUTS) ||
         self.class.recipient_local?(prior) != self.class.recipient_local?(entry)
+      # Unchanged binding with signer-held rows: only those rows replan.
+      targeted = !rebinding && !reopening
+      plan = plan.merge(signer_targeted: true, progress_retry: progress_retry_plan(plan).present?) if targeted
       plan.merge(target: nil, cutoff_date:, cutoff:, event: nil, event_at: occurrence.scheduled_at,
-        timing_changed: timing_changed || reopening || signer_held, future: false, window:)
+        timing_changed: timing_changed || reopening, future: false, window:)
     end
 
     def stop_occurrence(plan, state, reason)
@@ -214,7 +246,7 @@ module CohortEmails
     end
 
     def reconcile_delivery(delivery, plan)
-      if plan[:progress_retry] || plan[:unchanged_signer_review]
+      if plan[:signer_targeted] ? !signer_held_row?(delivery) : (plan[:progress_retry] || plan[:unchanged_signer_review])
         retry_progress_hold(delivery, plan) if plan[:progress_retry]
         recheck_unchanged_signer_review(delivery, plan) if plan[:unchanged_signer_review]
         return
@@ -235,7 +267,8 @@ module CohortEmails
         attributes.merge!(state: plan.fetch(:state), reason_code: plan.fetch(:reason), next_eligible_at: nil)
         attributes[:resolved_cutoff_at] = plan[:cutoff] if plan[:cutoff]
       else
-        if plan.fetch(:timing_changed) || delivery.reason_code == "no_eligible_tick"
+        # A signer-held row lost its next tick when it returned to review.
+        if plan.fetch(:timing_changed) || delivery.reason_code == "no_eligible_tick" || signer_held_row?(delivery)
           attributes.merge!(revised_timing(delivery, plan))
         end
         effective_cutoff = attributes.key?(:resolved_cutoff_at) ? attributes[:resolved_cutoff_at] : delivery.resolved_cutoff_at
@@ -350,6 +383,12 @@ module CohortEmails
       delivery.save! if delivery.changed?
       update_delivery_attention(delivery, plan, signer_review: signer_tracked, deferred_signer_expiry:,
         pre_cutoff_deferred_review:, private_review:)
+    end
+
+    # An unattempted row held in signer reassignment review (the rows
+    # signer_review_occurrences counts as signer-held).
+    def signer_held_row?(delivery)
+      delivery.state == "review_required" && delivery.reason_code == DeletionHandler::REVIEW && !self.class.attempted?(delivery)
     end
 
     def progress_retry_plan(plan)
@@ -548,7 +587,7 @@ module CohortEmails
 
     def unchanged_signer_review_plan(occurrence, plan)
       return plan if occurrence.resolved_separately?
-      return plan if plan && !plan[:progress_retry]
+      return plan if plan && !plan[:progress_retry] && !plan[:signer_targeted]
       return plan unless @cutoff_only_signer_review_occurrence_ids.include?(occurrence.id)
 
       if plan
