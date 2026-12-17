@@ -7,7 +7,7 @@ KEY_FILE="$HOME/.config/shimizu-technology/hafa-api-key"
 KEYCHAIN_SERVICE="hafa-class-api"
 KEYCHAIN_ACCOUNT="agent-key"
 
-if [[ "${1:-}" != "" && "${1:-}" != "-h" && "${1:-}" != "--help" && "${1:-}" != "help" && "${1:-}" != "health" && -z "${HAFA_API_KEY:-}" ]]; then
+if [[ "${1:-}" != "" && "${1:-}" != "-h" && "${1:-}" != "--help" && "${1:-}" != "health" && -z "${HAFA_API_KEY:-}" ]]; then
   if [[ -r "$KEY_FILE" ]]; then
     export HAFA_API_KEY="$(tr -d '\r\n' < "$KEY_FILE")"
   elif command -v security >/dev/null 2>&1 && KEY_FROM_KEYCHAIN="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null)"; then

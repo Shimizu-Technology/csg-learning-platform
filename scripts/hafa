@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import http.client
 import json
 import os
 import re
+import shlex
 import sys
 import time
 import urllib.error
@@ -24,6 +26,8 @@ from typing import Any
 DEFAULT_API_URL = "https://learn-api.codeschoolofguam.com"
 TIMEOUT_SECONDS = 30
 MAX_RETRIES = 2
+HELP_REQUESTS_LIST_LIMIT = 100
+REDO_POSTS_TO_GITHUB_WARNING = "Saving Redo will post this feedback to the student's GitHub repository as an issue."
 
 EXIT_ERROR = 1
 EXIT_USAGE = 2
@@ -90,6 +94,18 @@ def read_body_text(file_path: str | None, *, required: bool = True) -> str:
     return text
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_HTTP_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
+def format_approved_command(parts: list[str]) -> str:
+    return " ".join(shlex.quote(part) for part in parts)
+
+
 def request_json(
     method: str,
     path: str,
@@ -125,10 +141,19 @@ def request_json(
     for attempt in range(attempts):
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
+            with _HTTP_OPENER.open(req, timeout=TIMEOUT_SECONDS) as resp:
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
+            if 300 <= exc.code < 400:
+                location = exc.headers.get("Location") if exc.headers else None
+                target = f" to {location}" if location else ""
+                raise CliError(
+                    f"Refused redirect (HTTP {exc.code}) on {method} {path}{target}.",
+                    EXIT_ERROR,
+                    {"status": exc.code, "location": location},
+                ) from exc
+
             raw_body = exc.read().decode("utf-8", errors="replace")
             try:
                 body = json.loads(raw_body) if raw_body.strip() else {}
@@ -140,14 +165,18 @@ def request_json(
                 continue
 
             raise http_error_to_cli_error(exc.code, body, exc.headers) from exc
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
             last_error = exc
             if retryable and attempt + 1 < attempts:
                 time.sleep(0.5 * (attempt + 1))
                 continue
-            raise CliError(f"Network error calling {method} {path}: {exc}", EXIT_ERROR) from exc
+            raise CliError(
+                f"Network error calling {method} {path}: {exc}",
+                EXIT_ERROR,
+                {"network_error": True},
+            ) from exc
 
-    raise CliError(f"Request failed: {last_error}", EXIT_ERROR)
+    raise CliError(f"Request failed: {last_error}", EXIT_ERROR, {"network_error": True})
 
 
 def http_error_to_cli_error(status: int, body: Any, headers: Any) -> CliError:
@@ -200,13 +229,23 @@ def cmd_health(args: argparse.Namespace) -> None:
     emit(result, args.json, lambda d: print(f"OK {d['api_url']} ({d['health'].get('status', 'ok')})"))
 
 
+def _truncation_warning(source: str, resp: dict[str, Any], count: int, default_limit: int | None = None) -> str | None:
+    meta = resp.get("meta") if isinstance(resp.get("meta"), dict) else {}
+    if resp.get("truncated") or meta.get("truncated") or resp.get("has_more") or meta.get("has_more") or resp.get("next_before_id") or meta.get("next_before_id"):
+        return f"{source} may be truncated by a server limit ({count} returned)."
+    limit = resp.get("limit") or meta.get("limit") or default_limit
+    if isinstance(limit, int) and limit > 0 and count >= limit:
+        return f"{source} reached its limit of {limit} items and may be truncated."
+    return None
+
+
 def cmd_new(args: argparse.Namespace) -> None:
     since_dt = parse_iso_timestamp(args.since) if args.since else None
     cohort_id = args.cohort
 
     channels_resp = request_json("GET", "/api/v1/channels", retryable=True)
     dms_resp = request_json("GET", "/api/v1/direct_conversations", query={"cohort_id": cohort_id}, retryable=True)
-    help_resp = request_json("GET", "/api/v1/help_requests", query={"cohort_id": cohort_id}, retryable=True)
+    support_resp = request_json("GET", "/api/v1/support_queue", query={"cohort_id": cohort_id}, retryable=True)
     subs_resp = request_json(
         "GET",
         "/api/v1/submissions",
@@ -214,9 +253,26 @@ def cmd_new(args: argparse.Namespace) -> None:
         retryable=True,
     )
 
+    channels_list = channels_resp.get("channels", [])
+    dms_list = dms_resp.get("direct_conversations", [])
+    support_queue = support_resp.get("support_queue") or {}
+    help_list = support_queue.get("help_requests", [])
+    subs_list = subs_resp.get("submissions", [])
+
+    warnings = [
+        w
+        for w in (
+            _truncation_warning("channels", channels_resp, len(channels_list)),
+            _truncation_warning("direct_conversations", dms_resp, len(dms_list)),
+            _truncation_warning("support_queue.help_requests", support_queue if isinstance(support_queue, dict) else {}, len(help_list)),
+            _truncation_warning("submissions", subs_resp, len(subs_list)),
+        )
+        if w
+    ]
+
     items: list[dict[str, Any]] = []
 
-    for ch in channels_resp.get("channels", []):
+    for ch in channels_list:
         if cohort_id is not None and ch.get("cohort_id") != cohort_id:
             continue
         latest = ch.get("latest_message") or {}
@@ -236,7 +292,7 @@ def cmd_new(args: argparse.Namespace) -> None:
                 "summary": clip(latest.get("body")),
             })
 
-    for dm in dms_resp.get("direct_conversations", []):
+    for dm in dms_list:
         latest = dm.get("latest_message") or {}
         latest_at = parse_iso_timestamp(latest.get("created_at")) if latest.get("created_at") else None
         unread = int(dm.get("unread_count") or 0)
@@ -254,7 +310,7 @@ def cmd_new(args: argparse.Namespace) -> None:
                 "summary": clip(latest.get("body")),
             })
 
-    for hr in help_resp.get("help_requests", []):
+    for hr in help_list:
         if hr.get("status") not in ("open", "acknowledged"):
             continue
         ts = hr.get("updated_at") or hr.get("created_at")
@@ -272,8 +328,11 @@ def cmd_new(args: argparse.Namespace) -> None:
             "summary": clip(hr.get("message")),
         })
 
-    for sub in subs_resp.get("submissions", []):
-        ts = sub.get("created_at")
+    for sub in subs_list:
+        latest_id = sub.get("latest_submission_id")
+        if latest_id is not None and latest_id != sub.get("id"):
+            continue
+        ts = sub.get("updated_at") or sub.get("created_at")
         ts_dt = parse_iso_timestamp(ts) if ts else None
         if since_dt is not None and ts_dt is not None and ts_dt < since_dt:
             continue
@@ -296,12 +355,15 @@ def cmd_new(args: argparse.Namespace) -> None:
             "help_requests": sum(1 for i in items if i["kind"] == "help_request"),
             "submissions": sum(1 for i in items if i["kind"] == "submission"),
         },
+        "warnings": warnings,
         "items": items,
     }
 
     def fmt(data: dict[str, Any]) -> None:
         c = data["counts"]
         print(f"New items: {c['total']} (messages={c['messages']}, help={c['help_requests']}, submissions={c['submissions']})")
+        for warning in data.get("warnings", []):
+            print(f"Warning: {warning}")
         for item in data["items"]:
             extra = f" unread={item['unread_count']}" if "unread_count" in item else ""
             status = f" [{item['status']}]" if "status" in item else ""
@@ -387,55 +449,146 @@ def cmd_messages_search(args: argparse.Namespace) -> None:
     emit(data, args.json, fmt)
 
 
+def _lookup_message_target(args: argparse.Namespace) -> tuple[str, bool, dict[str, Any]]:
+    if args.channel is not None:
+        base = f"channel #{args.channel}"
+        try:
+            resp = request_json("GET", f"/api/v1/channels/{args.channel}", query={"message_limit": 1}, retryable=True)
+            ch = resp.get("channel") or {}
+            if ch:
+                name = ch.get("name")
+                cohort_name = ch.get("cohort_name")
+                parts = []
+                if name:
+                    parts.append(f"#{name}")
+                if cohort_name:
+                    parts.append(f"cohort: {cohort_name}")
+                desc = f"{base} ({', '.join(parts)})" if parts else base
+                return desc, True, {"channel_name": name, "cohort_name": cohort_name}
+        except CliError:
+            pass
+        return f"{base} (recipient unverified)", False, {}
+
+    if args.dm is not None:
+        base = f"direct_conversation #{args.dm}"
+        try:
+            resp = request_json("GET", f"/api/v1/direct_conversations/{args.dm}", query={"message_limit": 1}, retryable=True)
+            dm = resp.get("direct_conversation") or {}
+            if dm:
+                participants = [u.get("full_name") for u in dm.get("users", []) if u.get("full_name")]
+                cohort_name = dm.get("cohort_name")
+                parts = []
+                if participants:
+                    parts.append(", ".join(participants))
+                elif dm.get("title"):
+                    parts.append(str(dm["title"]))
+                if cohort_name:
+                    parts.append(f"cohort: {cohort_name}")
+                desc = f"{base} ({'; '.join(parts)})" if parts else base
+                return desc, True, {"participants": participants, "title": dm.get("title"), "cohort_name": cohort_name}
+        except CliError:
+            pass
+        return f"{base} (recipient unverified)", False, {}
+
+    base = f"recipient user #{args.recipient}"
+    try:
+        resp = request_json("GET", "/api/v1/direct_conversations", query={"student_id": args.recipient}, retryable=True)
+        dms = resp.get("direct_conversations", [])
+        if args.workspace is not None:
+            dms = [dm for dm in dms if dm.get("workspace_id") == args.workspace]
+        for dm in dms:
+            for user in dm.get("users", []):
+                if user.get("id") == args.recipient and user.get("full_name"):
+                    cohort_name = dm.get("cohort_name")
+                    extra = f", cohort: {cohort_name}" if cohort_name else ""
+                    desc = f"{base} ({user['full_name']}, DM #{dm.get('id')}{extra})"
+                    return desc, True, {"recipient_name": user["full_name"], "dm_id": dm.get("id"), "cohort_name": cohort_name}
+    except CliError:
+        pass
+    return f"{base} (recipient unverified)", False, {}
+
+
 def cmd_messages_send(args: argparse.Namespace) -> None:
+    if args.yes and not args.idempotency_key:
+        raise CliError(
+            "--idempotency-key is required with --yes. Run without --yes first to get an approval preview and key.",
+            EXIT_USAGE,
+        )
+
     body = read_body_text(args.file, required=True)
     key = args.idempotency_key or f"hafa-{uuid.uuid4().hex}"
     if not IDEMPOTENCY_PATTERN.match(key):
         raise CliError("Idempotency key must be 8-64 chars of [A-Za-z0-9._:-].", EXIT_USAGE)
 
     payload: dict[str, Any] = {"body": body}
+    cmd_parts = ["hafa", "messages", "send"]
     if args.channel is not None:
         payload["channel_id"] = args.channel
         target_desc = f"channel #{args.channel}"
+        cmd_parts.extend(["--channel", str(args.channel)])
     elif args.dm is not None:
         payload["direct_conversation_id"] = args.dm
         target_desc = f"direct_conversation #{args.dm}"
+        cmd_parts.extend(["--dm", str(args.dm)])
     else:
         payload["recipient_user_id"] = args.recipient
         target_desc = f"recipient user #{args.recipient}"
+        cmd_parts.extend(["--recipient", str(args.recipient)])
     if args.thread is not None:
         payload["thread_root_id"] = args.thread
         target_desc += f" (thread root #{args.thread})"
+        cmd_parts.extend(["--thread", str(args.thread)])
     if args.workspace is not None:
         payload["workspace_id"] = args.workspace
+        cmd_parts.extend(["--workspace", str(args.workspace)])
+    if args.file:
+        cmd_parts.extend(["--file", args.file])
+    cmd_parts.extend(["--idempotency-key", key, "--yes"])
+    approved_command = format_approved_command(cmd_parts)
 
     if not args.yes:
+        resolved_desc, verified, recipient_info = _lookup_message_target(args)
+        if args.thread is not None:
+            resolved_desc += f" (thread root #{args.thread})"
         preview = {
             "dry_run": True,
             "action": "messages.send",
             "endpoint": "POST /api/v1/agent/messages",
-            "to": target_desc,
+            "to": resolved_desc,
+            "recipient_verified": verified,
+            "recipient": recipient_info,
             "idempotency_key": key,
+            "approved_command": approved_command,
             "payload": payload,
         }
 
         def fmt_dry(d: dict[str, Any]) -> None:
             print(f"DRY RUN (not sent) — would POST /api/v1/agent/messages to {d['to']}")
+            if not d["recipient_verified"]:
+                print("Warning: recipient is unverified (lookup failed).")
             print(f"Idempotency-Key: {d['idempotency_key']}")
             print("--- body ---")
             print(body)
-            print("--- end --- (re-run with --yes to send)")
+            print("--- end ---")
+            print(f"Approved command: {d['approved_command']}")
 
         emit(preview, args.json, fmt_dry)
         return
 
-    data = request_json(
-        "POST",
-        "/api/v1/agent/messages",
-        payload=payload,
-        extra_headers={"Idempotency-Key": key},
-        retryable=True,
-    )
+    try:
+        data = request_json(
+            "POST",
+            "/api/v1/agent/messages",
+            payload=payload,
+            extra_headers={"Idempotency-Key": key},
+            retryable=True,
+        )
+    except CliError as exc:
+        raise CliError(
+            f"{exc}\nIdempotency-Key: {key} (re-run with the same --idempotency-key to avoid sending twice).",
+            exc.exit_code,
+            {**exc.details, "idempotency_key": key},
+        ) from exc
 
     def fmt_sent(d: dict[str, Any]) -> None:
         msg = d.get("message") or {}
@@ -472,6 +625,9 @@ def cmd_help_list(args: argparse.Namespace) -> None:
 
     def fmt_list(d: dict[str, Any]) -> None:
         items = d.get("help_requests", [])
+        warning = _truncation_warning("help_requests", d, len(items), default_limit=HELP_REQUESTS_LIST_LIMIT)
+        if warning:
+            print(f"Warning: {warning}")
         for hr in items:
             student = (hr.get("student") or {}).get("full_name") or hr.get("student_name") or f"user#{hr.get('student_id')}"
             print(f"- [help #{hr['id']}] [{hr.get('status')}] {student} ({hr.get('context_label', '')}): {clip(hr.get('message'))}")
@@ -501,7 +657,38 @@ def cmd_help_show(args: argparse.Namespace) -> None:
     emit(data, args.json, fmt)
 
 
+def _lookup_help_request_target(help_request_id: int) -> tuple[str, bool, dict[str, Any]]:
+    base = f"help request #{help_request_id}"
+    try:
+        resp = request_json("GET", f"/api/v1/help_requests/{help_request_id}", retryable=True)
+        hr = resp.get("help_request") or {}
+        if hr:
+            student = (hr.get("student") or {}).get("full_name") or hr.get("student_name") or f"user#{hr.get('student_id')}"
+            context = hr.get("context_label") or hr.get("category") or ""
+            cohort_name = hr.get("cohort_name")
+            status = hr.get("status")
+            details = f"{student} — {context}" if context else student
+            if cohort_name:
+                details += f", cohort: {cohort_name}"
+            if status:
+                details += f", status: {status}"
+            return (
+                f"{base} ({details})",
+                True,
+                {"student_name": student, "context_label": context, "cohort_name": cohort_name, "status": status},
+            )
+    except CliError:
+        pass
+    return f"{base} (recipient unverified)", False, {}
+
+
 def cmd_help_reply(args: argparse.Namespace) -> None:
+    if args.yes and not args.client_request_id:
+        raise CliError(
+            "--client-request-id is required with --yes. Run without --yes first to get an approval preview and key.",
+            EXIT_USAGE,
+        )
+
     body = read_body_text(args.file, required=True)
     req_id = args.client_request_id or f"hafa-{uuid.uuid4().hex}"
     if not CLIENT_REQUEST_ID_PATTERN.match(req_id):
@@ -515,34 +702,57 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
         }
     }
 
+    cmd_parts = ["hafa", "help", "reply", str(args.id)]
+    if args.resolve:
+        cmd_parts.append("--resolve")
+    if args.file:
+        cmd_parts.extend(["--file", args.file])
+    cmd_parts.extend(["--client-request-id", req_id, "--yes"])
+    approved_command = format_approved_command(cmd_parts)
+
     if not args.yes:
+        target_desc, verified, recipient_info = _lookup_help_request_target(args.id)
         preview = {
             "dry_run": True,
             "action": "help.reply",
             "endpoint": f"POST /api/v1/help_requests/{args.id}/replies",
             "help_request_id": args.id,
+            "to": target_desc,
+            "recipient_verified": verified,
+            "recipient": recipient_info,
             "resolve": bool(args.resolve),
             "client_request_id": req_id,
+            "approved_command": approved_command,
             "payload": payload,
         }
 
         def fmt_dry(d: dict[str, Any]) -> None:
             mode = "reply & resolve" if d["resolve"] else "reply"
-            print(f"DRY RUN (not sent) — would {mode} on help request #{d['help_request_id']}")
+            print(f"DRY RUN (not sent) — would {mode} on {d['to']}")
+            if not d["recipient_verified"]:
+                print("Warning: recipient is unverified (lookup failed).")
             print(f"client_request_id: {d['client_request_id']}")
             print("--- body ---")
             print(body)
-            print("--- end --- (re-run with --yes to send)")
+            print("--- end ---")
+            print(f"Approved command: {d['approved_command']}")
 
         emit(preview, args.json, fmt_dry)
         return
 
-    data = request_json(
-        "POST",
-        f"/api/v1/help_requests/{args.id}/replies",
-        payload=payload,
-        retryable=True,
-    )
+    try:
+        data = request_json(
+            "POST",
+            f"/api/v1/help_requests/{args.id}/replies",
+            payload=payload,
+            retryable=True,
+        )
+    except CliError as exc:
+        raise CliError(
+            f"{exc}\nclient_request_id: {req_id} (re-run with the same --client-request-id to avoid posting twice).",
+            exc.exit_code,
+            {**exc.details, "client_request_id": req_id},
+        ) from exc
 
     def fmt_sent(d: dict[str, Any]) -> None:
         reply = d.get("reply") or {}
@@ -626,14 +836,21 @@ def cmd_submissions_show(args: argparse.Namespace) -> None:
 
 
 def cmd_submissions_grade(args: argparse.Namespace) -> None:
+    if args.yes and not args.base_updated_at:
+        raise CliError(
+            "--base-updated-at is required with --yes. Run without --yes first to review the current submission version.",
+            EXIT_USAGE,
+        )
+
     feedback = read_body_text(args.file, required=False)
     base_updated_at = args.base_updated_at
     submission_meta: dict[str, Any] | None = None
 
-    if not base_updated_at:
+    if not args.yes:
         fetched = request_json("GET", f"/api/v1/submissions/{args.id}", retryable=True)
         submission_meta = fetched.get("submission") or {}
-        base_updated_at = submission_meta.get("updated_at")
+        if not base_updated_at:
+            base_updated_at = submission_meta.get("updated_at")
         if not base_updated_at:
             raise CliError("Could not determine base_submission_updated_at from submission.", EXIT_ERROR)
 
@@ -656,34 +873,73 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
     )
 
     if not args.yes:
+        cmd_parts = [
+            "hafa",
+            "submissions",
+            "grade",
+            str(args.id),
+            "--grade",
+            args.grade,
+            "--base-updated-at",
+            str(base_updated_at),
+        ]
+        if args.file:
+            cmd_parts.extend(["--file", args.file])
+        if args.rubric_file:
+            cmd_parts.extend(["--rubric-file", args.rubric_file])
+        cmd_parts.append("--yes")
+        approved_command = format_approved_command(cmd_parts)
+
+        redo_posts_to_github = bool(
+            args.grade.strip().upper() == "R"
+            and submission_meta
+            and submission_meta.get("redo_posts_to_github")
+        )
+        warnings = [REDO_POSTS_TO_GITHUB_WARNING] if redo_posts_to_github else []
+
         preview = {
             "dry_run": True,
             "action": "submissions.grade",
             "endpoint": f"PATCH /api/v1/submissions/{args.id}/grade",
             "to": who,
+            "redo_posts_to_github": redo_posts_to_github,
+            "warnings": warnings,
+            "approved_command": approved_command,
             "payload": payload,
         }
 
         def fmt_dry(d: dict[str, Any]) -> None:
             print(f"DRY RUN (not sent) — would grade {d['to']} as {args.grade}")
             print(f"base_submission_updated_at: {base_updated_at}")
+            if d["redo_posts_to_github"]:
+                print(f"Warning: {REDO_POSTS_TO_GITHUB_WARNING}")
             if "criterion_results" in payload:
                 print(f"criterion_results: {json.dumps(payload['criterion_results'])}")
             print("--- feedback ---")
             print(feedback)
-            print("--- end --- (re-run with --yes to save grade)")
+            print("--- end ---")
+            print(f"Approved command: {d['approved_command']}")
 
         emit(preview, args.json, fmt_dry)
         return
 
-    # Optimistic locking on base_submission_updated_at ensures a retry after a
-    # committed grade returns 409 stale_submission instead of overwriting.
-    data = request_json(
-        "PATCH",
-        f"/api/v1/submissions/{args.id}/grade",
-        payload=payload,
-        retryable=True,
-    )
+    # Never retry PATCH /grade: if the grade saved before the response was lost,
+    # an automatic retry would come back as 409 stale_submission.
+    try:
+        data = request_json(
+            "PATCH",
+            f"/api/v1/submissions/{args.id}/grade",
+            payload=payload,
+            retryable=False,
+        )
+    except CliError as exc:
+        if exc.details.get("network_error"):
+            raise CliError(
+                f"{exc}\nOutcome is unknown because the response was lost. Check `hafa submissions show {args.id}` before retrying.",
+                exc.exit_code,
+                {**exc.details, "outcome_unknown": True},
+            ) from exc
+        raise
 
     def fmt_saved(d: dict[str, Any]) -> None:
         sub = d.get("submission") or {}

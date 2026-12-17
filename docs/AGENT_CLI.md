@@ -46,23 +46,28 @@ hafa new [--since ISO] [--cohort ID]
 hafa messages list [--cohort ID] [--type all|channels|dms] [--unread]
 hafa messages read (--channel ID | --dm ID | --thread MESSAGE_ID) [--limit N]
 hafa messages search <query> [--limit N]
-hafa messages send (--channel ID | --dm ID | --recipient ID) [--thread ID] [--file PATH] [--yes]
+hafa messages send (--channel ID | --dm ID | --recipient ID) [--thread ID] [--file PATH] [--idempotency-key KEY] [--yes]
 
 hafa help list [--status open|acknowledged|resolved|canceled] [--cohort ID] [--student ID] [--queue]
 hafa help show <id>
-hafa help reply <id> [--resolve] [--file PATH] [--yes]
+hafa help reply <id> [--resolve] [--file PATH] [--client-request-id KEY] [--yes]
 
 hafa submissions list [--cohort ID] [--module ID] [--student ID] [--ungraded] [--queue]
 hafa submissions show <id>
 hafa submissions grade <id> --grade GRADE [--base-updated-at ISO] [--file PATH] [--rubric-file PATH] [--yes]
 ```
 
-### Dry-run safety and retries
+### Dry-run safety, approvals, and retries
 
 For `messages send`, `help reply`, and `submissions grade`, body/feedback text is read from `--file` or stdin.
 
-- **Without `--yes`:** prints the exact target, idempotency/version fields, and body text, and sends nothing.
-- **With `--yes`:** sends the request. Retries reuse the same `Idempotency-Key` (`messages send`), `client_request_id` (`help reply`), or `base_submission_updated_at` (`submissions grade`), so retries never post twice.
+- **Without `--yes` (dry run):** looks up the target so you see who receives it (channel name/cohort, DM participants, recipient name, help request student/context, or submission student/exercise/version; or an explicit `recipient unverified` notice if lookup fails), shows the GitHub issue warning when grading a Redo with `redo_posts_to_github`, generates an idempotency/request key, and prints the exact approved command to run with `--yes`. Sends nothing.
+- **With `--yes`:** requires the explicit approval guard from the dry run (`--idempotency-key` for `messages send`, `--client-request-id` for `help reply`, `--base-updated-at` for `submissions grade`).
+- **Retries and network safety:**
+  - `messages send --yes` and `help reply --yes` retry transient network/socket errors (`OSError`, `http.client.HTTPException`, timeouts, 502/503/504) with the same key; on failure, they print the key with a note to re-run with that same key.
+  - `submissions grade --yes` never retries `PATCH` automatically (so a saved grade whose response was lost will not turn into a `409`); on a lost response it reports that the outcome is unknown and to check `hafa submissions show <id>`.
+  - HTTP redirects are always refused so `Authorization` headers are never forwarded across redirects.
+- **`hafa new`:** reads active help requests from `GET /api/v1/support_queue`, skips superseded submission attempts (`latest_submission_id != id`), compares `--since` against `updated_at` so edited submissions are included, and prints a warning if any source reports a limit or truncation.
 
 ### Exit codes
 

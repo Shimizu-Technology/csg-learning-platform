@@ -103,6 +103,8 @@ class AgentPostingToken < ApplicationRecord
       return SchoolMembership.active.admin.exists?(school_id: school_id, user_id: user_id)
     end
 
+    return false if school_id.present? && school_id != School::CSG_ID
+
     owner_active_admin? && LegacyCsgMembership.authorize(user)&.admin?
   end
 

@@ -27,9 +27,6 @@ class ExtendAgentPostingTokensAndActivityEvents < ActiveRecord::Migration[8.1]
     add_check_constraint :agent_posting_tokens, WIDENED_SCOPE_EXPR, name: SCOPE_CONSTRAINT, validate: false
 
     add_column :activity_events, :agent_posting_token_id, :bigint
-    add_index :activity_events, :agent_posting_token_id,
-      where: "agent_posting_token_id IS NOT NULL",
-      name: "idx_activity_events_on_agent_posting_token"
     add_foreign_key :activity_events, :agent_posting_tokens,
       column: :agent_posting_token_id,
       on_delete: :nullify,
@@ -41,9 +38,16 @@ class ExtendAgentPostingTokensAndActivityEvents < ActiveRecord::Migration[8.1]
     set_timeouts
 
     remove_foreign_key :activity_events, name: "fk_activity_events_agent_posting_token"
-    remove_index :activity_events, name: "idx_activity_events_on_agent_posting_token"
     remove_column :activity_events, :agent_posting_token_id
 
+    # Revoke tokens that do not have messages:write before rewriting scope back
+    # to messages:write, so older code cannot accept read-only or grading-only
+    # keys as message-posting credentials.
+    execute <<~SQL.squish
+      UPDATE agent_posting_tokens
+      SET revoked_at = COALESCE(revoked_at, NOW())
+      WHERE NOT ('messages:write' = ANY(scopes))
+    SQL
     execute "UPDATE agent_posting_tokens SET scope = 'messages:write' WHERE scope <> 'messages:write'"
     remove_check_constraint :agent_posting_tokens, name: SCOPE_CONSTRAINT if check_constraint_exists?(:agent_posting_tokens, name: SCOPE_CONSTRAINT)
     add_check_constraint :agent_posting_tokens, LEGACY_SCOPE_EXPR, name: SCOPE_CONSTRAINT, validate: false

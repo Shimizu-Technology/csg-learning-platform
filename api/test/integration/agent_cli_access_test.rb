@@ -312,6 +312,56 @@ class AgentCliAccessTest < ActionDispatch::IntegrationTest
     ENV["ACTIVE_SCHOOL_SLUGS"] = previous
   end
 
+  test "with school context off, AgentPostingToken#usable? refuses keys belonging to a non-CSG school" do
+    previous = ENV["ACTIVE_SCHOOL_SLUGS"]
+    csg = School.find_by(slug: School::CSG_SLUG) || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: "Code School of Guam", time_zone: "Pacific/Guam")
+    other_school = School.create!(slug: "actualize-off", name: "Actualize", time_zone: "America/Chicago")
+    SchoolMembership.create!(school: csg, user: @admin, role: :admin, state: :active)
+    SchoolMembership.create!(school: other_school, user: @admin, role: :admin, state: :active)
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize-off"
+    csg_record, csg_token = AgentPostingToken.issue!(
+      user: @admin,
+      name: "CSG Key",
+      scopes: [ "read" ],
+      context: SchoolContext.resolve(user: @admin, selector: csg.slug)
+    )
+    other_record, other_token = AgentPostingToken.issue!(
+      user: @admin,
+      name: "Other School Key",
+      scopes: [ "read" ],
+      context: SchoolContext.resolve(user: @admin, selector: other_school.slug)
+    )
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    assert_not SchoolContext.enabled?
+    assert csg_record.usable?
+    assert_not other_record.usable?
+
+    get "/api/v1/channels", headers: auth_headers(csg_token)
+    assert_response :success
+
+    get "/api/v1/channels", headers: auth_headers(other_token)
+    assert_response :unauthorized
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous
+  end
+
+  test "help_request_replied activity events appear under the work category" do
+    _, token = AgentPostingToken.issue!(user: @admin, name: "Support bot", scopes: [ "messages:write" ])
+
+    post "/api/v1/help_requests/#{@help_request.id}/replies",
+      params: { reply: { body: "Check your loop bounds.", resolve: false, client_request_id: "hafa-work-cat-01" } },
+      headers: auth_headers(token),
+      as: :json
+    assert_response :created
+
+    get "/api/v1/activity_events", params: { feed: "school", category: "work" }, headers: clerk_headers(@admin)
+    assert_response :success
+    events = JSON.parse(response.body).fetch("activity_events")
+    assert events.any? { |e| e["event_type"] == "help_request_replied" && e["subject_user_id"] == @student.id }
+  end
+
   test "token management API accepts scopes, defaults old callers to messages:write, and rejects invalid scopes" do
     # Default caller without scopes keeps messages:write
     post "/api/v1/agent_posting_tokens", params: { name: "Legacy client" }, headers: clerk_headers(@admin), as: :json

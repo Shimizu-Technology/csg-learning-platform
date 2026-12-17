@@ -1271,14 +1271,17 @@ the requested `X-School-Slug` (if sent) or to the token owner's active `admin` s
 See [Home-base digest](HOME_BASE_DIGEST.md) for fields, token tasks, privacy, validation,
 and the lead's post-merge activation steps.
 
-## Assistant posting tokens
+## Assistant tokens
 
-An admin can let their own assistant (for example a home-base agent) post Markdown
-messages **as that admin** without a Clerk session. The credential is an
-`AgentPostingToken`: prefix `csg_ap_`, SHA-256 digest at rest, plaintext shown once,
-owned by an accepted, active admin, scope `messages:write` only. Clerk-authenticated
-endpoints reject the `csg_ap_` prefix the same way they reject home-base `csg_hb_`
-tokens, and a home-base token cannot post.
+An admin can let their own assistant (for example `scripts/hafa` or a home-base agent)
+read class queues, post messages or help replies, or grade submissions **as that admin**
+without a Clerk session. The credential is an `AgentPostingToken`: prefix `csg_ap_`,
+SHA-256 digest at rest, plaintext shown once, owned by an accepted, active admin, with
+one or more explicit scopes from `read`, `messages:write` (default), and `grading:write`.
+Only the allowlisted endpoints documented in [Agent CLI](AGENT_CLI.md) accept `csg_ap_`
+tokens; every other Clerk-authenticated endpoint rejects `csg_ap_` with `401`, missing
+scopes return `403` (`code: "forbidden_scope"`), and a home-base `csg_hb_` token cannot
+use these routes.
 
 ### `POST /api/v1/agent/messages`
 
@@ -1339,21 +1342,24 @@ not show it yet.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/v1/agent_posting_tokens` | List your own tokens (name, status, created, last used, expiry, revoked). |
-| `POST` | `/api/v1/agent_posting_tokens` | `{ "name": "Home base", "expires_in_days": 90 }` (1–365, or `null` for no expiry). Returns the plaintext `token` once. Maximum 10 active tokens. |
+| `GET` | `/api/v1/agent_posting_tokens` | List your own tokens (name, scopes, status, created, last used, expiry, revoked). |
+| `POST` | `/api/v1/agent_posting_tokens` | `{ "name": "Home base", "expires_in_days": 90, "scopes": ["read", "messages:write"] }` (`expires_in_days` 1–365 or `null`; `scopes` defaults to `["messages:write"]` and accepts any non-empty subset of `read`, `messages:write`, `grading:write`). Returns the plaintext `token` once. Maximum 10 active tokens. |
 | `PATCH` | `/api/v1/agent_posting_tokens/:id/revoke` | Revoke one of your tokens. Effective immediately. |
 
-The web UI is under **Profile and settings → Assistant posting tokens** (admins only).
-Console fallback: `bin/rails "agent_posting:tokens:create[USER_ID,Home base,90]"` prints
-the secret once; `bin/rails "agent_posting:tokens:revoke[TOKEN_ID]"` revokes it.
+The web UI is under **Admin → School settings → Assistant tokens** (admins only).
+Console fallback: `bin/rails "agent_posting:tokens:create[USER_ID,Home base,90,read messages:write]"` prints
+the secret once (omitting the 4th argument defaults to `messages:write`);
+`bin/rails "agent_posting:tokens:revoke[TOKEN_ID]"` revokes it.
 
-**Security notes.** A token can post as its owner anywhere the owner can post, and nothing
-else: it cannot read conversations, edit or delete messages, react, upload files, open
-realtime connections, or call any other endpoint. Anyone holding it can impersonate the
-owner in messages, so keep it in the assistant's secret store, give it an expiry,
-and revoke it from Settings if it might have leaked. Owners who stop being active admins
-disable their tokens automatically. The rate limit is held per API process (memory
-store), so with several processes the effective ceiling is a multiple of 30 per minute.
+**Security notes.** A token can only call the allowlisted endpoints covered by its
+granted scopes (`read`, `messages:write`, `grading:write`; see [Agent CLI](AGENT_CLI.md))
+and is pinned to its school. It cannot edit or delete messages, react, upload files, open
+realtime connections, manage users or tokens, or call any off-allowlist endpoint. Anyone
+holding it can act as the owner within those scopes, so keep it in the assistant's secret
+store, grant only the scopes needed, give it an expiry, and revoke it from Settings if it
+might have leaked. Owners who stop being active admins disable their tokens automatically.
+The rate limit is held per API process (memory store): 120 reads/min and 30 writes/min per
+token, so with several processes the effective ceiling scales with process count.
 
 
 ### School timezone in the session bootstrap

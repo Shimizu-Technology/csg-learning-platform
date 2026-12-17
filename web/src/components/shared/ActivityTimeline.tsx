@@ -30,6 +30,7 @@ const labels: Record<string, string> = {
   submission_created: 'Submitted work',
   submission_updated: 'Updated submitted work',
   submission_graded: 'Graded submitted work',
+  help_request_replied: 'Replied to a help request',
 }
 
 export function ActivityTimeline({ userId, cohortId, submissions }: {

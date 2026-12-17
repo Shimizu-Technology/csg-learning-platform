@@ -22,7 +22,7 @@ const labels: Record<string, string> = {
   grade_progress_exported_with_former_learners: 'Exported grades including former learners (CSV)',
   account_signed_in: 'Signed in', checkpoint_completed: 'Marked complete', checkpoint_reopened: 'Marked not complete',
   video_started: 'Started a lesson video', video_completed: 'Completed a lesson video', recording_started: 'Started a class recording',
-  recording_completed: 'Completed a class recording', submission_created: 'Submitted work', submission_updated: 'Updated submitted work', submission_graded: 'Graded submitted work',
+  recording_completed: 'Completed a class recording', submission_created: 'Submitted work', submission_updated: 'Updated submitted work', submission_graded: 'Graded submitted work', help_request_replied: 'Replied to a help request',
 };
 
 type ActivityParams = { user_id?: string; cohort_id?: string; name?: string; feed?: string; category?: string; learner_id?: string; days?: string };
