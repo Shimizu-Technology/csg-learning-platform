@@ -95,7 +95,9 @@ module ClerkAuthenticatable
 
   def authenticate_agent_token_request!
     required_scope = AgentPostingToken.required_scope_for(controller_path, action_name)
-    unless required_scope
+    # Without school scoping these endpoints would not be limited to the token's
+    # school, so only the isolated agent messages endpoint works then.
+    unless required_scope && SchoolContext.enabled?
       render_unauthorized("Invalid or expired token")
       return
     end
@@ -114,19 +116,17 @@ module ClerkAuthenticatable
     @current_user = token.user
     SchoolAuditLedger::Current.actor = @current_user
 
-    if SchoolContext.enabled?
-      school = token.school
-      raise SchoolContext::Denied unless school
+    school = token.school
+    raise SchoolContext::Denied unless school
 
-      requested_selector = request.headers[SchoolContext::SELECTOR_HEADER]
-      raise SchoolContext::Denied if !requested_selector.nil? && requested_selector != school.slug
+    requested_selector = request.headers[SchoolContext::SELECTOR_HEADER]
+    raise SchoolContext::Denied if !requested_selector.nil? && requested_selector != school.slug
 
-      authorize_school_request!
-      return if performed?
+    authorize_school_request!
+    return if performed?
 
-      unless current_school_context&.school_id == token.school_id && current_school_context.admin?
-        raise SchoolContext::Denied
-      end
+    unless current_school_context&.school_id == token.school_id && current_school_context.admin?
+      raise SchoolContext::Denied
     end
 
     unless token.allows_scope?(required_scope)

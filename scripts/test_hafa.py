@@ -68,6 +68,10 @@ class _StubServer:
         self.url = f"http://127.0.0.1:{self.port}"
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
 
+    @property
+    def writes(self) -> list[dict[str, Any]]:
+        return [request for request in self.requests if request["method"] != "GET"]
+
     def __enter__(self) -> "_StubServer":
         self._thread.start()
         return self
@@ -99,10 +103,22 @@ def _extract_approved_argv(output: str) -> list[str]:
     raise AssertionError(f"Approved command line not found in output:\n{output}")
 
 
-def _approved_sha(server: str, *args: Any) -> str:
-    """The hash covers the server, so compute it for the stub the command will call."""
-    with mock.patch.dict(os.environ, {"HAFA_API_URL": server}, clear=False):
-        return hafa.compute_approved_sha256(*args)
+def _send_lookup(req: dict[str, Any], http_h: http.server.BaseHTTPRequestHandler) -> None:
+    """Answer the destination lookups the CLI makes before and after approval."""
+    path = req["path"].split("?")[0]
+    if req["method"] == "GET" and path == "/api/v1/channels/42":
+        _send_json(http_h, 200, {"channel": {"id": 42, "name": "Class Chat", "cohort_id": 10, "cohort_name": "Cohort 10", "visibility": "cohort"}})
+    elif req["method"] == "GET" and path == "/api/v1/help_requests/7":
+        _send_json(http_h, 200, {"help_request": {
+            "id": 7, "status": "open", "cohort": {"id": 10, "name": "Cohort 10"},
+            "context_label": "Ruby Loops", "student": {"id": 2, "full_name": "Ada Lovelace"},
+        }})
+    elif req["method"] == "GET" and path == "/api/v1/submissions/99":
+        _send_json(http_h, 200, {"submission": {
+            "id": 99, "user_name": "Ada Lovelace", "content_block_title": "FizzBuzz", "updated_at": "2026-12-18T00:00:00.000000Z",
+        }})
+    else:
+        _send_json(http_h, 404, {"error": "Not found"})
 
 
 class HafaCliTest(unittest.TestCase):
@@ -127,6 +143,12 @@ class HafaCliTest(unittest.TestCase):
             with redirect_stdout(out), redirect_stderr(err):
                 code = hafa.main(argv)
         return code, out.getvalue(), err.getvalue()
+
+    def preview(self, command: list[str], stdin_text: str, api_url: str) -> list[str]:
+        """Run the dry run and return the approved command it prints."""
+        code, out, err = self.run_cli(command, stdin_text=stdin_text, api_url=api_url)
+        self.assertEqual(code, 0, err)
+        return _extract_approved_argv(out)
 
     def test_wrapper_injects_key_for_help_subcommand(self) -> None:
         bash = shutil.which("bash")
@@ -233,19 +255,9 @@ class HafaCliTest(unittest.TestCase):
             self.assertIn("Ada Lovelace — FizzBuzz", out)
             self.assertIn("2026-12-18T00:00:00.123456Z", out)
             self.assertIn(hafa.REDO_POSTS_TO_GITHUB_WARNING, out)
-            expected_sha = _approved_sha(srv.url,
-                "submissions.grade",
-                "PATCH /api/v1/submissions/99/grade",
-                {"submission_id": 99},
-                {
-                    "grade": "R",
-                    "feedback": "Please fix edge cases.",
-                    "base_submission_updated_at": "2026-12-18T00:00:00.123456Z",
-                },
-            )
-            self.assertIn(
-                f"Approved command: hafa submissions grade 99 --grade R --base-updated-at 2026-12-18T00:00:00.123456Z --approved-sha256 {expected_sha} --yes",
+            self.assertRegex(
                 out,
+                r"Approved command: hafa submissions grade 99 --grade R --base-updated-at 2026-12-18T00:00:00\.123456Z --approved-sha256 [0-9a-f]{64} --yes",
             )
             self.assertIn("pipe the exact same text into stdin", out)
 
@@ -315,28 +327,28 @@ class HafaCliTest(unittest.TestCase):
             msg_argv = _extract_approved_argv(out)
             srv.requests.clear()
 
-            # Missing stdin refused with 0 HTTP calls
+            # Missing stdin refused without sending
             code, _, err = self.run_cli(msg_argv, stdin_text="", api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
-            # Changed stdin refused with 0 HTTP calls
+            # Changed stdin refused without sending
             code, _, err = self.run_cli(msg_argv, stdin_text="Tampered message", api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
             self.assertIn("changed since preview", err)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
-            # Changed target flag refused with 0 HTTP calls
+            # Changed target flag refused without sending
             tampered_target = [a if a != "42" else "43" for a in msg_argv]
             code, _, err = self.run_cli(tampered_target, stdin_text="Original message", api_url=srv.url)
-            self.assertEqual(code, hafa.EXIT_USAGE)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertNotEqual(code, 0)
+            self.assertEqual(len(srv.writes), 0)
 
             # Unchanged stdin succeeds
             code, out, err = self.run_cli(msg_argv, stdin_text="Original message", api_url=srv.url)
             self.assertEqual(code, 0, err)
             self.assertIn("Sent message #55", out)
-            self.assertEqual(len(srv.requests), 1)
+            self.assertEqual(len(srv.writes), 1)
             srv.requests.clear()
 
             # Relative --file prints absolute path and detects file edits even from another cwd
@@ -359,16 +371,16 @@ class HafaCliTest(unittest.TestCase):
                 os.chdir(other_dir)
                 code, out, err = self.run_cli(file_msg_argv, api_url=srv.url)
                 self.assertEqual(code, 0, err)
-                self.assertEqual(len(srv.requests), 1)
+                self.assertEqual(len(srv.writes), 1)
                 srv.requests.clear()
 
-                # Edit file -> refused with 0 HTTP calls
+                # Edit file -> refused without sending
                 with open(body_file, "w", encoding="utf-8") as fh:
                     fh.write("Edited message body")
                 code, _, err = self.run_cli(file_msg_argv, api_url=srv.url)
                 self.assertEqual(code, hafa.EXIT_USAGE)
                 self.assertIn("changed since preview", err)
-                self.assertEqual(len(srv.requests), 0)
+                self.assertEqual(len(srv.writes), 0)
             finally:
                 os.chdir(old_cwd)
 
@@ -382,24 +394,24 @@ class HafaCliTest(unittest.TestCase):
             # Missing stdin refused
             code, _, _ = self.run_cli(help_argv, stdin_text="", api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
             # Changed stdin refused
             code, _, _ = self.run_cli(help_argv, stdin_text="Different reply.", api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
             # Dropped --resolve flag refused
             without_resolve = [a for a in help_argv if a != "--resolve"]
             code, _, _ = self.run_cli(without_resolve, stdin_text="Check your loop.", api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
             # Unchanged send succeeds (including short write-only response)
             code, out, err = self.run_cli(help_argv, stdin_text="Check your loop.", api_url=srv.url)
             self.assertEqual(code, 0, err)
             self.assertIn("Posted reply #88 on help request #7 [resolved]", out)
-            self.assertEqual(len(srv.requests), 1)
+            self.assertEqual(len(srv.writes), 1)
             srv.requests.clear()
 
             # Help reply with edited --file refused
@@ -414,7 +426,7 @@ class HafaCliTest(unittest.TestCase):
                 fh.write("Edited reply")
             code, _, _ = self.run_cli(reply_file_argv, api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
             # --- 3. Submissions grade (stdin, feedback file, rubric file, flag change, short response) ---
             code, out, err = self.run_cli(["submissions", "grade", "99", "--grade", "A"], stdin_text="Clean code!", api_url=srv.url)
@@ -426,24 +438,24 @@ class HafaCliTest(unittest.TestCase):
             code, _, err = self.run_cli(grade_stdin_argv, stdin_text="", api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
             self.assertIn("changed since preview", err)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
             # Changed stdin refused
             code, _, _ = self.run_cli(grade_stdin_argv, stdin_text="Changed feedback!", api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
             # Changed --grade flag refused
             changed_grade_argv = [a if a != "A" else "B" for a in grade_stdin_argv]
             code, _, _ = self.run_cli(changed_grade_argv, stdin_text="Clean code!", api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
             # Unchanged stdin grade succeeds and formats short write-only response cleanly
             code, out, err = self.run_cli(grade_stdin_argv, stdin_text="Clean code!", api_url=srv.url)
             self.assertEqual(code, 0, err)
             self.assertEqual(out.strip(), "Graded submission #99: A")
-            self.assertEqual(len(srv.requests), 1)
+            self.assertEqual(len(srv.writes), 1)
             srv.requests.clear()
 
             # Grade with --file and --rubric-file: detects edit to either file
@@ -464,28 +476,28 @@ class HafaCliTest(unittest.TestCase):
             self.assertIn(os.path.abspath(rubric_file), grade_files_argv)
             srv.requests.clear()
 
-            # Edit rubric file -> refused with 0 HTTP calls
+            # Edit rubric file -> refused without sending
             with open(rubric_file, "w", encoding="utf-8") as fh:
                 json.dump([{"rubric_criterion_id": 1, "rating": "exceeds", "feedback": "Changed"}], fh)
             code, _, _ = self.run_cli(grade_files_argv, api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
-            # Restore rubric file, edit feedback file -> refused with 0 HTTP calls
+            # Restore rubric file, edit feedback file -> refused without sending
             with open(rubric_file, "w", encoding="utf-8") as fh:
                 json.dump([{"rubric_criterion_id": 1, "rating": "meets", "feedback": "Clear"}], fh)
             with open(fb_file, "w", encoding="utf-8") as fh:
                 fh.write("Tampered feedback")
             code, _, _ = self.run_cli(grade_files_argv, api_url=srv.url)
             self.assertEqual(code, hafa.EXIT_USAGE)
-            self.assertEqual(len(srv.requests), 0)
+            self.assertEqual(len(srv.writes), 0)
 
             # Restore feedback file -> succeeds
             with open(fb_file, "w", encoding="utf-8") as fh:
                 fh.write("Solid work")
             code, out, err = self.run_cli(grade_files_argv, api_url=srv.url)
             self.assertEqual(code, 0, err)
-            self.assertEqual(len(srv.requests), 1)
+            self.assertEqual(len(srv.writes), 1)
 
     def test_messages_send_and_help_reply_require_keys_with_yes_and_retry_dropped_connections(self) -> None:
         attempts = {"messages": 0, "help": 0}
@@ -508,7 +520,7 @@ class HafaCliTest(unittest.TestCase):
                 attempts["help"] += 1
                 http_h.connection.close()
                 return
-            _send_json(http_h, 404, {"error": "Not found"})
+            _send_lookup(req, http_h)
 
         with _StubServer(handler) as srv:
             # Missing --idempotency-key with --yes
@@ -531,16 +543,9 @@ class HafaCliTest(unittest.TestCase):
             self.assertIn("--client-request-id is required with --yes", err)
             self.assertEqual(len(srv.requests), 0)
 
-            msg_sha = _approved_sha(srv.url,
-                "messages.send",
-                "POST /api/v1/agent/messages",
-                {"channel_id": 42, "direct_conversation_id": None, "recipient_user_id": None, "thread_root_id": None, "workspace_id": None},
-                {"body": "Hello class!", "channel_id": 42},
-                {"idempotency_key": "hafa-key-0001"},
-            )
             # Dropped connection on messages send retries with the exact same Idempotency-Key
             code, out, err = self.run_cli(
-                ["messages", "send", "--channel", "42", "--idempotency-key", "hafa-key-0001", "--approved-sha256", msg_sha, "--yes"],
+                self.preview(["messages", "send", "--channel", "42", "--idempotency-key", "hafa-key-0001"], "Hello class!", srv.url),
                 stdin_text="Hello class!",
                 api_url=srv.url,
             )
@@ -550,16 +555,9 @@ class HafaCliTest(unittest.TestCase):
             self.assertEqual(sent_keys, ["hafa-key-0001", "hafa-key-0001"])
             self.assertIn("Sent message #55", out)
 
-            help_sha = _approved_sha(srv.url,
-                "help.reply",
-                "POST /api/v1/help_requests/7/replies",
-                {"help_request_id": 7},
-                {"reply": {"body": "Check line 12.", "resolve": False, "client_request_id": "hafa-req-0001"}},
-                {"client_request_id": "hafa-req-0001"},
-            )
             # Persistent dropped connection on help reply retries, then prints client_request_id on failure
             code, out, err = self.run_cli(
-                ["help", "reply", "7", "--client-request-id", "hafa-req-0001", "--approved-sha256", help_sha, "--yes"],
+                self.preview(["help", "reply", "7", "--client-request-id", "hafa-req-0001"], "Check line 12.", srv.url),
                 stdin_text="Check line 12.",
                 api_url=srv.url,
             )
@@ -599,18 +597,11 @@ class HafaCliTest(unittest.TestCase):
                 http_h.end_headers()
                 http_h.wfile.write(raw)
                 return
-            _send_json(http_h, 404, {"error": "Not found"})
+            _send_lookup(req, http_h)
 
         with _StubServer(handler) as srv:
-            msg_sha = _approved_sha(srv.url,
-                "messages.send",
-                "POST /api/v1/agent/messages",
-                {"channel_id": 42, "direct_conversation_id": None, "recipient_user_id": None, "thread_root_id": None, "workspace_id": None},
-                {"body": "Hi", "channel_id": 42},
-                {"idempotency_key": "hafa-nonjson-01"},
-            )
             code, _, err = self.run_cli(
-                ["messages", "send", "--channel", "42", "--idempotency-key", "hafa-nonjson-01", "--approved-sha256", msg_sha, "--yes"],
+                self.preview(["messages", "send", "--channel", "42", "--idempotency-key", "hafa-nonjson-01"], "Hi", srv.url),
                 stdin_text="Hi",
                 api_url=srv.url,
             )
@@ -619,15 +610,8 @@ class HafaCliTest(unittest.TestCase):
             self.assertIn("hafa-nonjson-01", err)
             self.assertIn("re-run with the same --idempotency-key", err)
 
-            help_sha = _approved_sha(srv.url,
-                "help.reply",
-                "POST /api/v1/help_requests/7/replies",
-                {"help_request_id": 7},
-                {"reply": {"body": "Hi", "resolve": False, "client_request_id": "hafa-trunc-0001"}},
-                {"client_request_id": "hafa-trunc-0001"},
-            )
             code, _, err = self.run_cli(
-                ["help", "reply", "7", "--client-request-id", "hafa-trunc-0001", "--approved-sha256", help_sha, "--yes"],
+                self.preview(["help", "reply", "7", "--client-request-id", "hafa-trunc-0001"], "Hi", srv.url),
                 stdin_text="Hi",
                 api_url=srv.url,
             )
@@ -636,14 +620,8 @@ class HafaCliTest(unittest.TestCase):
             self.assertIn("hafa-trunc-0001", err)
             self.assertIn("re-run with the same --client-request-id", err)
 
-            grade_sha = _approved_sha(srv.url,
-                "submissions.grade",
-                "PATCH /api/v1/submissions/99/grade",
-                {"submission_id": 99},
-                {"grade": "A", "feedback": "Nice!", "base_submission_updated_at": "2026-12-18T00:00:00.000000Z"},
-            )
             code, _, err = self.run_cli(
-                ["submissions", "grade", "99", "--grade", "A", "--base-updated-at", "2026-12-18T00:00:00.000000Z", "--approved-sha256", grade_sha, "--yes"],
+                self.preview(["submissions", "grade", "99", "--grade", "A", "--base-updated-at", "2026-12-18T00:00:00.000000Z"], "Nice!", srv.url),
                 stdin_text="Nice!",
                 api_url=srv.url,
             )
@@ -752,13 +730,14 @@ class HafaCliTest(unittest.TestCase):
             # Recipient lookup skips 3-user group DM #99 and matches 2-user DM #8
             code, out, err = self.run_cli(["messages", "send", "--recipient", "2"], stdin_text="Hi Ada!", api_url=srv.url)
             self.assertEqual(code, 0, err)
-            self.assertIn("Ada Lovelace, DM #8", out)
+            self.assertIn("recipient user #2, DM #8 (Leon Admin, Ada Lovelace", out)
             self.assertNotIn("DM #99", out)
 
-            # Recipient with only a 3-user group DM is unverified
+            # Recipient with only a 3-user group DM has no approved command
             code, out, err = self.run_cli(["messages", "send", "--recipient", "3"], stdin_text="Hi Grace!", api_url=srv.url)
-            self.assertEqual(code, 0, err)
-            self.assertIn("recipient unverified", out)
+            self.assertEqual(code, hafa.EXIT_ERROR)
+            self.assertEqual(out, "")
+            self.assertIn("no 1:1 conversation", err)
 
             # Help reply lookup reads real cohort.{id, name}
             code, out, err = self.run_cli(["help", "reply", "7", "--resolve"], stdin_text="Check loop!", api_url=srv.url)
@@ -771,14 +750,16 @@ class HafaCliTest(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertIn("Ada Lovelace (Ruby Loops)", out)
 
-            # Lookup failure -> recipient unverified
+            # Lookup failure -> no approved command
             code, out, err = self.run_cli(["messages", "send", "--channel", "999"], stdin_text="Hi!", api_url=srv.url)
-            self.assertEqual(code, 0, err)
-            self.assertIn("recipient unverified", out)
+            self.assertEqual(code, hafa.EXIT_FORBIDDEN)
+            self.assertEqual(out, "")
+            self.assertIn("nothing was sent", err)
 
             code, out, err = self.run_cli(["help", "reply", "999"], stdin_text="Hi!", api_url=srv.url)
-            self.assertEqual(code, 0, err)
-            self.assertIn("recipient unverified", out)
+            self.assertEqual(code, hafa.EXIT_FORBIDDEN)
+            self.assertEqual(out, "")
+            self.assertIn("nothing was sent", err)
 
     def test_submissions_grade_yes_does_not_retry_and_reports_unknown_outcome_on_network_and_5xx(self) -> None:
         patch_calls = {"count": 0}
@@ -794,22 +775,10 @@ class HafaCliTest(unittest.TestCase):
                 else:
                     _send_json(http_h, 200, mode["response"])
                 return
-            _send_json(http_h, 404, {"error": "Not found"})
+            _send_lookup(req, http_h)
 
         with _StubServer(handler) as srv:
-            grade_sha = _approved_sha(srv.url,
-                "submissions.grade",
-                "PATCH /api/v1/submissions/99/grade",
-                {"submission_id": 99},
-                {"grade": "A", "feedback": "Nice!", "base_submission_updated_at": "2026-12-18T00:00:00.000000Z"},
-            )
-            grade_argv = [
-                "submissions", "grade", "99",
-                "--grade", "A",
-                "--base-updated-at", "2026-12-18T00:00:00.000000Z",
-                "--approved-sha256", grade_sha,
-                "--yes",
-            ]
+            grade_argv = self.preview(["submissions", "grade", "99", "--grade", "A"], "Nice!", srv.url)
 
             # Dropped connection
             code, _, err = self.run_cli(grade_argv, stdin_text="Nice!", api_url=srv.url)
@@ -838,48 +807,87 @@ class HafaCliTest(unittest.TestCase):
                     self.assertEqual(patch_calls["count"], 1)
                     self.assertIn("Outcome is unknown", err)
 
-    def test_approved_command_is_refused_on_another_server(self) -> None:
+    def test_approved_command_is_refused_when_its_surroundings_change(self) -> None:
+        changes: dict[str, Any] = {}
+
         def handler(req: dict[str, Any], http_h: http.server.BaseHTTPRequestHandler) -> None:
-            if req["method"] == "GET" and req["path"] == "/api/v1/submissions/99":
-                _send_json(http_h, 200, {"submission": {"id": 99, "updated_at": "2026-12-18T00:00:00.000000Z"}})
-            elif req["method"] == "GET":
-                _send_json(http_h, 404, {"error": "Not found"})
-            else:
+            path = req["path"].split("?")[0]
+            if req["method"] != "GET":
                 _send_json(http_h, 200, {"message": {"id": 1}, "reply": {"id": 1}, "submission": {"id": 99}})
+            elif path == "/api/v1/channels/42" and "visibility" in changes:
+                _send_json(http_h, 200, {"channel": {"id": 42, "name": "Class Chat", "cohort_id": 10, "cohort_name": "Cohort 10", "visibility": changes["visibility"]}})
+            elif path == "/api/v1/direct_conversations":
+                _send_json(http_h, 200, {"direct_conversations": [{
+                    "id": changes.get("dm_id", 8), "users": [{"id": 1, "full_name": "Leon"}, {"id": 2, "full_name": "Ada"}],
+                }]})
+            elif path == "/api/v1/submissions/99":
+                _send_json(http_h, 200, {"submission": {
+                    "id": 99, "user_name": "Ada", "content_block_title": "FizzBuzz", "updated_at": "2026-12-18T00:00:00Z",
+                    "redo_posts_to_github": changes.get("redo_posts_to_github", False),
+                }})
+            else:
+                _send_lookup(req, http_h)
 
-        commands = (
-            ["messages", "send", "--channel", "5"],
-            ["help", "reply", "7"],
-            ["submissions", "grade", "99", "--grade", "A"],
-        )
-        with _StubServer(handler) as previewed, _StubServer(handler) as other:
-            for command in commands:
+        channel = ["messages", "send", "--channel", "42"]
+        redo = ["submissions", "grade", "99", "--grade", "R"]
+        with _StubServer(handler) as srv, _StubServer(handler) as other:
+            for command in (channel, ["messages", "send", "--recipient", "2"], ["help", "reply", "7"], redo):
                 with self.subTest(command=command):
-                    code, out, err = self.run_cli(command, stdin_text="Hi", api_url=previewed.url)
-                    self.assertEqual(code, 0, err)
-                    self.assertIn(f"Server: {previewed.url}", out)
-                    approved = _extract_approved_argv(out)
-
+                    approved = self.preview(command, "Hi", srv.url)
+                    srv.requests.clear()
+                    # Another server
                     code, _, err = self.run_cli(approved, stdin_text="Hi", api_url=other.url)
                     self.assertEqual(code, hafa.EXIT_USAGE)
                     self.assertIn("server", err)
-                    self.assertEqual(other.requests, [])
-
-                    code, _, err = self.run_cli(approved, stdin_text="Hi", api_url=previewed.url)
+                    self.assertEqual(other.writes, [])
+                    # Another key: the server de-duplicates per key
+                    with mock.patch.dict(os.environ, {"HAFA_API_KEY": "csg_ap_" + "b" * 64}):
+                        code, _, _ = self.run_cli(approved, stdin_text="Hi", api_url=srv.url)
+                    self.assertEqual(code, hafa.EXIT_USAGE)
+                    self.assertEqual(srv.writes, [])
+                    # Nothing changed
+                    code, _, err = self.run_cli(approved, stdin_text="Hi", api_url=srv.url)
                     self.assertEqual(code, 0, err)
+                    self.assertEqual(len(srv.writes), 1)
+
+            # The approved conversation is posted to by ID
+            srv.requests.clear()
+            approved = self.preview(["messages", "send", "--recipient", "2"], "Hi", srv.url)
+            self.run_cli(approved, stdin_text="Hi", api_url=srv.url)
+            self.assertEqual(srv.writes[0]["body"], {"body": "Hi", "direct_conversation_id": 8})
+
+            for command, change in (
+                (channel, {"visibility": "public"}),
+                (["messages", "send", "--recipient", "2"], {"dm_id": 12}),
+                (redo, {"redo_posts_to_github": True}),
+            ):
+                with self.subTest(change=change):
+                    changes.clear()
+                    approved = self.preview(command, "Hi", srv.url)
+                    srv.requests.clear()
+                    changes.update(change)
+                    code, _, err = self.run_cli(approved, stdin_text="Hi", api_url=srv.url)
+                    self.assertEqual(code, hafa.EXIT_USAGE)
+                    self.assertIn("changed since preview", err)
+                    self.assertEqual(srv.writes, [])
 
     def test_send_without_saved_record_is_not_reported_as_sent(self) -> None:
-        with _StubServer(lambda _req, http_h: _send_json(http_h, 200, {})) as srv:
-            for command, key in ((["messages", "send", "--channel", "5"], "--idempotency-key"), (["help", "reply", "7"], "--client-request-id")):
+        def handler(req: dict[str, Any], http_h: http.server.BaseHTTPRequestHandler) -> None:
+            if req["method"] == "GET":
+                _send_lookup(req, http_h)
+            else:
+                _send_json(http_h, 200, {})
+
+        with _StubServer(handler) as srv:
+            for command, key in ((["messages", "send", "--channel", "42"], "--idempotency-key"), (["help", "reply", "7"], "--client-request-id")):
                 with self.subTest(command=command):
-                    code, out, err = self.run_cli(command, stdin_text="Hi", api_url=srv.url)
-                    self.assertEqual(code, 0, err)
+                    approved = self.preview(command, "Hi", srv.url)
                     srv.requests.clear()
-                    code, out, err = self.run_cli(_extract_approved_argv(out), stdin_text="Hi", api_url=srv.url)
+                    code, out, err = self.run_cli(approved, stdin_text="Hi", api_url=srv.url)
                     self.assertEqual(code, hafa.EXIT_ERROR)
                     self.assertEqual(out, "")
                     self.assertIn(f"re-run with the same {key}", err)
-                    self.assertEqual(len(srv.requests), hafa.MAX_RETRIES + 1)
+                    self.assertEqual(len(srv.writes), hafa.MAX_RETRIES + 1)
 
     def test_unusable_input_files_are_refused(self) -> None:
         base = ["submissions", "grade", "99", "--grade", "A", "--base-updated-at", "2026-12-18T00:00:00Z"]
@@ -889,6 +897,8 @@ class HafaCliTest(unittest.TestCase):
             for content, expected in (
                 (b'[{"rubric_criterion_id": 1, "rating": "met", "comment": "lost"}]', "unknown keys: comment"),
                 (b'{"rubric_criterion_id": 1}', "JSON array"),
+                (b'[{"rubric_criterion_id": 1, "rating": "met", "feedback": ["lost"]}]', "text for rating and feedback"),
+                (b'[{"rubric_criterion_id": "1", "rating": "met"}]', "number for rubric_criterion_id"),
                 (b"\xff\xfe", "Could not read"),
             ):
                 with self.subTest(content=content):
@@ -910,6 +920,15 @@ class HafaCliTest(unittest.TestCase):
                 [copied, "--help"],
                 env={"HOME": tmp_home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
                 capture_output=True, text=True, check=False, timeout=10,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("Hafa Class CLI not found", proc.stderr)
+
+            # HAFA_BIN as a bare name that resolves back to the wrapper on PATH
+            proc = subprocess.run(
+                [copied, "--help"],
+                env={"HOME": tmp_home, "HAFA_BIN": "hafa", "PATH": f"{tmp_home}:/usr/bin:/bin"},
+                cwd="/", capture_output=True, text=True, check=False, timeout=10,
             )
             self.assertEqual(proc.returncode, 1)
             self.assertIn("Hafa Class CLI not found", proc.stderr)

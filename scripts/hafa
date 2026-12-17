@@ -30,6 +30,7 @@ TIMEOUT_SECONDS = 30
 MAX_RETRIES = 2
 HELP_REQUESTS_LIST_LIMIT = 100
 REDO_POSTS_TO_GITHUB_WARNING = "Saving Redo will post this feedback to the student's GitHub repository as an issue."
+PASS_CLOSES_GITHUB_ISSUE_NOTE = "If an earlier Redo opened a GitHub issue for this exercise, a passing grade closes it and posts this feedback there."
 
 EXIT_ERROR = 1
 EXIT_USAGE = 2
@@ -118,6 +119,9 @@ def read_rubric_file(file_path: str) -> list[dict[str, Any]]:
             f"--rubric-file has unknown keys: {', '.join(unknown)}. Allowed: {', '.join(sorted(RUBRIC_RESULT_KEYS))}.",
             EXIT_USAGE,
         )
+    for entry in results:
+        if type(entry.get("rubric_criterion_id")) is not int or not isinstance(entry.get("rating"), str) or not isinstance(entry.get("feedback") or "", str):
+            raise CliError("--rubric-file entries need a number for rubric_criterion_id and text for rating and feedback.", EXIT_USAGE)
     return results
 
 
@@ -146,6 +150,8 @@ def compute_approved_sha256(
 ) -> str:
     envelope: dict[str, Any] = {
         "server": api_base_url(),
+        # The server de-duplicates per key, so a retry with a new key could post twice.
+        "credential": hashlib.sha256(require_api_key().encode("utf-8")).hexdigest(),
         "action": action,
         "endpoint": endpoint,
         "target": target,
@@ -166,7 +172,7 @@ def verify_approved_sha256(provided: str | None, expected: str) -> None:
     normalized = provided.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", normalized) or not hmac.compare_digest(normalized, expected):
         raise CliError(
-            "Content, target, server, or options changed since preview (--approved-sha256 mismatch). Run without --yes to preview again.",
+            "Content, destination, server, key, or options changed since preview (--approved-sha256 mismatch). Run without --yes to preview again.",
             EXIT_USAGE,
         )
 
@@ -552,76 +558,65 @@ def cmd_messages_search(args: argparse.Namespace) -> None:
     emit(data, args.json, fmt)
 
 
-def _lookup_message_target(args: argparse.Namespace) -> tuple[str, bool, dict[str, Any]]:
+def _unverified(target: str, reason: str, exit_code: int = EXIT_ERROR) -> CliError:
+    return CliError(f"Could not confirm who {target} reaches, so nothing was sent. {reason}", exit_code)
+
+
+def _lookup(target: str, path: str, key: str, query: dict[str, Any] | None = None) -> dict[str, Any]:
+    try:
+        record = request_json("GET", path, query=query, retryable=True).get(key)
+    except CliError as exc:
+        raise _unverified(target, str(exc), exc.exit_code) from exc
+    if not isinstance(record, dict) or record.get("id") is None:
+        raise _unverified(target, f"The response had no {key}.")
+    return record
+
+
+def _lookup_message_target(args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
+    """Describe the destination and return the facts the approval depends on."""
     if args.channel is not None:
         base = f"channel #{args.channel}"
-        try:
-            resp = request_json("GET", f"/api/v1/channels/{args.channel}", query={"message_limit": 1}, retryable=True)
-            ch = resp.get("channel") or {}
-            if ch:
-                name = ch.get("name")
-                cohort_name = ch.get("cohort_name")
-                parts = []
-                if name:
-                    parts.append(f"#{name}")
-                if cohort_name:
-                    parts.append(f"cohort: {cohort_name}")
-                desc = f"{base} ({', '.join(parts)})" if parts else base
-                return desc, True, {"channel_name": name, "cohort_name": cohort_name}
-        except CliError:
-            pass
-        return f"{base} (recipient unverified)", False, {}
+        ch = _lookup(base, f"/api/v1/channels/{args.channel}", "channel", {"message_limit": 1})
+        facts = {name: ch.get(name) for name in ("id", "name", "cohort_id", "cohort_name", "visibility")}
+        parts = [f"#{ch.get('name')}"]
+        if ch.get("cohort_name"):
+            parts.append(f"cohort: {ch['cohort_name']}")
+        if ch.get("visibility"):
+            parts.append(f"visibility: {ch['visibility']}")
+        return f"{base} ({', '.join(parts)})", facts
 
     if args.dm is not None:
         base = f"direct_conversation #{args.dm}"
+        dm = _lookup(base, f"/api/v1/direct_conversations/{args.dm}", "direct_conversation", {"message_limit": 1})
+    else:
+        base = f"recipient user #{args.recipient}"
         try:
-            resp = request_json("GET", f"/api/v1/direct_conversations/{args.dm}", query={"message_limit": 1}, retryable=True)
-            dm = resp.get("direct_conversation") or {}
-            if dm:
-                participants = [u.get("full_name") for u in dm.get("users", []) if u.get("full_name")]
-                cohort_name = dm.get("cohort_name")
-                parts = []
-                if participants:
-                    parts.append(", ".join(participants))
-                elif dm.get("title"):
-                    parts.append(str(dm["title"]))
-                if cohort_name:
-                    parts.append(f"cohort: {cohort_name}")
-                desc = f"{base} ({'; '.join(parts)})" if parts else base
-                return desc, True, {"participants": participants, "title": dm.get("title"), "cohort_name": cohort_name}
-        except CliError:
-            pass
-        return f"{base} (recipient unverified)", False, {}
-
-    base = f"recipient user #{args.recipient}"
-    try:
-        resp = request_json("GET", "/api/v1/direct_conversations", query={"student_id": args.recipient}, retryable=True)
-        dms = resp.get("direct_conversations", [])
-        if args.workspace is not None:
-            dms = [dm for dm in dms if dm.get("workspace_id") == args.workspace]
-        matches: list[tuple[dict[str, Any], dict[str, Any]]] = []
-        for dm in dms:
-            users = dm.get("users") or []
-            user_ids = {u.get("id") for u in users if u.get("id") is not None}
-            if len(users) != 2 or len(user_ids) != 2 or args.recipient not in user_ids:
-                continue
-            recipient_user = next((u for u in users if u.get("id") == args.recipient), None)
-            if recipient_user:
-                matches.append((dm, recipient_user))
-        if len(matches) == 1:
-            dm, user = matches[0]
-            name = user.get("full_name") or f"user#{args.recipient}"
-            cohort_name = dm.get("cohort_name")
-            extra = f", cohort: {cohort_name}" if cohort_name else ""
-            desc = f"{base} ({name}, DM #{dm.get('id')}{extra})"
-            return desc, True, {"recipient_name": name, "dm_id": dm.get("id"), "cohort_name": cohort_name}
+            resp = request_json("GET", "/api/v1/direct_conversations", query={"student_id": args.recipient}, retryable=True)
+        except CliError as exc:
+            raise _unverified(base, str(exc), exc.exit_code) from exc
+        # The server only posts to an existing 1:1 conversation, never a group DM.
+        matches = [
+            candidate for candidate in resp.get("direct_conversations", [])
+            if len(candidate.get("users") or []) == 2
+            and args.recipient in {user.get("id") for user in candidate["users"]}
+            and (args.workspace is None or candidate.get("workspace_id") == args.workspace)
+        ]
+        if not matches:
+            raise _unverified(base, "There is no 1:1 conversation with this person.")
         if len(matches) > 1:
-            dm_ids = [dm.get("id") for dm, _ in matches]
-            desc = f"{base} (multiple 1:1 DMs found; specify --workspace or --dm)"
-            return desc, False, {"ambiguous_dm_ids": dm_ids}
-    except CliError:
-        pass
-    return f"{base} (recipient unverified)", False, {}
+            raise _unverified(base, "There is more than one 1:1 conversation; use --dm or --workspace.", EXIT_USAGE)
+        dm = matches[0]
+        base += f", DM #{dm.get('id')}"
+
+    users = sorted(dm.get("users") or [], key=lambda user: user.get("id") or 0)
+    if not users:
+        raise _unverified(base, "The conversation has no participants.")
+    names = ", ".join(str(user.get("full_name") or f"user#{user.get('id')}") for user in users)
+    cohort = f"; cohort: {dm['cohort_name']}" if dm.get("cohort_name") else ""
+    return f"{base} ({names}{cohort})", {
+        "id": dm.get("id"),
+        "participants": [{"id": user.get("id"), "full_name": user.get("full_name")} for user in users],
+    }
 
 
 def cmd_messages_send(args: argparse.Namespace) -> None:
@@ -670,17 +665,18 @@ def cmd_messages_send(args: argparse.Namespace) -> None:
     if args.file:
         cmd_parts.extend(["--file", os.path.abspath(args.file)])
 
-    approval_target = {
-        "channel_id": args.channel,
-        "direct_conversation_id": args.dm,
-        "recipient_user_id": args.recipient,
-        "thread_root_id": args.thread,
-        "workspace_id": args.workspace,
-    }
+    resolved_desc, recipient_info = _lookup_message_target(args)
+    if args.recipient is not None:
+        # Post to the conversation that was shown, not whichever one matches later.
+        payload.pop("recipient_user_id")
+        payload.pop("workspace_id", None)
+        payload["direct_conversation_id"] = recipient_info["id"]
+    if args.thread is not None:
+        resolved_desc += f" (thread root #{args.thread})"
     approved_sha256 = compute_approved_sha256(
         "messages.send",
         "POST /api/v1/agent/messages",
-        approval_target,
+        recipient_info,
         payload,
         {"idempotency_key": key},
     )
@@ -692,16 +688,12 @@ def cmd_messages_send(args: argparse.Namespace) -> None:
         verify_approved_sha256(args.approved_sha256, approved_sha256)
 
     if not args.yes:
-        resolved_desc, verified, recipient_info = _lookup_message_target(args)
-        if args.thread is not None:
-            resolved_desc += f" (thread root #{args.thread})"
         preview = {
             "dry_run": True,
             "server": api_base_url(),
             "action": "messages.send",
             "endpoint": "POST /api/v1/agent/messages",
             "to": resolved_desc,
-            "recipient_verified": verified,
             "recipient": recipient_info,
             "idempotency_key": key,
             "approved_sha256": approved_sha256,
@@ -712,8 +704,6 @@ def cmd_messages_send(args: argparse.Namespace) -> None:
 
         def fmt_dry(d: dict[str, Any]) -> None:
             print(f"DRY RUN (not sent) — would POST /api/v1/agent/messages to {d['to']}")
-            if not d["recipient_verified"]:
-                print("Warning: recipient is unverified (lookup failed).")
             print(f"Server: {d['server']}")
             print(f"Idempotency-Key: {d['idempotency_key']}")
             print("--- body ---")
@@ -810,29 +800,24 @@ def cmd_help_show(args: argparse.Namespace) -> None:
     emit(data, args.json, fmt)
 
 
-def _lookup_help_request_target(help_request_id: int) -> tuple[str, bool, dict[str, Any]]:
+def _lookup_help_request_target(help_request_id: int) -> tuple[str, dict[str, Any]]:
     base = f"help request #{help_request_id}"
-    try:
-        resp = request_json("GET", f"/api/v1/help_requests/{help_request_id}", retryable=True)
-        hr = resp.get("help_request") or {}
-        if hr:
-            student = _help_request_student_name(hr)
-            context = hr.get("context_label") or hr.get("category") or ""
-            cohort_id, cohort_name = _help_request_cohort(hr)
-            status = hr.get("status")
-            details = f"{student} — {context}" if context else student
-            if cohort_name:
-                details += f", cohort: {cohort_name}"
-            if status:
-                details += f", status: {status}"
-            return (
-                f"{base} ({details})",
-                True,
-                {"student_name": student, "context_label": context, "cohort_id": cohort_id, "cohort_name": cohort_name, "status": status},
-            )
-    except CliError:
-        pass
-    return f"{base} (recipient unverified)", False, {}
+    hr = _lookup(base, f"/api/v1/help_requests/{help_request_id}", "help_request")
+    student = _help_request_student_name(hr)
+    context = hr.get("context_label") or hr.get("category") or ""
+    cohort_id, cohort_name = _help_request_cohort(hr)
+    details = f"{student} — {context}" if context else student
+    if cohort_name:
+        details += f", cohort: {cohort_name}"
+    if hr.get("status"):
+        details += f", status: {hr['status']}"
+    return f"{base} ({details})", {
+        "id": hr.get("id"),
+        "student_id": (hr.get("student") or {}).get("id"),
+        "student_name": student,
+        "context_label": context,
+        "cohort_id": cohort_id,
+    }
 
 
 def cmd_help_reply(args: argparse.Namespace) -> None:
@@ -865,10 +850,11 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
         }
     }
 
+    target_desc, recipient_info = _lookup_help_request_target(args.id)
     approved_sha256 = compute_approved_sha256(
         "help.reply",
         f"POST /api/v1/help_requests/{args.id}/replies",
-        {"help_request_id": args.id},
+        recipient_info,
         payload,
         {"client_request_id": req_id},
     )
@@ -886,7 +872,6 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
         verify_approved_sha256(args.approved_sha256, approved_sha256)
 
     if not args.yes:
-        target_desc, verified, recipient_info = _lookup_help_request_target(args.id)
         preview = {
             "dry_run": True,
             "server": api_base_url(),
@@ -894,7 +879,6 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
             "endpoint": f"POST /api/v1/help_requests/{args.id}/replies",
             "help_request_id": args.id,
             "to": target_desc,
-            "recipient_verified": verified,
             "recipient": recipient_info,
             "resolve": bool(args.resolve),
             "client_request_id": req_id,
@@ -907,8 +891,6 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
         def fmt_dry(d: dict[str, Any]) -> None:
             mode = "reply & resolve" if d["resolve"] else "reply"
             print(f"DRY RUN (not sent) — would {mode} on {d['to']}")
-            if not d["recipient_verified"]:
-                print("Warning: recipient is unverified (lookup failed).")
             print(f"Server: {d['server']}")
             print(f"client_request_id: {d['client_request_id']}")
             print("--- body ---")
@@ -1031,15 +1013,13 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
 
     feedback = read_body_text(args.file, required=False)
     base_updated_at = args.base_updated_at
-    submission_meta: dict[str, Any] | None = None
-
-    if not args.yes:
-        fetched = request_json("GET", f"/api/v1/submissions/{args.id}", retryable=True)
-        submission_meta = fetched.get("submission") or {}
-        if not base_updated_at:
-            base_updated_at = submission_meta.get("updated_at")
-        if not base_updated_at:
-            raise CliError("Could not determine base_submission_updated_at from submission.", EXIT_ERROR)
+    submission_meta = _lookup(f"submission #{args.id}", f"/api/v1/submissions/{args.id}", "submission")
+    if not base_updated_at:
+        base_updated_at = submission_meta.get("updated_at")
+    if not base_updated_at:
+        raise CliError("Could not determine base_submission_updated_at from submission.", EXIT_ERROR)
+    is_redo = args.grade.strip().upper() == "R"
+    redo_posts_to_github = is_redo and bool(submission_meta.get("redo_posts_to_github"))
 
     payload: dict[str, Any] = {
         "grade": args.grade,
@@ -1052,18 +1032,19 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
     approved_sha256 = compute_approved_sha256(
         "submissions.grade",
         f"PATCH /api/v1/submissions/{args.id}/grade",
-        {"submission_id": args.id},
+        {
+            "submission_id": args.id,
+            "user_name": submission_meta.get("user_name"),
+            "content_block_title": submission_meta.get("content_block_title"),
+            "redo_posts_to_github": redo_posts_to_github,
+        },
         payload,
     )
 
     if args.yes:
         verify_approved_sha256(args.approved_sha256, approved_sha256)
 
-    who = (
-        f"submission #{args.id} ({submission_meta.get('user_name')} — {submission_meta.get('content_block_title')})"
-        if submission_meta
-        else f"submission #{args.id}"
-    )
+    who = f"submission #{args.id} ({submission_meta.get('user_name')} — {submission_meta.get('content_block_title')})"
 
     if not args.yes:
         cmd_parts = [
@@ -1084,12 +1065,9 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
         approved_command = format_approved_command(cmd_parts)
         stdin_required = (not bool(args.file)) and bool(feedback)
 
-        redo_posts_to_github = bool(
-            args.grade.strip().upper() == "R"
-            and submission_meta
-            and submission_meta.get("redo_posts_to_github")
-        )
         warnings = [REDO_POSTS_TO_GITHUB_WARNING] if redo_posts_to_github else []
+        if feedback.strip() and not is_redo:
+            warnings.append(PASS_CLOSES_GITHUB_ISSUE_NOTE)
 
         preview = {
             "dry_run": True,
@@ -1109,8 +1087,8 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
             print(f"DRY RUN (not sent) — would grade {d['to']} as {args.grade}")
             print(f"Server: {d['server']}")
             print(f"base_submission_updated_at: {base_updated_at}")
-            if d["redo_posts_to_github"]:
-                print(f"Warning: {REDO_POSTS_TO_GITHUB_WARNING}")
+            for warning in d["warnings"]:
+                print(f"Note: {warning}")
             if "criterion_results" in payload:
                 print(f"criterion_results: {json.dumps(payload['criterion_results'])}")
             print("--- feedback ---")

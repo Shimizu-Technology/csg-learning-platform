@@ -2,6 +2,10 @@ require "test_helper"
 
 class AgentCliAccessTest < ActionDispatch::IntegrationTest
   def setup
+    # Scoped endpoints accept agent tokens only while school scoping is on.
+    @previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    @csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: "Code School of Guam", time_zone: "Pacific/Guam")
     ApiRateLimits::STORE.clear
     Api::V1::Agent::MessagesController::RATE_LIMIT_STORE.clear
 
@@ -59,6 +63,10 @@ class AgentCliAccessTest < ActionDispatch::IntegrationTest
       content_block: @block,
       text: "puts 'hello'"
     )
+  end
+
+  def teardown
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_slugs
   end
 
   test "read scope allows every allowlisted GET action and leaves unread state and user last_seen_at untouched" do
@@ -287,14 +295,11 @@ class AgentCliAccessTest < ActionDispatch::IntegrationTest
   end
 
   test "agent token is pinned to its school and refuses a different X-School-Slug" do
-    previous = ENV["ACTIVE_SCHOOL_SLUGS"]
-    csg = School.find_by(slug: School::CSG_SLUG) || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: "Code School of Guam", time_zone: "Pacific/Guam")
     other_school = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago")
-    SchoolMembership.create!(school: csg, user: @admin, role: :admin, state: :active)
     SchoolMembership.create!(school: other_school, user: @admin, role: :admin, state: :active)
 
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
-    csg_context = SchoolContext.resolve(user: @admin, selector: csg.slug)
+    csg_context = SchoolContext.resolve(user: @admin, selector: @csg.slug)
     _, csg_token = AgentPostingToken.issue!(user: @admin, name: "CSG CLI", scopes: [ "read" ], context: csg_context)
 
     # Matching selector succeeds
@@ -308,43 +313,35 @@ class AgentCliAccessTest < ActionDispatch::IntegrationTest
     # Different X-School-Slug is refused
     get "/api/v1/channels", headers: auth_headers(csg_token).merge("X-School-Slug" => "actualize")
     assert_response :forbidden
-  ensure
-    ENV["ACTIVE_SCHOOL_SLUGS"] = previous
   end
 
-  test "with school context off, AgentPostingToken#usable? refuses keys belonging to a non-CSG school" do
-    previous = ENV["ACTIVE_SCHOOL_SLUGS"]
-    csg = School.find_by(slug: School::CSG_SLUG) || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: "Code School of Guam", time_zone: "Pacific/Guam")
+  test "with school scoping off, only the isolated messages endpoint accepts a CSG key" do
     other_school = School.create!(slug: "actualize-off", name: "Actualize", time_zone: "America/Chicago")
-    SchoolMembership.create!(school: csg, user: @admin, role: :admin, state: :active)
     SchoolMembership.create!(school: other_school, user: @admin, role: :admin, state: :active)
 
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize-off"
-    csg_record, csg_token = AgentPostingToken.issue!(
-      user: @admin,
-      name: "CSG Key",
-      scopes: [ "read" ],
-      context: SchoolContext.resolve(user: @admin, selector: csg.slug)
-    )
-    other_record, other_token = AgentPostingToken.issue!(
-      user: @admin,
-      name: "Other School Key",
-      scopes: [ "read" ],
-      context: SchoolContext.resolve(user: @admin, selector: other_school.slug)
-    )
+    csg_token, other_token = [ School::CSG_SLUG, other_school.slug ].map do |slug|
+      AgentPostingToken.issue!(user: @admin, name: "#{slug} key", scopes: AgentPostingToken::SCOPES,
+        context: SchoolContext.resolve(user: @admin, selector: slug)).last
+    end
 
     ENV["ACTIVE_SCHOOL_SLUGS"] = ""
-    assert_not SchoolContext.enabled?
-    assert csg_record.usable?
-    assert_not other_record.usable?
-
-    get "/api/v1/channels", headers: auth_headers(csg_token)
-    assert_response :success
-
-    get "/api/v1/channels", headers: auth_headers(other_token)
+    [ "/api/v1/channels", "/api/v1/help_requests", "/api/v1/support_queue", "/api/v1/submissions/#{@submission.id}" ].each do |path|
+      get path, headers: auth_headers(csg_token)
+      assert_response :unauthorized, path
+    end
+    assert_no_difference "HelpRequestReply.count" do
+      post "/api/v1/help_requests/#{@help_request.id}/replies",
+        params: { reply: { body: "Not scoped", client_request_id: "flag-off-0001" } },
+        headers: auth_headers(csg_token), as: :json
+    end
     assert_response :unauthorized
-  ensure
-    ENV["ACTIVE_SCHOOL_SLUGS"] = previous
+
+    message = { channel_id: @channel.id, body: "Still posts" }
+    post "/api/v1/agent/messages", params: message, headers: auth_headers(other_token).merge("Idempotency-Key" => "flag-off-key-02"), as: :json
+    assert_response :unauthorized
+    post "/api/v1/agent/messages", params: message, headers: auth_headers(csg_token).merge("Idempotency-Key" => "flag-off-key-01"), as: :json
+    assert_response :created
   end
 
   test "help_request_replied activity events appear under the work category" do
@@ -511,7 +508,7 @@ class AgentCliAccessTest < ActionDispatch::IntegrationTest
   private
 
   def create_user(name, role)
-    User.create!(
+    user = User.create!(
       clerk_id: "cli_#{name}",
       email: "cli-#{name}@example.com",
       first_name: name.capitalize,
@@ -520,6 +517,8 @@ class AgentCliAccessTest < ActionDispatch::IntegrationTest
       community_terms_version: CommunityPolicy::VERSION,
       community_terms_accepted_at: Time.current
     )
+    SchoolMembership.find_or_create_by!(school: @csg, user: user) { |membership| membership.assign_attributes(role: role, state: :active) }
+    user
   end
 
   def auth_headers(token)
