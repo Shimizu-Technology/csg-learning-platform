@@ -21,7 +21,7 @@ module Api
           member_scope = SchoolContext.enabled? ? current_school_context.scope(DirectConversationMember) : DirectConversationMember
           scope = scope.where(id: member_scope.where(user_id: params[:student_id]).select(:direct_conversation_id))
           # The key's owner is in every conversation, so "with yourself" would match someone else's.
-          scope = scope.none if agent_token_request? && params[:student_id].to_s == current_user.id.to_s
+          scope = scope.none if agent_token_request? && params[:student_id].to_i == current_user.id
         end
         conversations = scope
           .includes({ workspace: :cohort }, :cohort, :users)
