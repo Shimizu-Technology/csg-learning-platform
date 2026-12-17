@@ -16,7 +16,7 @@ vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: mock
 
 const PLAINTEXT = `csg_ap_${'0'.repeat(64)}`
 const token = (overrides: Partial<AgentPostingToken> = {}): AgentPostingToken => ({
-  id: 1, name: 'Home base', scope: 'messages:write', status: 'active', token_hint: 'csg_ap_...',
+  id: 1, name: 'Home base', scope: 'messages:write', scopes: ['messages:write'], status: 'active', token_hint: 'csg_ap_...',
   created_at: '2026-11-01T00:00:00Z', last_used_at: null, expires_at: '2027-02-01T00:00:00Z', revoked_at: null, ...overrides,
 })
 
@@ -38,9 +38,9 @@ function type(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-it('lists tokens with status, created, last used and expiry, and only active ones can be revoked', async () => {
+it('lists tokens with status, scopes, created, last used and expiry, and only active ones can be revoked', async () => {
   await render([
-    token(),
+    token({ scopes: ['read', 'messages:write', 'grading:write'], scope: 'read messages:write grading:write' }),
     token({ id: 2, name: 'Old laptop', status: 'revoked', revoked_at: '2026-11-10T00:00:00Z', last_used_at: '2026-11-09T00:00:00Z' }),
     token({ id: 3, name: 'Trial', status: 'expired', expires_at: '2026-11-05T00:00:00Z' }),
     token({ id: 4, name: 'Forever', expires_at: null }),
@@ -48,6 +48,9 @@ it('lists tokens with status, created, last used and expiry, and only active one
   const rows = Array.from(container.querySelectorAll('li'))
   expect(rows).toHaveLength(4)
   expect(rows[0].textContent).toContain('Active')
+  expect(rows[0].textContent).toContain('read')
+  expect(rows[0].textContent).toContain('messages:write')
+  expect(rows[0].textContent).toContain('grading:write')
   expect(rows[0].textContent).toContain('Last used never')
   expect(rows[0].textContent).toContain('Expires Feb 1, 2027')
   expect(rows[1].textContent).toContain('Revoked')
@@ -64,12 +67,19 @@ it('creates a token and shows the plaintext exactly once with a copy button', as
   vi.mocked(api.createAgentPostingToken).mockResolvedValue({ data: { agent_posting_token: token({ id: 9, name: 'Home base' }), token: PLAINTEXT } } as never)
   vi.mocked(copyText).mockResolvedValue(true)
 
-  await act(async () => type(container.querySelector('input')!, '  Home base  '))
+  await act(async () => type(container.querySelector('input[type="text"], input:not([type])') as HTMLInputElement, '  Home base  '))
   await act(async () => { container.querySelector('select')!.value = '365'; container.querySelector('select')!.dispatchEvent(new Event('change', { bubbles: true })) })
+  const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+  expect(checkboxes.map((box) => box.checked)).toEqual([false, true, false])
+  await act(async () => checkboxes[0].click())
   await act(async () => button('Create token').click())
   await tick()
 
-  expect(api.createAgentPostingToken).toHaveBeenCalledWith({ name: 'Home base', expires_in_days: 365 })
+  expect(api.createAgentPostingToken).toHaveBeenCalledWith({
+    name: 'Home base',
+    expires_in_days: 365,
+    scopes: ['read', 'messages:write'],
+  })
   const revealed = container.querySelector<HTMLInputElement>('input[aria-label="New token"]')!
   expect(revealed.value).toBe(PLAINTEXT)
   expect(revealed.readOnly).toBe(true)
@@ -91,12 +101,19 @@ it('sends null expiry for no expiry and requires a name', async () => {
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('Give the token a name')
   expect(api.createAgentPostingToken).not.toHaveBeenCalled()
 
+  await act(async () => type(container.querySelector('input:not([type="checkbox"])') as HTMLInputElement, 'Another'))
+  const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+  await act(async () => checkboxes[1].click())
+  await act(async () => button('Create token').click())
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Choose at least one scope')
+  expect(api.createAgentPostingToken).not.toHaveBeenCalled()
+  await act(async () => checkboxes[1].click())
+
   vi.mocked(api.createAgentPostingToken).mockResolvedValue({ data: null, error: 'Revoke an existing assistant token before creating another (limit 10)' } as never)
-  await act(async () => type(container.querySelector('input')!, 'Another'))
   await act(async () => { container.querySelector('select')!.value = ''; container.querySelector('select')!.dispatchEvent(new Event('change', { bubbles: true })) })
   await act(async () => button('Create token').click())
   await tick()
-  expect(api.createAgentPostingToken).toHaveBeenCalledWith({ name: 'Another', expires_in_days: null })
+  expect(api.createAgentPostingToken).toHaveBeenCalledWith({ name: 'Another', expires_in_days: null, scopes: ['messages:write'] })
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('limit 10')
   expect(container.querySelector('input[aria-label="New token"]')).toBeNull()
 })

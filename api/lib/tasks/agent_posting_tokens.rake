@@ -1,12 +1,14 @@
 namespace :agent_posting do
   namespace :tokens do
-    desc "Issue a message-posting token for an accepted admin (prints the secret once)"
-    task :create, [ :user_id, :name, :expires_in_days ] => :environment do |_task, args|
+    desc "Issue an assistant token for an accepted admin (prints the secret once)"
+    task :create, [ :user_id, :name, :expires_in_days, :scopes ] => :environment do |_task, args|
       user = User.find(Integer(args.fetch(:user_id)))
       days = args[:expires_in_days].presence
       expires_at = days && Integer(days).days.from_now
-      record, plaintext = AgentPostingToken.issue!(user: user, name: args.fetch(:name), expires_at: expires_at)
-      warn "Created assistant posting token ID #{record.id} (#{record.name}); save the following secret securely now."
+      raw_scopes = args[:scopes].presence
+      scopes = raw_scopes && raw_scopes.split(/[\s,]+/).reject(&:blank?)
+      record, plaintext = AgentPostingToken.issue!(user: user, name: args.fetch(:name), expires_at: expires_at, scopes: scopes)
+      warn "Created assistant token ID #{record.id} (#{record.name}, scopes: #{record.scopes.join(', ')}); save the following secret securely now."
       puts plaintext
     end
 

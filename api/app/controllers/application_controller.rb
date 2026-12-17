@@ -181,7 +181,7 @@ class ApplicationController < ActionController::API
   end
 
   def account_only_action? = false
-  def school_selector = request.headers[SchoolContext::SELECTOR_HEADER]
+  def school_selector = @agent_posting_token&.school&.slug || request.headers[SchoolContext::SELECTOR_HEADER]
   def school_invitation_token = nil
   def current_school_context = SchoolContext.current
 

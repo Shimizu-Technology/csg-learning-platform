@@ -1,0 +1,380 @@
+require "test_helper"
+
+class AgentCliAccessTest < ActionDispatch::IntegrationTest
+  def setup
+    ApiRateLimits::STORE.clear
+    Api::V1::Agent::MessagesController::RATE_LIMIT_STORE.clear
+
+    @curriculum = Curriculum.create!(name: "Agent CLI curriculum")
+    @module = CurriculumModule.create!(curriculum: @curriculum, name: "Week 1", position: 0)
+    @lesson = Lesson.create!(curriculum_module: @module, title: "Intro Lesson", position: 0, release_day: 1, published: true)
+    @rubric = Rubric.create!(
+      curriculum: @curriculum,
+      title: "Core Rubric",
+      rubric_criteria_attributes: [ { title: "Clarity", description: "Code is easy to read", position: 0 } ]
+    )
+    @criterion = @rubric.rubric_criteria.first!
+    @block = ContentBlock.create!(
+      lesson: @lesson,
+      block_type: :exercise,
+      title: "FizzBuzz",
+      position: 0,
+      rubric: @rubric
+    )
+    @cohort = Cohort.create!(curriculum: @curriculum, name: "Agent CLI Cohort", start_date: Date.current, status: :active)
+    @channel = @cohort.channels.find_by!(name: "Class Chat")
+
+    @admin = create_user("cliadmin", :admin)
+    @student = create_user("clistudent", :student)
+    @enrollment = Enrollment.create!(user: @student, cohort: @cohort, status: :active)
+    @conversation = DirectConversation.find_or_create_for!(workspace: @cohort.workspace, users: [ @admin, @student ])
+
+    @channel_message = @channel.messages.create!(author: @student, body: "Unique needle in channel")
+    @thread_reply = @channel.messages.create!(author: @student, body: "Thread follow up", parent_message: @channel_message)
+    @dm_message = @conversation.messages.create!(author: @student, body: "Private question needle")
+    @notification = Notification.create!(
+      user: @admin,
+      notification_type: :direct_message,
+      title: "New DM",
+      body: "Private question needle",
+      path: "/messages/dm/#{@conversation.id}",
+      notifiable: @dm_message
+    )
+
+    @help_request = HelpRequest.create!(
+      student: @student,
+      cohort: @cohort,
+      context_type: :lesson,
+      context_source: :primary,
+      context_id: @lesson.id,
+      context_label: @lesson.title,
+      context_path: "/lessons/#{@lesson.id}",
+      category: :concept,
+      urgency: :normal,
+      message: "Need help with loops"
+    )
+    @submission = Submission.create!(
+      user: @student,
+      enrollment: @enrollment,
+      content_block: @block,
+      text: "puts 'hello'"
+    )
+  end
+
+  test "read scope allows every allowlisted GET action and leaves unread state and user last_seen_at untouched" do
+    record, token = AgentPostingToken.issue!(user: @admin, name: "Reader", scopes: [ "read" ])
+    read_state = @admin.channel_read_states.create!(channel: @channel, last_read_at: 1.day.ago)
+    dm_member = @conversation.direct_conversation_members.find_by!(user: @admin)
+    original_dm_read_at = dm_member.last_read_at
+    original_last_seen = @admin.last_seen_at
+
+    [
+      "/api/v1/grading_queue",
+      "/api/v1/submissions",
+      "/api/v1/submissions/#{@submission.id}",
+      "/api/v1/help_requests",
+      "/api/v1/help_requests/#{@help_request.id}",
+      "/api/v1/support_queue",
+      "/api/v1/channels",
+      "/api/v1/channels/#{@channel.id}",
+      "/api/v1/direct_conversations",
+      "/api/v1/direct_conversations/#{@conversation.id}",
+      "/api/v1/messages/#{@channel_message.id}/thread",
+      "/api/v1/messages/search?q=needle"
+    ].each do |path|
+      get path, headers: auth_headers(token)
+      assert_response :success, "Expected 200 on #{path}, got #{response.status}: #{response.body}"
+      assert_equal "no-store", response.headers["Cache-Control"]
+    end
+
+    assert_equal read_state.last_read_at, read_state.reload.last_read_at
+    assert_nil read_state.last_read_message_id
+    assert_nil dm_member.reload.last_read_at
+    assert_nil @notification.reload.read_at
+    assert_nil @admin.reload.last_seen_at
+    assert record.reload.last_used_at.present?
+  end
+
+  test "each scope is refused on actions requiring another scope with 403 forbidden_scope" do
+    _, read_token = AgentPostingToken.issue!(user: @admin, name: "Read only", scopes: [ "read" ])
+    _, msg_token = AgentPostingToken.issue!(user: @admin, name: "Messages only", scopes: [ "messages:write" ])
+    _, grade_token = AgentPostingToken.issue!(user: @admin, name: "Grading only", scopes: [ "grading:write" ])
+
+    # read token cannot write messages, reply to help requests, or grade
+    post "/api/v1/agent/messages",
+      params: { channel_id: @channel.id, body: "Nope" },
+      headers: auth_headers(read_token).merge("Idempotency-Key" => "scope-deny-0001"),
+      as: :json
+    assert_forbidden_scope("messages:write")
+
+    post "/api/v1/help_requests/#{@help_request.id}/replies",
+      params: { reply: { body: "Nope" } },
+      headers: auth_headers(read_token),
+      as: :json
+    assert_forbidden_scope("messages:write")
+
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: { grade: "A", feedback: "Good", base_submission_updated_at: @submission.updated_at.iso8601(6) },
+      headers: auth_headers(read_token),
+      as: :json
+    assert_forbidden_scope("grading:write")
+
+    # messages:write token cannot read or grade
+    get "/api/v1/grading_queue", headers: auth_headers(msg_token)
+    assert_forbidden_scope("read")
+
+    get "/api/v1/help_requests", headers: auth_headers(msg_token)
+    assert_forbidden_scope("read")
+
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: { grade: "A", feedback: "Good", base_submission_updated_at: @submission.updated_at.iso8601(6) },
+      headers: auth_headers(msg_token),
+      as: :json
+    assert_forbidden_scope("grading:write")
+
+    # grading:write token cannot read or write messages/help replies
+    get "/api/v1/submissions", headers: auth_headers(grade_token)
+    assert_forbidden_scope("read")
+
+    post "/api/v1/agent/messages",
+      params: { channel_id: @channel.id, body: "Nope" },
+      headers: auth_headers(grade_token).merge("Idempotency-Key" => "scope-deny-0002"),
+      as: :json
+    assert_forbidden_scope("messages:write")
+
+    post "/api/v1/help_requests/#{@help_request.id}/replies",
+      params: { reply: { body: "Nope" } },
+      headers: auth_headers(grade_token),
+      as: :json
+    assert_forbidden_scope("messages:write")
+  end
+
+  test "off-allowlist endpoints refuse even a full-scope agent token with 401" do
+    _, full_token = AgentPostingToken.issue!(
+      user: @admin,
+      name: "Full CLI",
+      scopes: AgentPostingToken::SCOPES
+    )
+
+    get "/api/v1/users", headers: auth_headers(full_token)
+    assert_response :unauthorized
+
+    get "/api/v1/agent_posting_tokens", headers: auth_headers(full_token)
+    assert_response :unauthorized
+
+    patch "/api/v1/channels/#{@channel.id}/read", headers: auth_headers(full_token), as: :json
+    assert_response :unauthorized
+
+    patch "/api/v1/direct_conversations/#{@conversation.id}/read", headers: auth_headers(full_token), as: :json
+    assert_response :unauthorized
+
+    post "/api/v1/channels/#{@channel.id}/messages", params: { body: "Direct post" }, headers: auth_headers(full_token), as: :json
+    assert_response :unauthorized
+
+    patch "/api/v1/help_requests/#{@help_request.id}", params: { help_request: { status: "acknowledged" } }, headers: auth_headers(full_token), as: :json
+    assert_response :unauthorized
+  end
+
+  test "messages:write allows help request replies with idempotency and activity traceability" do
+    record, token = AgentPostingToken.issue!(user: @admin, name: "Support bot", scopes: [ "messages:write" ])
+
+    assert_difference("HelpRequestReply.count", 1) do
+      assert_difference("ActivityEvent.where(event_type: 'help_request_replied', agent_posting_token_id: record.id).count", 1) do
+        post "/api/v1/help_requests/#{@help_request.id}/replies",
+          params: { reply: { body: "Try checking your loop condition.", resolve: false, client_request_id: "hafa-reply-0001" } },
+          headers: auth_headers(token),
+          as: :json
+      end
+    end
+    assert_response :created
+    reply_id = JSON.parse(response.body).dig("reply", "id")
+    event = ActivityEvent.find_by!(event_type: "help_request_replied", record_type: "HelpRequestReply", record_id: reply_id)
+    assert_equal record.id, event.agent_posting_token_id
+    assert_equal @admin.id, event.actor_id
+    assert_equal @student.id, event.subject_user_id
+
+    # Retry with the same client_request_id replays without duplicating reply or audit event
+    assert_no_difference([ "HelpRequestReply.count", "ActivityEvent.count" ]) do
+      post "/api/v1/help_requests/#{@help_request.id}/replies",
+        params: { reply: { body: "Try checking your loop condition.", resolve: false, client_request_id: "hafa-reply-0001" } },
+        headers: auth_headers(token),
+        as: :json
+    end
+    assert_response :created
+    assert_equal true, JSON.parse(response.body).fetch("replayed")
+  end
+
+  test "grading:write enforces stale 409, rubric completeness, Redo feedback rule, and records token traceability" do
+    record, token = AgentPostingToken.issue!(user: @admin, name: "Grader bot", scopes: [ "grading:write" ])
+
+    # Stale timestamp returns 409
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "A",
+        feedback: "Great work",
+        base_submission_updated_at: 1.hour.ago.iso8601(6),
+        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", feedback: "Clear" } ]
+      },
+      headers: auth_headers(token),
+      as: :json
+    assert_response :conflict
+    assert_equal "stale_submission", JSON.parse(response.body).fetch("code")
+
+    # Redo without feedback returns 422
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "R",
+        feedback: "   ",
+        base_submission_updated_at: @submission.updated_at.iso8601(6)
+      },
+      headers: auth_headers(token),
+      as: :json
+    assert_response :unprocessable_entity
+    assert_includes JSON.parse(response.body).fetch("errors").first, "Write feedback before choosing Redo"
+
+    # Passing grade with incomplete rubric returns 422
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "A",
+        feedback: "Great work",
+        base_submission_updated_at: @submission.updated_at.iso8601(6),
+        criterion_results: []
+      },
+      headers: auth_headers(token),
+      as: :json
+    assert_response :unprocessable_entity
+
+    # Valid grade saves and links ActivityEvent to the agent token
+    assert_difference("ActivityEvent.where(event_type: 'submission_graded', agent_posting_token_id: record.id).count", 1) do
+      patch "/api/v1/submissions/#{@submission.id}/grade",
+        params: {
+          grade: "A",
+          feedback: "Clean solution!",
+          base_submission_updated_at: @submission.updated_at.iso8601(6),
+          criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", feedback: "Clear" } ]
+        },
+        headers: auth_headers(token),
+        as: :json
+    end
+    assert_response :success
+    assert_equal "A", @submission.reload.grade
+    event = ActivityEvent.where(event_type: "submission_graded", record_type: "Submission", record_id: @submission.id).last
+    assert_equal record.id, event.agent_posting_token_id
+  end
+
+  test "revoked, expired, archived, and demoted owner tokens are refused on allowlisted endpoints" do
+    revoked_record, revoked_token = AgentPostingToken.issue!(user: @admin, name: "Revoked", scopes: [ "read" ])
+    revoked_record.revoke!
+    get "/api/v1/channels", headers: auth_headers(revoked_token)
+    assert_response :unauthorized
+
+    expired_record, expired_token = AgentPostingToken.issue!(user: @admin, name: "Expired", scopes: [ "read" ], expires_at: 1.hour.from_now)
+    expired_record.update_column(:expires_at, 1.minute.ago)
+    get "/api/v1/channels", headers: auth_headers(expired_token)
+    assert_response :unauthorized
+
+    archived_admin = create_user("archivedadmin", :admin)
+    _, archived_token = AgentPostingToken.issue!(user: archived_admin, name: "Archived", scopes: [ "read" ])
+    archived_admin.update!(archived_at: Time.current)
+    get "/api/v1/channels", headers: auth_headers(archived_token)
+    assert_response :unauthorized
+
+    demoted_admin = create_user("demotedadmin", :admin)
+    _, demoted_token = AgentPostingToken.issue!(user: demoted_admin, name: "Demoted", scopes: [ "read" ])
+    demoted_admin.update!(role: :instructor)
+    get "/api/v1/channels", headers: auth_headers(demoted_token)
+    assert_response :unauthorized
+  end
+
+  test "agent token is pinned to its school and refuses a different X-School-Slug" do
+    previous = ENV["ACTIVE_SCHOOL_SLUGS"]
+    csg = School.find_by(slug: School::CSG_SLUG) || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: "Code School of Guam", time_zone: "Pacific/Guam")
+    other_school = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago")
+    SchoolMembership.create!(school: csg, user: @admin, role: :admin, state: :active)
+    SchoolMembership.create!(school: other_school, user: @admin, role: :admin, state: :active)
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+    csg_context = SchoolContext.resolve(user: @admin, selector: csg.slug)
+    _, csg_token = AgentPostingToken.issue!(user: @admin, name: "CSG CLI", scopes: [ "read" ], context: csg_context)
+
+    # Matching selector succeeds
+    get "/api/v1/channels", headers: auth_headers(csg_token).merge("X-School-Slug" => "csg")
+    assert_response :success
+
+    # Omitting selector pins to token's own school even though admin has two schools
+    get "/api/v1/channels", headers: auth_headers(csg_token)
+    assert_response :success
+
+    # Different X-School-Slug is refused
+    get "/api/v1/channels", headers: auth_headers(csg_token).merge("X-School-Slug" => "actualize")
+    assert_response :forbidden
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous
+  end
+
+  test "token management API accepts scopes, defaults old callers to messages:write, and rejects invalid scopes" do
+    # Default caller without scopes keeps messages:write
+    post "/api/v1/agent_posting_tokens", params: { name: "Legacy client" }, headers: clerk_headers(@admin), as: :json
+    assert_response :created
+    body = JSON.parse(response.body)
+    assert_equal "messages:write", body.dig("agent_posting_token", "scope")
+    assert_equal [ "messages:write" ], body.dig("agent_posting_token", "scopes")
+
+    # Multi-scope creation
+    post "/api/v1/agent_posting_tokens",
+      params: { name: "Full CLI", scopes: [ "grading:write", "read", "messages:write" ] },
+      headers: clerk_headers(@admin),
+      as: :json
+    assert_response :created
+    body = JSON.parse(response.body)
+    assert_equal [ "read", "messages:write", "grading:write" ], body.dig("agent_posting_token", "scopes")
+    assert_equal "read messages:write grading:write", body.dig("agent_posting_token", "scope")
+
+    # Invalid / empty scopes rejected
+    post "/api/v1/agent_posting_tokens", params: { name: "Empty", scopes: [] }, headers: clerk_headers(@admin), as: :json
+    assert_response :unprocessable_entity
+    post "/api/v1/agent_posting_tokens", params: { name: "Unknown", scopes: [ "admin" ] }, headers: clerk_headers(@admin), as: :json
+    assert_response :unprocessable_entity
+  end
+
+  test "per-token rate limit returns 429 on allowlisted read endpoints" do
+    _, token = AgentPostingToken.issue!(user: @admin, name: "Rate test", scopes: [ "read" ])
+    limit = ApiRateLimits::AGENT_TOKEN.dig(:read, :to)
+    limit.times do
+      get "/api/v1/channels", headers: auth_headers(token)
+      assert_response :success
+    end
+
+    get "/api/v1/channels", headers: auth_headers(token)
+    assert_response :too_many_requests
+  end
+
+  private
+
+  def create_user(name, role)
+    User.create!(
+      clerk_id: "cli_#{name}",
+      email: "cli-#{name}@example.com",
+      first_name: name.capitalize,
+      last_name: "Test",
+      role: role,
+      community_terms_version: CommunityPolicy::VERSION,
+      community_terms_accepted_at: Time.current
+    )
+  end
+
+  def auth_headers(token)
+    { "Authorization" => "Bearer #{token}" }
+  end
+
+  def clerk_headers(user)
+    { "Authorization" => "Bearer test_token_#{user.id}" }
+  end
+
+  def assert_forbidden_scope(expected_scope)
+    assert_response :forbidden
+    payload = JSON.parse(response.body)
+    assert_equal "forbidden_scope", payload.fetch("code")
+    assert_equal expected_scope, payload.fetch("scope")
+  end
+end

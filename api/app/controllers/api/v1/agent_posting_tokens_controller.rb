@@ -22,11 +22,14 @@ module Api
       def create
         expires_at = requested_expiry
         return if performed?
+        scopes = requested_scopes
+        return if performed?
 
         record, plaintext = AgentPostingToken.issue!(
           user: current_user,
           name: params[:name],
           expires_at: expires_at,
+          scopes: scopes,
           context: current_school_context
         )
         render json: { agent_posting_token: token_json(record), token: plaintext }, status: :created
@@ -65,11 +68,24 @@ module Api
         days.to_i.days.from_now
       end
 
+      def requested_scopes
+        return nil unless params.key?(:scopes)
+
+        raw = params[:scopes]
+        unless raw.is_a?(Array) && raw.all? { |entry| entry.is_a?(String) }
+          render json: { errors: [ "Scopes must be a list of allowed scopes" ] }, status: :unprocessable_entity
+          return nil
+        end
+
+        raw
+      end
+
       def token_json(token)
         {
           id: token.id,
           name: token.name,
           scope: token.scope,
+          scopes: token.scopes,
           status: token.status,
           token_hint: "#{AgentPostingToken::PREFIX}...",
           created_at: token.created_at,

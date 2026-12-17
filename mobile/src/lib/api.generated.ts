@@ -16081,6 +16081,8 @@ export interface components {
             block_ids?: number[];
             /** @description Included for feature_disabled. */
             feature?: string;
+            /** @description Included with code forbidden_scope: the missing agent token scope. */
+            scope?: string;
             /** @description Included when community terms acceptance is required. */
             community_policy?: components["schemas"]["CommunityPolicy"];
             /** @description Included with code observer_acknowledgement_required. */
@@ -16355,8 +16357,8 @@ export interface components {
         AgentPostingToken: {
             id: number;
             name: string;
-            /** @constant */
-            scope: "messages:write";
+            scope: string;
+            scopes: ("read" | "messages:write" | "grading:write")[];
             /** @enum {unknown} */
             status: "active" | "expired" | "revoked";
             token_hint: string;

@@ -57,7 +57,7 @@ class HelpRequest < ApplicationRecord
   # `client_request_id` makes a retry safe: under the row lock, a reply this
   # author already saved with the same id is returned (marked `replayed`)
   # instead of a second one, even after that first reply resolved the request.
-  def reply!(staff, body:, resolve: false, client_request_id: nil)
+  def reply!(staff, body:, resolve: false, client_request_id: nil, agent_posting_token: nil)
     text = MarkdownText.trim_blank_lines(body)
     with_lock do
       if client_request_id && (earlier = replies.find_by(author_id: staff.id, client_request_id: client_request_id))
@@ -72,6 +72,16 @@ class HelpRequest < ApplicationRecord
       attributes.merge!(status: :resolved, resolved_at: now) if resolve
       attributes[:status] = :acknowledged if status_open? && !resolve
       update!(attributes)
+      if agent_posting_token
+        ActivityEvent.record!(
+          event_type: "help_request_replied",
+          actor: staff,
+          subject_user: student,
+          cohort: cohort,
+          record: reply,
+          agent_posting_token: agent_posting_token
+        )
+      end
       reply
     end
   end

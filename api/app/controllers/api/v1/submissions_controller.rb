@@ -248,7 +248,8 @@ module Api
         ai_grading_attribution_result = nil
 
         enrollment = @submission.enrollment
-        writer = SubmissionGradeWriter.new(submission: @submission, grader: current_user, school_features: school_features, context: current_school_context).prepare(grade)
+        writer = SubmissionGradeWriter.new(submission: @submission, grader: current_user, school_features: school_features,
+          context: current_school_context, agent_posting_token: @agent_posting_token).prepare(grade)
         # Lock order (Curriculum.lock_for_content!, CurriculumCopyForCohort): the curriculum FOR
         # SHARE, then the enrollment guard, then the submission. A scale change (curricula#update,
         # FOR UPDATE) waits for this grade, or this grade waits for it and then reads the new scale.

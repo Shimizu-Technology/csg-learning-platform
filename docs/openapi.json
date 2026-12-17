@@ -23780,6 +23780,10 @@
             "type": "string",
             "description": "Included for feature_disabled."
           },
+          "scope": {
+            "type": "string",
+            "description": "Included with code forbidden_scope: the missing agent token scope."
+          },
           "community_policy": {
             "$ref": "#/components/schemas/CommunityPolicy",
             "description": "Included when community terms acceptance is required."
@@ -24813,7 +24817,18 @@
             "type": "string"
           },
           "scope": {
-            "const": "messages:write"
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "read",
+                "messages:write",
+                "grading:write"
+              ]
+            },
+            "minItems": 1
           },
           "status": {
             "enum": [
@@ -24851,6 +24866,7 @@
           "id",
           "name",
           "scope",
+          "scopes",
           "status",
           "token_hint",
           "created_at",

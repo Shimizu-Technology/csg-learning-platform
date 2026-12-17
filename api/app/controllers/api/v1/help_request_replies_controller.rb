@@ -44,7 +44,8 @@ module Api
         return create_follow_up(help_request, body) unless current_school_staff?
 
         resolve = ActiveModel::Type::Boolean.new.cast(reply_params[:resolve]) == true
-        reply = help_request.reply!(current_user, body: body, resolve: resolve, client_request_id: client_request_id)
+        reply = help_request.reply!(current_user, body: body, resolve: resolve, client_request_id: client_request_id,
+          agent_posting_token: @agent_posting_token)
         unless reply
           render json: { error: "Resolved or canceled help requests cannot be changed" }, status: :unprocessable_entity
           return

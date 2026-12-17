@@ -228,7 +228,9 @@ class AgentPostingTest < ActionDispatch::IntegrationTest
       post "/api/v1/direct_conversations/#{@conversation.id}/messages", params: { body: "Normal path" }, headers: { "Authorization" => "Bearer #{@token}" }, as: :json
       assert_response :unauthorized
       get "/api/v1/direct_conversations", headers: { "Authorization" => "Bearer #{@token}" }
-      assert_response :unauthorized
+      assert_response :forbidden
+      assert_equal "forbidden_scope", data.fetch("code")
+      assert_equal "read", data.fetch("scope")
       get "/api/v1/agent_posting_tokens", headers: { "Authorization" => "Bearer #{@token}" }
       assert_response :unauthorized
       post "/api/v1/cable_token", headers: { "Authorization" => "Bearer #{@token}" }
