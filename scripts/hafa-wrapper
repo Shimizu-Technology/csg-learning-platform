@@ -8,12 +8,15 @@ KEYCHAIN_SERVICE="hafa-class-api"
 KEYCHAIN_ACCOUNT="agent-key"
 
 if [[ "${1:-}" != "" && "${1:-}" != "-h" && "${1:-}" != "--help" && "${1:-}" != "health" && -z "${HAFA_API_KEY:-}" ]]; then
+  HAFA_API_KEY=""
   if [[ -r "$KEY_FILE" ]]; then
-    export HAFA_API_KEY="$(tr -d '\r\n' < "$KEY_FILE")"
-  elif command -v security >/dev/null 2>&1 && KEY_FROM_KEYCHAIN="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null)"; then
-    export HAFA_API_KEY="$(printf '%s' "$KEY_FROM_KEYCHAIN" | tr -d '\r\n')"
-    unset KEY_FROM_KEYCHAIN
-  else
+    HAFA_API_KEY="$(tr -d '\r\n' < "$KEY_FILE")"
+  fi
+  if [[ -z "$HAFA_API_KEY" ]]; then
+    HAFA_API_KEY="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null | tr -d '\r\n' || true)"
+  fi
+  export HAFA_API_KEY
+  if [[ -z "$HAFA_API_KEY" ]]; then
     echo "Error: Hafa Class API key not found (checked $KEY_FILE and Keychain $KEYCHAIN_SERVICE/$KEYCHAIN_ACCOUNT)." >&2
     exit 1
   fi

@@ -184,6 +184,24 @@ class HafaCliTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(proc.stdout.strip(), f"KEY={fake_key} ARGS=help list")
 
+            # An empty key file falls back to Keychain
+            fake_security = os.path.join(tmp_home, "security")
+            open(fake_security, "w", encoding="utf-8").close()
+            os.chmod(fake_security, 0o755)
+            open(key_path, "w", encoding="utf-8").close()
+            for security, code, output in (("echo from-keychain", 0, "KEY=from-keychain ARGS=new"), ("exit 44", 1, "")):
+                with open(fake_security, "w", encoding="utf-8") as fh:
+                    fh.write(f"#!/bin/sh\n{security}\n")
+                proc_empty = subprocess.run(
+                    [bash, WRAPPER_PATH, "new"],
+                    env={**base_env, "PATH": f"{tmp_home}:{base_env['PATH']}"},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual((proc_empty.returncode, proc_empty.stdout.strip()), (code, output), proc_empty.stderr)
+            self.assertIn("API key not found", proc_empty.stderr)
+
             # --help and health should still run without injecting a key
             proc_flag = subprocess.run(
                 [bash, WRAPPER_PATH, "--help"],
@@ -556,14 +574,16 @@ class HafaCliTest(unittest.TestCase):
             self.assertIn("Sent message #55", out)
 
             # Persistent dropped connection on help reply retries, then prints client_request_id on failure
+            approved = self.preview(["help", "reply", "7"], "Check line 12.", srv.url)
+            request_id = approved[approved.index("--client-request-id") + 1]
             code, out, err = self.run_cli(
-                self.preview(["help", "reply", "7", "--client-request-id", "hafa-req-0001"], "Check line 12.", srv.url),
+                approved,
                 stdin_text="Check line 12.",
                 api_url=srv.url,
             )
             self.assertEqual(code, hafa.EXIT_ERROR)
             self.assertEqual(attempts["help"], hafa.MAX_RETRIES + 1)
-            self.assertIn("hafa-req-0001", err)
+            self.assertIn(request_id, err)
             self.assertIn("re-run with the same --client-request-id", err)
 
     def test_non_json_200_and_truncated_error_body_treated_as_network_errors(self) -> None:
@@ -610,14 +630,16 @@ class HafaCliTest(unittest.TestCase):
             self.assertIn("hafa-nonjson-01", err)
             self.assertIn("re-run with the same --idempotency-key", err)
 
+            approved = self.preview(["help", "reply", "7"], "Hi", srv.url)
+            request_id = approved[approved.index("--client-request-id") + 1]
             code, _, err = self.run_cli(
-                self.preview(["help", "reply", "7", "--client-request-id", "hafa-trunc-0001"], "Hi", srv.url),
+                approved,
                 stdin_text="Hi",
                 api_url=srv.url,
             )
             self.assertEqual(code, hafa.EXIT_ERROR)
             self.assertEqual(counts["truncated"], hafa.MAX_RETRIES + 1)
-            self.assertIn("hafa-trunc-0001", err)
+            self.assertIn(request_id, err)
             self.assertIn("re-run with the same --client-request-id", err)
 
             code, _, err = self.run_cli(
@@ -881,6 +903,45 @@ class HafaCliTest(unittest.TestCase):
             code, out, err = self.run_cli(["submissions", "grade", "99", "--grade", "A"], stdin_text="", api_url=srv.url)
         self.assertEqual(code, 0, err)
         self.assertIn(hafa.PASS_CLOSES_GITHUB_ISSUE_NOTE, out)
+
+    def test_text_output_is_safe_and_complete(self) -> None:
+        def handler(req: dict[str, Any], http_h: http.server.BaseHTTPRequestHandler) -> None:
+            path = req["path"].split("?")[0]
+            if path == "/api/v1/grading_queue":
+                _send_json(http_h, 200, {"submissions": [], "counts": {}, "meta": {"page": 2, "has_next_page": True}})
+            elif path == "/api/v1/submissions/5":
+                _send_json(http_h, 200, {"submission": {
+                    "id": 5, "user_name": "Ada", "content_block_title": "FizzBuzz", "updated_at": "2026-12-18T00:00:00Z",
+                    "text": "line 1\n\x1b[2Jline 2", "rubric": {"title": "R", "criteria": [{"id": 1, "title": "Runs"}]},
+                }})
+            else:
+                _send_lookup(req, http_h)
+
+        with _StubServer(handler) as srv:
+            _, out, _ = self.run_cli(["submissions", "show", "5"], api_url=srv.url)
+            self.assertIn("line 1\n\\x1b[2Jline 2", out)
+            for argv in (["--json", "submissions", "show", "5"], ["submissions", "show", "5", "--json"]):
+                _, out, _ = self.run_cli(argv, api_url=srv.url)
+                self.assertEqual(json.loads(out)["submission"]["text"], "line 1\n\x1b[2Jline 2")
+
+            _, out, _ = self.run_cli(["submissions", "list", "--queue", "--page", "2"], api_url=srv.url)
+            self.assertIn("page=2", srv.requests[-1]["path"])
+            self.assertIn("add --page 3", out)
+
+            _, out, _ = self.run_cli(["submissions", "grade", "5", "--grade", "A"], stdin_text="Hi", api_url=srv.url)
+            self.assertIn("no ratings were given", out)
+
+            # A reused ID would return the earlier reply as if the new text had been posted.
+            code, _, err = self.run_cli(["help", "reply", "7", "--client-request-id", "hafa-old-0001"], stdin_text="New", api_url=srv.url)
+            self.assertEqual(code, hafa.EXIT_USAGE)
+            self.assertIn("only goes with --yes", err)
+
+    def test_key_is_not_sent_over_plain_http(self) -> None:
+        with mock.patch.object(hafa, "_HTTP_OPENER") as opener:
+            code, _, err = self.run_cli(["new"], api_url="http://example.com")
+        self.assertEqual(code, hafa.EXIT_USAGE)
+        self.assertIn("must use https", err)
+        opener.open.assert_not_called()
 
     def test_send_without_saved_record_is_not_reported_as_sent(self) -> None:
         def handler(req: dict[str, Any], http_h: http.server.BaseHTTPRequestHandler) -> None:
