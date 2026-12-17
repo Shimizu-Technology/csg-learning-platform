@@ -47,10 +47,14 @@ class DatabaseIntegrityTest < ModelCoverageTestCase
     row, = AgentPostingToken.issue!(user: staff, name: "Synthetic")
     other, = AgentPostingToken.issue!(user: staff, name: "Other")
     assert_database_rejects row, { scope: "admin" }, constraint: "agent_posting_tokens_scope_valid"
+    assert_database_rejects row, { scopes: [ "admin" ] }, constraint: "agent_posting_tokens_scopes_valid"
+    assert_database_rejects row, { scopes: [] }, constraint: "agent_posting_tokens_scopes_valid"
     assert_database_rejects other, { token_digest: row.token_digest }, ActiveRecord::RecordNotUnique, constraint: "index_agent_posting_tokens_on_token_digest"
     sample_message.update!(agent_posting_token: row)
+    event = ActivityEvent.record!(event_type: "submission_graded", actor: staff, subject_user: student, agent_posting_token: row)
     row.destroy!
     assert_nil sample_message.reload.agent_posting_token_id
+    assert_nil event.reload.agent_posting_token_id
   end
 
   test "Clerk identities are unique by issuer subject and by user issuer" do

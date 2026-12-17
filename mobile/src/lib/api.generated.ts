@@ -1739,6 +1739,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        /** @description When called with an AgentPostingToken without `read` scope, returns only `{ submission: { id, grade, updated_at } }`. */
         patch: {
             parameters: {
                 query?: never;
@@ -1760,7 +1761,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["SubmissionResponse"];
+                        "application/json": components["schemas"]["SubmissionGradeResponse"];
                     };
                 };
             };
@@ -6880,7 +6881,7 @@ export interface paths {
         put?: never;
         /**
          * Reply to a help request (staff), or follow up on one (the learner who asked)
-         * @description Body: `{ "reply": { "body": string, "resolve": boolean, "client_request_id"?: string } }`. Without `resolve` the request stays active (an open request becomes acknowledged by the replier); with it the request is resolved. The learner is notified once, after the reply commits. `client_request_id` (8–64 letters, digits, `-` or `_`; one per reply attempt, reused on retry) makes a retry safe: if this author already saved a reply with that id on this request, that reply is returned with `replayed: true` and nobody is notified again, even when the first attempt resolved the request. The learner who asked may follow up on their own open or acknowledged request, before or after staff reply (`resolve` is ignored): the reply has `from_student: true`, the status, owner and `staff_response` stay as they were, and the owner (every cohort staff member when nobody owns it) is notified; the learner's response omits staff-only fields. 403 for other roles, or a learner whose course no longer offers instructor help; 404 outside the staff member's cohorts or for another learner's request, 422 for a blank or too-long reply, a malformed client request id, or a new reply on a resolved or canceled request.
+         * @description Body: `{ "reply": { "body": string, "resolve": boolean, "client_request_id"?: string } }`. Without `resolve` the request stays active (an open request becomes acknowledged by the replier); with it the request is resolved. The learner is notified once, after the reply commits. `client_request_id` (8–64 letters, digits, `-` or `_`; one per reply attempt, reused on retry) makes a retry safe: if this author already saved a reply with that id on this request, that reply is returned with `replayed: true` and nobody is notified again, even when the first attempt resolved the request. The learner who asked may follow up on their own open or acknowledged request, before or after staff reply (`resolve` is ignored): the reply has `from_student: true`, the status, owner and `staff_response` stay as they were, and the owner (every cohort staff member when nobody owns it) is notified; the learner's response omits staff-only fields. 403 for other roles, or a learner whose course no longer offers instructor help; 404 outside the staff member's cohorts or for another learner's request, 422 for a blank or too-long reply, a malformed client request id, or a new reply on a resolved or canceled request. When called with an AgentPostingToken without `read` scope, returns only `{ help_request: { id, status, updated_at }, reply: { id }, replayed }`.
          */
         post: {
             parameters: {
@@ -6899,7 +6900,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["HelpRequestReplyResponse"];
+                        "application/json": components["schemas"]["HelpRequestReplyCreateResponse"];
                     };
                 };
             };
@@ -15201,6 +15202,8 @@ export interface components {
             github_issue_delivery?: components["schemas"]["GithubIssueDelivery"];
             /** @description Staff single-record views: whether saving a Redo opens or comments on a GitHub issue in the student's repository. */
             redo_posts_to_github?: boolean;
+            /** @description Agent keys only, on the single-record view when redo_posts_to_github is true: the repository or existing issue a Redo would post to. */
+            redo_github_destination?: string;
             /** @description Present only for staff when the submission's cohort has GitHub grade suggestions enabled and a suggestion exists. */
             grade_suggestion?: components["schemas"]["SubmissionGradeSuggestion"];
             cohort_name: string | null;
@@ -15541,6 +15544,8 @@ export interface components {
             visibility: "cohort" | "staff_only";
             status: "active" | "archived";
             position: number;
+            /** @description Agent keys only, on the single-channel view: whether students can see the channel under the current class chat settings. */
+            learners_can_access?: boolean;
             can_post?: boolean;
             post_disabled_reason?: string | null;
             muted: boolean;
@@ -16081,6 +16086,8 @@ export interface components {
             block_ids?: number[];
             /** @description Included for feature_disabled. */
             feature?: string;
+            /** @description Included with code forbidden_scope: the missing agent token scope. */
+            scope?: string;
             /** @description Included when community terms acceptance is required. */
             community_policy?: components["schemas"]["CommunityPolicy"];
             /** @description Included with code observer_acknowledgement_required. */
@@ -16355,8 +16362,8 @@ export interface components {
         AgentPostingToken: {
             id: number;
             name: string;
-            /** @constant */
-            scope: "messages:write";
+            scope: string;
+            scopes: ("read" | "messages:write" | "grading:write")[];
             /** @enum {unknown} */
             status: "active" | "expired" | "revoked";
             token_hint: string;
@@ -22535,6 +22542,31 @@ export interface components {
         AiPublicDisclosuresResponse: {
             disclosures: components["schemas"]["AiPublicDisclosure"][];
         };
+        /** @description Minimal response returned to an AgentPostingToken without read scope so write-only keys cannot read help request details. */
+        AgentHelpRequestReplyResponse: {
+            help_request: {
+                id: number;
+                /** @enum {string} */
+                status: "open" | "acknowledged" | "resolved" | "canceled";
+                /** Format: date-time */
+                updated_at: string;
+            };
+            reply: {
+                id: number;
+            };
+            replayed: boolean;
+        };
+        HelpRequestReplyCreateResponse: components["schemas"]["HelpRequestReplyResponse"] | components["schemas"]["AgentHelpRequestReplyResponse"];
+        /** @description Minimal response returned to an AgentPostingToken without read scope so write-only keys cannot read submission contents. */
+        AgentSubmissionGradeResponse: {
+            submission: {
+                id: number;
+                grade: string | null;
+                /** Format: date-time */
+                updated_at: string;
+            };
+        };
+        SubmissionGradeResponse: components["schemas"]["SubmissionResponse"] | components["schemas"]["AgentSubmissionGradeResponse"];
     };
     responses: {
         /** @description ApiError */

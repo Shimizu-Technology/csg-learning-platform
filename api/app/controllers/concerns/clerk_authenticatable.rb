@@ -21,8 +21,14 @@ module ClerkAuthenticatable
       return
     end
 
+    credential = header.split(" ").last.to_s
+    if credential.start_with?(AgentPostingToken::PREFIX)
+      authenticate_agent_token_request!
+      return
+    end
+
     # Integration credentials only work on their own isolated endpoints.
-    if integration_token?(header.split(" ").last.to_s)
+    if integration_token?(credential)
       render_unauthorized("Invalid or expired token")
       return
     end
@@ -87,12 +93,77 @@ module ClerkAuthenticatable
     end
   end
 
+  def authenticate_agent_token_request!
+    required_scope = AgentPostingToken.required_scope_for(controller_path, action_name)
+    # Without school scoping these endpoints would not be limited to the token's
+    # school, so only the isolated agent messages endpoint works then.
+    unless required_scope && SchoolContext.enabled?
+      render_unauthorized("Invalid or expired token")
+      return
+    end
+
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Vary"] = "Authorization"
+
+    bearer = request.headers["Authorization"].to_s.match(/\ABearer ([^\s]+)\z/)
+    token = AgentPostingToken.authenticate(bearer&.captures&.first)
+    unless token
+      render_unauthorized("Invalid or expired token")
+      return
+    end
+
+    @agent_posting_token = token
+    @current_user = token.user
+    SchoolAuditLedger::Current.actor = @current_user
+
+    school = token.school
+    raise SchoolContext::Denied unless school
+
+    requested_selector = request.headers[SchoolContext::SELECTOR_HEADER]
+    raise SchoolContext::Denied if !requested_selector.nil? && requested_selector != school.slug
+
+    authorize_school_request!
+    return if performed?
+
+    unless current_school_context&.school_id == token.school_id && current_school_context.admin?
+      raise SchoolContext::Denied
+    end
+
+    unless token.allows_scope?(required_scope)
+      render_forbidden_scope(required_scope)
+      return
+    end
+
+    if (retry_after = ApiRateLimits.exceeded_agent_token_window(token_id: token.id, scope: required_scope))
+      render_rate_limit(retry_after)
+      return
+    end
+
+    token.update_column(:last_used_at, Time.current) unless MaintenanceMode.read_only_request?
+  end
+
+  def render_forbidden_scope(required_scope)
+    render json: {
+      error: "This token does not have the required #{required_scope} scope",
+      code: "forbidden_scope",
+      scope: required_scope
+    }, status: :forbidden
+  end
+
   def integration_token?(credential)
     [ HomeBaseToken::PREFIX, AgentPostingToken::PREFIX ].any? { |prefix| credential.start_with?(prefix) }
   end
 
   def current_user
     @current_user
+  end
+
+  def agent_token_request?
+    @agent_posting_token.present?
+  end
+
+  def agent_write_only_token?
+    agent_token_request? && !@agent_posting_token.allows_scope?("read")
   end
 
   def require_admin!

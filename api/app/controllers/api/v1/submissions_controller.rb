@@ -248,7 +248,8 @@ module Api
         ai_grading_attribution_result = nil
 
         enrollment = @submission.enrollment
-        writer = SubmissionGradeWriter.new(submission: @submission, grader: current_user, school_features: school_features, context: current_school_context).prepare(grade)
+        writer = SubmissionGradeWriter.new(submission: @submission, grader: current_user, school_features: school_features,
+          context: current_school_context, agent_posting_token: @agent_posting_token).prepare(grade)
         # Lock order (Curriculum.lock_for_content!, CurriculumCopyForCohort): the curriculum FOR
         # SHARE, then the enrollment guard, then the submission. A scale change (curricula#update,
         # FOR UPDATE) waits for this grade, or this grade waits for it and then reads the new scale.
@@ -297,7 +298,17 @@ module Api
             response.headers["X-AI-Grading-Attribution-Reason"] = ai_grading_attribution_result[:reason].to_s
           end
         end
-        render json: { submission: submission_json(@submission, include_github_checks: true, staff_view: true) }
+        if agent_write_only_token?
+          render json: {
+            submission: {
+              id: @submission.id,
+              grade: @submission.grade,
+              updated_at: @submission.updated_at.iso8601(6)
+            }
+          }
+        else
+          render json: { submission: submission_json(@submission, include_github_checks: true, staff_view: true) }
+        end
       rescue SupersededAttempt
         render_superseded_attempt
       rescue StaleGradingWrite
@@ -668,6 +679,10 @@ module Api
           json[:github_issue_delivery] = delivery.to_staff_json if delivery
           # The review screen warns before a Redo publishes its feedback on GitHub.
           json[:redo_posts_to_github] = GithubIssueService.redo_issue_route(submission).present? if include_github_checks
+          # An agent's approval names the repository, so a later repository change voids it.
+          if include_github_checks && agent_token_request? && json[:redo_posts_to_github]
+            json[:redo_github_destination] = GithubIssueService.redo_issue_destination(submission)
+          end
 
           if enrollment&.cohort && GithubGradeSuggestionEvaluator.enabled_for?(enrollment.cohort, school: school_features)
             suggestion = submission.submission_grade_suggestion

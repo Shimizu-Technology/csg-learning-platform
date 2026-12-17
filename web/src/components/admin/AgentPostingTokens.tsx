@@ -9,8 +9,16 @@ import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import type { AgentPostingToken } from '../../types/api'
 
+type AgentTokenScope = AgentPostingToken['scopes'][number]
+
 const STATUS_TONES: Record<AgentPostingToken['status'], BadgeTone> = { active: 'success', expired: 'warning', revoked: 'neutral' }
 const STATUS_LABELS: Record<AgentPostingToken['status'], string> = { active: 'Active', expired: 'Expired', revoked: 'Revoked' }
+const SCOPE_OPTIONS: { value: AgentTokenScope; label: string; description: string }[] = [
+  { value: 'read', label: 'read', description: 'Read messages, help requests, and submissions' },
+  { value: 'messages:write', label: 'messages:write', description: 'Post messages and reply to help requests' },
+  { value: 'grading:write', label: 'grading:write', description: 'Grade submissions and save feedback' },
+]
+const DEFAULT_SCOPES: AgentTokenScope[] = ['messages:write']
 const EXPIRY_OPTIONS = [
   { value: '30', label: '30 days' },
   { value: '90', label: '90 days' },
@@ -28,6 +36,7 @@ export function AgentPostingTokens() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [expiry, setExpiry] = useState('90')
+  const [selectedScopes, setSelectedScopes] = useState<AgentTokenScope[]>(DEFAULT_SCOPES)
   const [creating, setCreating] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
@@ -53,6 +62,14 @@ export function AgentPostingTokens() {
     void load()
   }, [load])
 
+  const toggleScope = (scope: AgentTokenScope) => {
+    setSelectedScopes((current) =>
+      current.includes(scope)
+        ? current.filter((item) => item !== scope)
+        : SCOPE_OPTIONS.map((option) => option.value).filter((item) => item === scope || current.includes(item)),
+    )
+  }
+
   const create = async (event: FormEvent) => {
     event.preventDefault()
     const label = name.trim()
@@ -60,9 +77,17 @@ export function AgentPostingTokens() {
       setFormError('Give the token a name so you can recognize it later.')
       return
     }
+    if (selectedScopes.length === 0) {
+      setFormError('Choose at least one scope for this token.')
+      return
+    }
     setCreating(true)
     setFormError(null)
-    const result = await api.createAgentPostingToken({ name: label, expires_in_days: expiry ? Number(expiry) : null })
+    const result = await api.createAgentPostingToken({
+      name: label,
+      expires_in_days: expiry ? Number(expiry) : null,
+      scopes: selectedScopes,
+    })
     setCreating(false)
     if (!result.data) {
       setFormError(result.error || 'Could not create the token.')
@@ -74,6 +99,7 @@ export function AgentPostingTokens() {
     setRevealed({ name: created.agent_posting_token.name, token: created.token })
     setCopied(false)
     setName('')
+    setSelectedScopes(DEFAULT_SCOPES)
   }
 
   const copy = async () => {
@@ -112,7 +138,7 @@ export function AgentPostingTokens() {
           <h2 id={`${nameId}-heading`} className="text-lg font-bold tracking-tight text-ink">Assistant posting tokens</h2>
         </div>
         <p className="mt-1 text-sm leading-6 text-ink-secondary">
-          Let your own assistant post Markdown messages as you, wherever you can post. A token can only send messages; it cannot read conversations or change anything else. Messages it sends show a small &ldquo;Sent via&rdquo; label.
+          Issue scoped tokens for your own assistant. Each token can only use the scopes you grant it, and messages it sends show a small &ldquo;Sent via&rdquo; label.
         </p>
       </div>
 
@@ -159,7 +185,32 @@ export function AgentPostingTokens() {
             {EXPIRY_OPTIONS.map((option) => <option key={option.label} value={option.value}>{option.label}</option>)}
           </select>
         </div>
-        <Button type="submit" disabled={creating || tokens === null}>
+        <fieldset className="min-w-0 sm:col-span-3 sm:row-start-2">
+          <legend className="mb-1.5 text-sm font-medium text-ink-secondary">Scopes</legend>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {SCOPE_OPTIONS.map((option) => {
+              const checked = selectedScopes.includes(option.value)
+              return (
+                <label
+                  key={option.value}
+                  className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border border-line bg-surface-sunken px-3 py-2.5 text-sm hover:bg-surface-raised"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleScope(option.value)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-brand"
+                  />
+                  <span className="min-w-0">
+                    <span className="block font-mono text-xs font-semibold text-ink">{option.label}</span>
+                    <span className="mt-0.5 block text-xs leading-4 text-ink-secondary">{option.description}</span>
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+        </fieldset>
+        <Button type="submit" disabled={creating || tokens === null} className="sm:col-start-3 sm:row-start-1">
           <Plus className="h-4 w-4" aria-hidden="true" />
           {creating ? 'Creating…' : 'Create token'}
         </Button>
@@ -186,6 +237,9 @@ export function AgentPostingTokens() {
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">{token.name}</p>
                       <Badge tone={STATUS_TONES[token.status]}>{STATUS_LABELS[token.status]}</Badge>
+                      {(token.scopes?.length ? token.scopes : [token.scope]).map((scope) => (
+                        <Badge key={scope} tone="neutral" className="font-mono text-[11px]">{scope}</Badge>
+                      ))}
                     </div>
                     <p className="mt-1 text-xs leading-5 text-ink-secondary">
                       Created {formatShortDate(token.created_at)}

@@ -13,9 +13,10 @@ class SubmissionGradeWriter
 
   attr_reader :submission, :grade_notification_intent
 
-  def initialize(submission:, grader:, school_features: nil, context: SchoolContext.current)
+  def initialize(submission:, grader:, school_features: nil, context: SchoolContext.current, agent_posting_token: nil)
     @submission = submission
     @grader = grader
+    @agent_posting_token = agent_posting_token
     @scoped = SchoolContext.enabled?
     @context = context if @scoped && context&.for_user?(grader)
     @school_features = school_features || (@scoped ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school(read_only: true))
@@ -72,7 +73,8 @@ class SubmissionGradeWriter
     progress = Progress.find_or_initialize_by(enrollment: enrollment, user_id: submission.user_id, content_block_id: submission.content_block_id)
     progress.update!(status: redo_grade ? :in_progress : :completed)
     ActivityEvent.record!(event_type: "submission_graded", actor: @grader,
-      subject_user: submission.user, cohort: enrollment&.cohort, record: submission)
+      subject_user: submission.user, cohort: enrollment&.cohort, record: submission,
+      agent_posting_token: @agent_posting_token)
     # The grade action always prelocks the grader, learner and cohort (prelock_completion_actors).
     CourseCompletion.evaluate!(enrollment, actor: @grader, locked: true, prelocked: true) if evaluate_completion && !redo_grade
 

@@ -545,9 +545,11 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
       as: :json
     assert_response :not_found
 
-    # 5. Foreign route refused (401)
+    # 5. Missing scope (403) and off-allowlist route (401) refused
     get "/api/v1/channels", headers: { "Authorization" => "Bearer #{csg_plaintext}" }
-    assert_response :unauthorized
+    assert_response :forbidden
+    assert_equal "forbidden_scope", json.fetch("code")
+    assert_equal "read", json.fetch("scope")
     post "/api/v1/channels/#{@csg_channel.id}/messages",
       params: { body: "Wrong route" },
       headers: { "Authorization" => "Bearer #{csg_plaintext}" }, as: :json

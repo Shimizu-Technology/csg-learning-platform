@@ -173,6 +173,18 @@ class GithubIssueService
       legacy_target ? :legacy : nil
     end
 
+    # Where redo_issue_route would post: a repository, or the earlier issue it comments on.
+    def redo_issue_destination(submission)
+      case redo_issue_route(submission)
+      when :v2
+        binding = GithubRepositoryAccess.binding_for(enrollment: submission.enrollment, curriculum_module_id: submission.content_block.lesson.module_id)
+        "#{binding.full_name} (repository #{binding.repository_id})"
+      when :legacy
+        submission_issue_url(submission).presence || find_prior_issue_url(submission).presence ||
+          "#{submission.user.github_username}/#{resolve_repo(redo_issue_cohort(submission), submission.content_block.lesson.curriculum_module)}"
+      end
+    end
+
     private
 
     def redo_issue_cohort(submission)

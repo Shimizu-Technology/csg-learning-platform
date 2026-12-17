@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Hafa Class CLI wrapper: injects HAFA_API_KEY from a 0600 config file (Mac mini)
+# or macOS Keychain service "hafa-class-api" / account "agent-key" (MacBook).
+set -euo pipefail
+
+KEY_FILE="$HOME/.config/shimizu-technology/hafa-api-key"
+KEYCHAIN_SERVICE="hafa-class-api"
+KEYCHAIN_ACCOUNT="agent-key"
+
+COMMAND="${1:-}"
+if [[ "$COMMAND" == "--json" ]]; then COMMAND="${2:-}"; fi
+if [[ "$COMMAND" != "" && "$COMMAND" != "-h" && "$COMMAND" != "--help" && "$COMMAND" != "health" && -z "${HAFA_API_KEY:-}" ]]; then
+  HAFA_API_KEY=""
+  if [[ -r "$KEY_FILE" ]]; then
+    HAFA_API_KEY="$(tr -d '\r\n' < "$KEY_FILE")"
+  fi
+  if [[ -z "$HAFA_API_KEY" ]]; then
+    HAFA_API_KEY="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null | tr -d '\r\n' || true)"
+  fi
+  export HAFA_API_KEY
+  if [[ -z "$HAFA_API_KEY" ]]; then
+    echo "Error: Hafa Class API key not found (checked $KEY_FILE and Keychain $KEYCHAIN_SERVICE/$KEYCHAIN_ACCOUNT)." >&2
+    exit 1
+  fi
+fi
+
+if [[ -n "${HAFA_BIN:-}" ]]; then
+  CLI="$HAFA_BIN"
+elif [[ -x "$HOME/.local/libexec/hafa" ]]; then
+  CLI="$HOME/.local/libexec/hafa"
+else
+  SCRIPT_PATH="$0"
+  while [[ -L "$SCRIPT_PATH" ]]; do
+    SCRIPT_DIR="$(cd -P "$(dirname "$SCRIPT_PATH")" && pwd)"
+    SCRIPT_PATH="$(readlink "$SCRIPT_PATH")"
+    case "$SCRIPT_PATH" in
+      /*) ;;
+      *) SCRIPT_PATH="$SCRIPT_DIR/$SCRIPT_PATH" ;;
+    esac
+  done
+  SCRIPT_DIR="$(cd -P "$(dirname "$SCRIPT_PATH")" && pwd)"
+  CLI="$SCRIPT_DIR/hafa"
+fi
+
+CLI="$(command -v "$CLI" || printf '%s' "$CLI")"
+if [[ "$CLI" -ef "$0" ]]; then
+  echo "Error: Hafa Class CLI not found. Install scripts/hafa at $HOME/.local/libexec/hafa or set HAFA_BIN." >&2
+  exit 1
+fi
+
+exec "$CLI" "$@"

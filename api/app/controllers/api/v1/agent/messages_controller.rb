@@ -55,17 +55,23 @@ module Api
           end
 
           @current_user = @agent_posting_token.user
+          SchoolAuditLedger::Current.actor = @current_user
           if SchoolContext.enabled?
             school = @agent_posting_token.school
             raise SchoolContext::Denied unless school
-            raise SchoolContext::Denied if !school_selector.nil? && school_selector != school.slug
+            requested_selector = request.headers[SchoolContext::SELECTOR_HEADER]
+            raise SchoolContext::Denied if !requested_selector.nil? && requested_selector != school.slug
 
             context = SchoolContext.resolve(user: @current_user, selector: school.slug)
             raise SchoolContext::Denied unless context&.school_id == @agent_posting_token.school_id && context.admin?
 
             SchoolContext::Request.context = context
           end
-          @agent_posting_token.update_column(:last_used_at, Time.current)
+          unless @agent_posting_token.allows_scope?("messages:write")
+            render_forbidden_scope("messages:write")
+            return
+          end
+          @agent_posting_token.update_column(:last_used_at, Time.current) unless MaintenanceMode.read_only_request?
         end
 
         def require_idempotency_key!

@@ -27,6 +27,19 @@ module ApiRateLimits
     calendar_feed_digest: { to: 12, within: 1.minute }
   }.freeze
 
+  AGENT_TOKEN = {
+    read: { to: 120, within: 1.minute },
+    write: { to: 30, within: 1.minute }
+  }.freeze
+
+  def self.exceeded_agent_token_window(token_id:, scope:)
+    bucket = scope == "read" ? :read : :write
+    policy = AGENT_TOKEN.fetch(bucket)
+    cache_key = "rate-limit:agent-token:#{bucket}:#{token_id}"
+    count = STORE.increment(cache_key, 1, expires_in: policy[:within])
+    count.to_i > policy[:to] ? policy[:within] : nil
+  end
+
   def self.rate_limit_exceeded?(name, key:)
     policy = PUBLIC.fetch(name)
     cache_key = "rate-limit:public-api:#{name}:#{key}"

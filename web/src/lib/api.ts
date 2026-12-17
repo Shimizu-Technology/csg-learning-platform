@@ -1375,7 +1375,11 @@ export const api = {
   unblockUser: (blockedUserId: number) => fetchApi<void>(`/api/v1/user_blocks/${blockedUserId}`, { method: 'DELETE' }),
   getAgentPostingTokens: () =>
     fetchApi<components['schemas']['AgentPostingTokensResponse']>('/api/v1/agent_posting_tokens', { cache: 'no-store' }),
-  createAgentPostingToken: (data: { name: string; expires_in_days: number | null }) =>
+  createAgentPostingToken: (data: {
+    name: string;
+    expires_in_days: number | null;
+    scopes?: components['schemas']['AgentPostingToken']['scopes'];
+  }) =>
     fetchApi<components['schemas']['AgentPostingTokenCreatedResponse']>('/api/v1/agent_posting_tokens', {
       method: 'POST', body: JSON.stringify(data),
     }),

@@ -755,7 +755,7 @@ any rename.
 | [Cohort release communications](../api/app/services/cohort_release_communications.rb#L100) | Guam-specific unlock-digest time-zone wording |
 | [Learner nudges](../api/app/services/learner_nudges.rb#L399) | `Pacific/Guam` branch and “Guam time” |
 | [Notification email](../api/app/services/notification_email_service.rb#L58) · [Invite email](../api/app/services/user_invite_email_service.rb#L13) · [Email provenance](../api/app/models/concerns/provider_email_provenance.rb#L5) | Resend application tag `csg_learn` |
-| [Agent posting token](../api/app/models/agent_posting_token.rb#L6) | `csg_ap_` prefix and validation |
+| [Agent posting token](../api/app/models/agent_posting_token.rb#L6) | `csg_ap_` prefix, scoped allowlist (`read`, `messages:write`, `grading:write`), and school-pinned `authorize_school_request!` boundary (`test/integration/agent_cli_access_test.rb`) |
 | [Home Base token](../api/app/models/home_base_token.rb#L5) | `csg_hb_` prefix and validation |
 | [Action Cable config](../api/config/cable.yml#L17) | `csg_learning_platform_production` stream prefix |
 | [Stripe checkout](../api/app/services/course_checkout.rb#L205) | `csg-course-` attempt key prefix |

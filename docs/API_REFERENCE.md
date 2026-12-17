@@ -378,7 +378,7 @@ Clients should link lesson, recording, and meeting actions from the provided typ
 | `GET` | `/api/v1/help_requests/:id` | Owner student / Staff | Return one stable help-request record with its authorized student, cohort, learning context, ownership, status, and response relationships. Every help-request payload has `replies` (oldest first; requests resolved before replies existed have none and keep their one `staff_response`). Staff reading one request (show, update, reply) also get `follow_up`: the latest follow-up plan started from it in its cohort, `{ id, status, destination }`, or `null`; learners and lists never get it. Requests outside the caller's scope return `404`. |
 | `POST` | `/api/v1/help_requests` | Student | Create one active request for an authorized lesson, exercise, uploaded recording, or legacy recording. Duplicate active context returns the existing record with `created: false`. |
 | `PATCH` | `/api/v1/help_requests/:id` | Owner student / Staff | Students may cancel active requests. Staff may acknowledge or resolve; resolution requires a nonblank `staff_response`, which is also saved as a reply. Kept for installed clients; new clients reply with the endpoint below. |
-| `POST` | `/api/v1/help_requests/:help_request_id/replies` | Staff in the request's cohort / Owner student | Reply (U-4.7). The learner who asked may also follow up on their own open or acknowledged request, before or after staff reply (more detail while they wait, or an answer to a staff question): the status, owner and `staff_response` stay as they were, `resolve` is ignored, and the owner (every cohort staff member when nobody owns it) is notified. Body `{ "reply": { "body", "resolve" } }`. Without `resolve` the request stays active: an open request becomes acknowledged by the replier, an acknowledged one stays acknowledged. With `resolve: true` it is resolved (Reply & resolve). `staff_response` always mirrors the latest reply. The learner gets one in-app notification per request (updated in place and marked unread) and one push per reply, after the reply commits; resolving also marks other staff's notifications read. Optional `client_request_id` (8–64 letters, digits, `-` or `_`): clients send one per reply attempt and reuse it on retry. If this author already saved a reply with that id on this request, that reply is returned with `replayed: true` and nobody is notified again, even when the first attempt resolved the request; concurrent copies serialize on the request's row lock, with a unique index as a backstop. Returns `201` with `help_request`, `reply` and `replayed`; `403` for other learners or a learner whose course no longer offers instructor help, `404` outside the caller's cohorts, `422` for a blank or over-2,000-character reply, a malformed client request id, or a new reply on a resolved or canceled request. Requests answered before replies existed were given their one response as a reply by the migration (by the request's owner, at its resolved time). |
+| `POST` | `/api/v1/help_requests/:help_request_id/replies` | Staff in the request's cohort / Owner student | Reply (U-4.7). The learner who asked may also follow up on their own open or acknowledged request, before or after staff reply (more detail while they wait, or an answer to a staff question): the status, owner and `staff_response` stay as they were, `resolve` is ignored, and the owner (every cohort staff member when nobody owns it) is notified. Body `{ "reply": { "body", "resolve" } }`. Without `resolve` the request stays active: an open request becomes acknowledged by the replier, an acknowledged one stays acknowledged. With `resolve: true` it is resolved (Reply & resolve). `staff_response` always mirrors the latest reply. The learner gets one in-app notification per request (updated in place and marked unread) and one push per reply, after the reply commits; resolving also marks other staff's notifications read. Optional `client_request_id` (8–64 letters, digits, `-` or `_`): clients send one per reply attempt and reuse it on retry. If this author already saved a reply with that id on this request, that reply is returned with `replayed: true` and nobody is notified again, even when the first attempt resolved the request; concurrent copies serialize on the request's row lock, with a unique index as a backstop. Returns `201` with `help_request`, `reply` and `replayed` (or, for an `AgentPostingToken` without `read` scope, only `{ help_request: { id, status, updated_at }, reply: { id }, replayed }`); `403` for other learners or a learner whose course no longer offers instructor help, `404` outside the caller's cohorts, `422` for a blank or over-2,000-character reply, a malformed client request id, or a new reply on a resolved or canceled request. Requests answered before replies existed were given their one response as a reply by the migration (by the request's owner, at its resolved time). |
 | `GET` | `/api/v1/support_queue` | Staff | Return active requests, recent resolutions, summary counts, and explainable redo/ungraded/inactivity student signals. |
 
 Create input is nested under `help_request` and includes `cohort_id`, `context_type` (`lesson`, `exercise`, or `recording`), `context_source` (`primary` or legacy recordings only), numeric `context_id`, `category`, `urgency`, and `message`. The server re-resolves the context label/path and rechecks active enrollment, curriculum, assignment, release, and recording ownership; clients cannot choose those display values.
@@ -784,7 +784,7 @@ DM email notifications are enabled by default and are queued independently of br
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/api/v1/channels` | Any signed-in user | List channels visible to the current user with unread counts |
-| `GET` | `/api/v1/channels/:id` | Channel member / Staff | Show a channel and a window of messages |
+| `GET` | `/api/v1/channels/:id` | Channel member / Staff | Show a channel and a window of messages (agent keys also get `learners_can_access`: whether students can see the channel under the current class chat settings) |
 | `POST` | `/api/v1/channels` | Staff | Create a cohort or staff-only channel |
 | `PATCH` | `/api/v1/channels/:id` | Staff | Update channel metadata |
 | `DELETE` | `/api/v1/channels/:id` | Staff | Archive a channel |
@@ -1053,10 +1053,10 @@ The staff student response keeps operational fields scoped to the selected enrol
 |--------|------|------|-------------|
 | `GET` | `/api/v1/submissions` | Staff | List submissions (filterable by `cohort_id`, `user_id`, `module_id`, `ungraded`). Staff see only cohorts they can access. Each row carries the Grading queue's context: `cohort_name`, `module_position`, `course_delivery` and `week_number` (null for self-paced cohorts) |
 | `GET` | `/api/v1/grading_queue` | Staff | One page of the Grading workbench's queue: `filter` (`ungraded` default, `redo`, `all`), `cohort_id`, `module_id`, `student_id`, `lesson_id`, `suggestion_outcome` (`suggest_b`, `suggest_pass`, `review_for_redo`, `no_suggestion`, `stale_evidence`; a suggestion whose grade is off the curriculum's current scale counts as `stale_evidence`), `sort` (`oldest` default, `newest`), `page`, `per_page` (50 default, 100 at most) and `focus_id` (serve the page holding that submission). Returns `submissions` (no answer text; optional `grade_suggestion` for opted-in cohorts; open one with `GET /submissions/:id`), `meta` (page, total), the items just outside the page (`previous`, `next`), the status `counts`, `modules` and `students` options with counts, `module_grids` and the `lesson` filter's title, all filtered and counted on the server. Inside a cohort, module and lesson ids from before its copy resolve to the copy's. A chosen filter's label (student name, module name, lesson title) comes only from records in the viewer's scope; an id outside it is answered like one that doesn't exist |
-| `GET` | `/api/v1/submissions/:id` | Authenticated | Show submission, including `lesson_id`, `module_id`, `module_name`, `module_position`, `course_delivery` and `week_number` (plus optional staff-only `grade_suggestion` for opted-in cohorts, and staff-only `redo_posts_to_github`: whether saving a Redo opens or comments on a GitHub issue, so the review warns first) |
+| `GET` | `/api/v1/submissions/:id` | Authenticated | Show submission, including `lesson_id`, `module_id`, `module_name`, `module_position`, `course_delivery` and `week_number` (plus optional staff-only `grade_suggestion` for opted-in cohorts, and staff-only `redo_posts_to_github`: whether saving a Redo opens or comments on a GitHub issue, so the review warns first; agent keys also get `redo_github_destination`, the repository or issue it would post to) |
 | `POST` | `/api/v1/submissions` | Authenticated | Create submission |
 | `PATCH` | `/api/v1/submissions/:id` | Staff | Update submission |
-| `PATCH` | `/api/v1/submissions/:id/grade` | Staff | Grade a submission on its curriculum's `grading_scale` (also on every submission response): `P` (Pass) or `R` on `pass_redo`, `A`, `B`, `C` or `R` on `letter_abc_redo`; anything else is `422` ("Grade must be Pass or Redo." or "Grade must be A, B, C or R."). Pass counts as passing everywhere A, B and C do. Passing GitHub checks suggest `P` (`suggest_pass`) on Pass / Redo and `B` (`suggest_b`) on A / B / C / Redo (supports optional `suggestion_decision` and `suggestion_override_reason` to record accepted/overridden/dismissed grade suggestion decisions on opted-in cohorts) |
+| `PATCH` | `/api/v1/submissions/:id/grade` | Staff | Grade a submission on its curriculum's `grading_scale` (also on every submission response): `P` (Pass) or `R` on `pass_redo`, `A`, `B`, `C` or `R` on `letter_abc_redo`; anything else is `422` ("Grade must be Pass or Redo." or "Grade must be A, B, C or R."). Pass counts as passing everywhere A, B and C do. Passing GitHub checks suggest `P` (`suggest_pass`) on Pass / Redo and `B` (`suggest_b`) on A / B / C / Redo (supports optional `suggestion_decision` and `suggestion_override_reason` to record accepted/overridden/dismissed grade suggestion decisions on opted-in cohorts). When called with an `AgentPostingToken` without `read` scope, returns only `{ submission: { id, grade, updated_at } }`. |
 | `GET` | `/api/v1/submissions/batch_review` | Staff | Batch review: the ungraded latest attempts on one exercise in the viewer's scope (`cohort_id`, or every cohort they may see), oldest first, at most 50, with answer `text`, links, `updated_at` and any `grade_suggestion`. `exercises` lists the exercises with work waiting (inside optional `module_id` and `lesson_id`), most waiting first; `exercise` is `content_block_id` when given, otherwise the one with the most waiting, with `has_rubric`, `grading_scale` and `submission_config` (so the browser can run its checks). A block outside the viewer's curricula returns `exercise: null`; a `cohort_id` the viewer can't see answers `404` exactly like one that doesn't exist |
 | `POST` | `/api/v1/submissions/batch_grade` | Staff | Approve up to 50 ungraded latest attempts with one passing grade: `grade` (`P` on Pass / Redo, `B` on A / B / C / Redo; anything else, Redo, A and C included, is `422` before any lock), optional `feedback`, and `items` of `{ submission_id, base_submission_updated_at, expected_content_block_id, expected_content_block_updated_at? }` (unique positive integers, ISO 8601 times, no other keys; the block id and version come from `batch_review`'s `exercise`). Locks curricula `FOR SHARE`, then enrollments, then submissions, each in ascending id order, and checks every item under those locks. Each item is graded exactly as `PATCH /grade` grades it (progress, activity, course completion, suggestion acceptance, GitHub issue delivery; notifications after commit) or listed in `skipped` with a `code` and `reason`: `not_found` (also outside the viewer's cohorts), `superseded`, `already_graded`, `stale`, `content_moved` (including a cohort copy that finished after the review loaded), `exercise_changed`, `learning_state_reset`, `off_scale` or `rubric`. `200` returns `{ graded, skipped }`; `422` when none could be graded, with `errors` and the same `skipped` |
 | `GET` | `/api/v1/submissions/:id/github_issue` | Staff | Get linked GitHub issue |
@@ -1271,14 +1271,21 @@ the requested `X-School-Slug` (if sent) or to the token owner's active `admin` s
 See [Home-base digest](HOME_BASE_DIGEST.md) for fields, token tasks, privacy, validation,
 and the lead's post-merge activation steps.
 
-## Assistant posting tokens
+## Assistant tokens
 
-An admin can let their own assistant (for example a home-base agent) post Markdown
-messages **as that admin** without a Clerk session. The credential is an
-`AgentPostingToken`: prefix `csg_ap_`, SHA-256 digest at rest, plaintext shown once,
-owned by an accepted, active admin, scope `messages:write` only. Clerk-authenticated
-endpoints reject the `csg_ap_` prefix the same way they reject home-base `csg_hb_`
-tokens, and a home-base token cannot post.
+An admin can let their own assistant (for example `scripts/hafa` or a home-base agent)
+read class queues, post messages or help replies, or grade submissions **as that admin**
+without a Clerk session. The credential is an `AgentPostingToken`: prefix `csg_ap_`,
+SHA-256 digest at rest, plaintext shown once, owned by an accepted, active admin, with
+one or more explicit scopes from `read`, `messages:write` (default), and `grading:write`.
+Only the allowlisted endpoints documented in [Agent CLI](AGENT_CLI.md) accept `csg_ap_`
+tokens; every other Clerk-authenticated endpoint rejects `csg_ap_` with `401`, missing
+scopes return `403` (`code: "forbidden_scope"`), and a home-base `csg_hb_` token cannot
+use these routes. Write-only tokens (without `read`) receive minimal responses on
+`POST /api/v1/help_requests/:help_request_id/replies` (`help_request.{id,status,updated_at}`,
+`reply.{id}`, `replayed`) and `PATCH /api/v1/submissions/:id/grade`
+(`submission.{id,grade,updated_at}`), while `POST /api/v1/agent/messages` always echoes
+only the message just posted.
 
 ### `POST /api/v1/agent/messages`
 
@@ -1339,21 +1346,24 @@ not show it yet.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/v1/agent_posting_tokens` | List your own tokens (name, status, created, last used, expiry, revoked). |
-| `POST` | `/api/v1/agent_posting_tokens` | `{ "name": "Home base", "expires_in_days": 90 }` (1–365, or `null` for no expiry). Returns the plaintext `token` once. Maximum 10 active tokens. |
+| `GET` | `/api/v1/agent_posting_tokens` | List your own tokens (name, scopes, status, created, last used, expiry, revoked). |
+| `POST` | `/api/v1/agent_posting_tokens` | `{ "name": "Home base", "expires_in_days": 90, "scopes": ["read", "messages:write"] }` (`expires_in_days` 1–365 or `null`; `scopes` defaults to `["messages:write"]` and accepts any non-empty subset of `read`, `messages:write`, `grading:write`). Returns the plaintext `token` once. Maximum 10 active tokens. |
 | `PATCH` | `/api/v1/agent_posting_tokens/:id/revoke` | Revoke one of your tokens. Effective immediately. |
 
-The web UI is under **Profile and settings → Assistant posting tokens** (admins only).
-Console fallback: `bin/rails "agent_posting:tokens:create[USER_ID,Home base,90]"` prints
-the secret once; `bin/rails "agent_posting:tokens:revoke[TOKEN_ID]"` revokes it.
+The web UI is under **Admin → School settings → Assistant tokens** (admins only).
+Console fallback: `bin/rails "agent_posting:tokens:create[USER_ID,Home base,90,read messages:write]"` prints
+the secret once (omitting the 4th argument defaults to `messages:write`);
+`bin/rails "agent_posting:tokens:revoke[TOKEN_ID]"` revokes it.
 
-**Security notes.** A token can post as its owner anywhere the owner can post, and nothing
-else: it cannot read conversations, edit or delete messages, react, upload files, open
-realtime connections, or call any other endpoint. Anyone holding it can impersonate the
-owner in messages, so keep it in the assistant's secret store, give it an expiry,
-and revoke it from Settings if it might have leaked. Owners who stop being active admins
-disable their tokens automatically. The rate limit is held per API process (memory
-store), so with several processes the effective ceiling is a multiple of 30 per minute.
+**Security notes.** A token can only call the allowlisted endpoints covered by its
+granted scopes (`read`, `messages:write`, `grading:write`; see [Agent CLI](AGENT_CLI.md))
+and is pinned to its school. It cannot edit or delete messages, react, upload files, open
+realtime connections, manage users or tokens, or call any off-allowlist endpoint. Anyone
+holding it can act as the owner within those scopes, so keep it in the assistant's secret
+store, grant only the scopes needed, give it an expiry, and revoke it from Settings if it
+might have leaked. Owners who stop being active admins disable their tokens automatically.
+The rate limit is held per API process (memory store): 120 reads/min, 30 messages/min, and 30 help replies and grades/min per
+token, so with several processes the effective ceiling scales with process count.
 
 
 ### School timezone in the session bootstrap

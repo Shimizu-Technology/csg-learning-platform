@@ -50,12 +50,13 @@ api/v1/agent/messages#create:
   observer: deny
   scope: school_scoped
   school_path: workspace
-  policy: "authenticate_agent_token! (school-bound active admin token + SchoolContext.resolve + selector check) + require_community_terms! + scoped destination.can_post? + MessageCreation + StorageGrant verify, consume and read for attachments"
+  policy: "authenticate_agent_token! (school-bound active admin token + SchoolContext.resolve + selector check + messages:write scope) + require_community_terms! + scoped destination.can_post? + MessageCreation + StorageGrant verify, consume and read for attachments"
   routes:
     - "POST /api/v1/agent/messages(.:format)"
   tests:
     - test/integration/school_communications_boundary_test.rb
     - test/integration/agent_posting_test.rb
+    - test/integration/agent_cli_access_test.rb
   reviewed_lookups:
     - lookup: "direct_conversation_with_recipient: current_school_context.scope(Workspace).where(id: params[:workspace_id])"
       guard: "Filters optional workspace_id inside current_school_context.scope(Workspace) after verifying the school-bound agent token and active admin context."
@@ -68,6 +69,7 @@ api/v1/agent_posting_tokens#create:
     - "POST /api/v1/agent_posting_tokens(.:format)"
   tests:
     - test/integration/school_communications_boundary_test.rb
+    - test/integration/agent_cli_access_test.rb
   reviewed_lookups: &clerk_authentication_lookups
     - *clerk_attach_subject
     - *clerk_attach_subject

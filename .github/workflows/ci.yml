@@ -77,6 +77,9 @@ jobs:
       - name: Test native QA fixture database guards
         run: python3 -B -m unittest scripts/qa/test_native_fixture.py
 
+      - name: Test Hafa Class CLI
+        run: python3 -B -m unittest scripts/test_hafa.py
+
   scan_ruby:
     timeout-minutes: 5
     needs: changes

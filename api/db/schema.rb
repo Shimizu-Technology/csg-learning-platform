@@ -10,13 +10,14 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_13_205800) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_18_040200) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
 
   create_table "activity_events", force: :cascade do |t|
     t.bigint "actor_id", null: false
+    t.bigint "agent_posting_token_id"
     t.bigint "cohort_id"
     t.datetime "created_at", null: false
     t.string "event_type", limit: 48, null: false
@@ -26,6 +27,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_13_205800) do
     t.bigint "subject_user_id", null: false
     t.index ["actor_id", "created_at", "id"], name: "index_activity_events_on_actor_and_time"
     t.index ["actor_id"], name: "index_activity_events_on_actor_id"
+    t.index ["agent_posting_token_id"], name: "idx_activity_events_on_agent_posting_token", where: "(agent_posting_token_id IS NOT NULL)"
     t.index ["cohort_id", "created_at", "id"], name: "index_activity_events_on_cohort_and_time"
     t.index ["cohort_id"], name: "index_activity_events_on_cohort_id"
     t.index ["subject_user_id", "cohort_id", "created_at"], name: "index_activity_events_on_learner_activity", where: "((actor_id = subject_user_id) AND ((event_type)::text <> ALL (ARRAY[('account_signed_in'::character varying)::text, ('submission_graded'::character varying)::text])))"
@@ -44,11 +46,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_13_205800) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.bigint "school_id"
+    t.string "scopes", default: ["messages:write"], null: false, array: true
     t.index ["school_id", "id", "user_id"], name: "idx_agent_posting_tokens_school_id_id_user_id", unique: true
     t.index ["school_id", "user_id"], name: "idx_agent_posting_tokens_school_id_user_id"
     t.index ["token_digest"], name: "index_agent_posting_tokens_on_token_digest", unique: true
     t.index ["user_id"], name: "index_agent_posting_tokens_on_user_id"
-    t.check_constraint "scope::text = 'messages:write'::text", name: "agent_posting_tokens_scope_valid"
+    t.check_constraint "cardinality(scopes) >= 1 AND scopes <@ ARRAY['read'::character varying, 'messages:write'::character varying, 'grading:write'::character varying]", name: "agent_posting_tokens_scopes_valid"
+    t.check_constraint "scope::text = ANY (ARRAY['read'::character varying, 'messages:write'::character varying, 'grading:write'::character varying, 'read messages:write'::character varying, 'read grading:write'::character varying, 'messages:write grading:write'::character varying, 'read messages:write grading:write'::character varying]::text[])", name: "agent_posting_tokens_scope_valid"
   end
 
   create_table "ai_audit_events", force: :cascade do |t|
@@ -3244,6 +3248,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_13_205800) do
 
   add_check_constraint "workspaces", "workspace_type = 0 AND cohort_id IS NOT NULL OR workspace_type = 1 AND cohort_id IS NULL", name: "workspaces_cohort_shape", validate: false
 
+  add_foreign_key "activity_events", "agent_posting_tokens", name: "fk_activity_events_agent_posting_token", on_delete: :nullify
   add_foreign_key "activity_events", "cohorts"
   add_foreign_key "activity_events", "users", column: "actor_id"
   add_foreign_key "activity_events", "users", column: "subject_user_id"

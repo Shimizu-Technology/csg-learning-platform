@@ -4,7 +4,7 @@ module Api
       CATEGORIES = {
         "account" => %w[account_signed_in],
         "learning" => %w[checkpoint_completed checkpoint_reopened video_started video_completed recording_started recording_completed],
-        "work" => %w[submission_created submission_updated submission_graded],
+        "work" => %w[submission_created submission_updated submission_graded help_request_replied],
         "content" => ActivityEvent::CONTENT_TYPES
       }.freeze
 
