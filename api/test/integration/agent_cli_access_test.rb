@@ -1,10 +1,11 @@
 require "test_helper"
+require "support/legacy_csg_stamp"
 
 class AgentCliAccessTest < ActionDispatch::IntegrationTest
+  include LegacyCsgStamp
+
   def setup
-    # Scoped endpoints accept agent tokens only while school scoping is on.
     @previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
-    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
     @csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: "Code School of Guam", time_zone: "Pacific/Guam")
     ApiRateLimits::STORE.clear
     Api::V1::Agent::MessagesController::RATE_LIMIT_STORE.clear
@@ -63,6 +64,17 @@ class AgentCliAccessTest < ActionDispatch::IntegrationTest
       content_block: @block,
       text: "puts 'hello'"
     )
+    stamp_csg!
+    # Learner work stays NULL after the stamp; production rows carry the school.
+    learner_work = [ @submission, @help_request, @notification, @conversation, *@conversation.direct_conversation_members,
+      @channel_message, @thread_reply, @dm_message ]
+    learner_work.each do |record|
+      ownership = { "school_id" => @csg.id, "curriculum_id" => @curriculum.id }.slice(*record.class.column_names)
+      record.class.where(id: record.id).update_all(ownership)
+    end
+    ([ @cohort, @channel, @enrollment ] + learner_work).each(&:reload)
+    # Scoped endpoints accept agent tokens only while school scoping is on.
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
   end
 
   def teardown
@@ -289,7 +301,7 @@ class AgentCliAccessTest < ActionDispatch::IntegrationTest
 
     demoted_admin = create_user("demotedadmin", :admin)
     _, demoted_token = AgentPostingToken.issue!(user: demoted_admin, name: "Demoted", scopes: [ "read" ])
-    demoted_admin.update!(role: :instructor)
+    SchoolMembership.find_by!(school: @csg, user: demoted_admin).update!(role: :instructor)
     get "/api/v1/channels", headers: auth_headers(demoted_token)
     assert_response :unauthorized
   end

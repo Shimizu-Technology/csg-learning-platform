@@ -13,6 +13,7 @@ Tokens use the `csg_ap_` prefix, are owned by an active school admin, and are pi
 | `grading:write` | `PATCH /api/v1/submissions/:id/grade` |
 
 - Every other endpoint refuses `csg_ap_` tokens (`401`).
+- These endpoints accept `csg_ap_` tokens only while school scoping is on (`ACTIVE_SCHOOL_SLUGS` is set). With it off, only `POST /api/v1/agent/messages` works, and only for CSG keys.
 - A valid token missing the required scope gets `403` with `code: "forbidden_scope"` and `scope: "<required_scope>"`.
 - Read requests never mark messages or notifications as read and never update the owner's `last_seen_at`.
 - Write-only tokens (keys without `read` scope) receive minimal write responses so they cannot read existing data:

@@ -65,7 +65,7 @@ class AgentPostingTokenTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::RecordInvalid) { AgentPostingToken.issue!(user: @admin, name: "x" * 61) }
     assert_raises(ActiveRecord::RecordInvalid) { AgentPostingToken.issue!(user: @admin, name: "Past", expires_at: 1.minute.ago) }
     record, = AgentPostingToken.issue!(user: @admin, name: "Scoped")
-    record.scope = "messages:read"
+    record.scopes = [ "messages:read" ]
     assert_not record.valid?
 
     (AgentPostingToken::ACTIVE_LIMIT - 1).times { |index| AgentPostingToken.issue!(user: @admin, name: "Token #{index}") }
