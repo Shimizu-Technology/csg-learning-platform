@@ -84,16 +84,45 @@ def read_body_text(file_path: str | None, *, required: bool = True) -> str:
         try:
             with open(file_path, "r", encoding="utf-8") as handle:
                 text = handle.read()
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             raise CliError(f"Could not read --file {file_path}: {exc}", EXIT_USAGE) from exc
     elif not sys.stdin.isatty():
-        text = sys.stdin.read()
+        try:
+            text = sys.stdin.read()
+            text.encode("utf-8")
+        except UnicodeError as exc:
+            raise CliError(f"Text on stdin is not valid UTF-8: {exc}", EXIT_USAGE) from exc
     else:
         text = ""
 
     if required and not text.strip():
         raise CliError("Body text is required via --file or stdin.", EXIT_USAGE)
     return text
+
+
+RUBRIC_RESULT_KEYS = {"rubric_criterion_id", "rating", "feedback"}
+
+
+def read_rubric_file(file_path: str) -> list[dict[str, Any]]:
+    try:
+        with open(file_path, "r", encoding="utf-8") as handle:
+            results = json.load(handle)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise CliError(f"Could not read --rubric-file {file_path}: {exc}", EXIT_USAGE) from exc
+    if not isinstance(results, list) or not all(isinstance(entry, dict) for entry in results):
+        raise CliError("--rubric-file must be a JSON array of objects.", EXIT_USAGE)
+    # The server drops any other key, so the saved rubric would differ from the preview.
+    unknown = sorted({key for entry in results for key in entry} - RUBRIC_RESULT_KEYS)
+    if unknown:
+        raise CliError(
+            f"--rubric-file has unknown keys: {', '.join(unknown)}. Allowed: {', '.join(sorted(RUBRIC_RESULT_KEYS))}.",
+            EXIT_USAGE,
+        )
+    return results
+
+
+class _UnexpectedResponse(http.client.HTTPException):
+    """A 2xx response without the object the endpoint always returns."""
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -116,6 +145,7 @@ def compute_approved_sha256(
     key_info: dict[str, Any] | None = None,
 ) -> str:
     envelope: dict[str, Any] = {
+        "server": api_base_url(),
         "action": action,
         "endpoint": endpoint,
         "target": target,
@@ -136,7 +166,7 @@ def verify_approved_sha256(provided: str | None, expected: str) -> None:
     normalized = provided.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", normalized) or not hmac.compare_digest(normalized, expected):
         raise CliError(
-            "Content, target, or options changed since preview (--approved-sha256 mismatch). Run without --yes to preview again.",
+            "Content, target, server, or options changed since preview (--approved-sha256 mismatch). Run without --yes to preview again.",
             EXIT_USAGE,
         )
 
@@ -167,6 +197,7 @@ def request_json(
     payload: dict[str, Any] | None = None,
     extra_headers: dict[str, str] | None = None,
     retryable: bool = False,
+    expect: str | None = None,
 ) -> Any:
     url = f"{api_base_url()}{path}"
     if query:
@@ -195,7 +226,14 @@ def request_json(
         try:
             with _HTTP_OPENER.open(req, timeout=TIMEOUT_SECONDS) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
-                return json.loads(raw) if raw.strip() else {}
+                parsed = json.loads(raw) if raw.strip() else {}
+                if not isinstance(parsed, dict):
+                    raise _UnexpectedResponse("response was not a JSON object")
+                if expect:
+                    saved = parsed.get(expect)
+                    if not isinstance(saved, dict) or saved.get("id") is None:
+                        raise _UnexpectedResponse(f"response did not include the saved {expect}")
+                return parsed
         except urllib.error.HTTPError as exc:
             if 300 <= exc.code < 400:
                 location = exc.headers.get("Location") if exc.headers else None
@@ -659,6 +697,7 @@ def cmd_messages_send(args: argparse.Namespace) -> None:
             resolved_desc += f" (thread root #{args.thread})"
         preview = {
             "dry_run": True,
+            "server": api_base_url(),
             "action": "messages.send",
             "endpoint": "POST /api/v1/agent/messages",
             "to": resolved_desc,
@@ -675,6 +714,7 @@ def cmd_messages_send(args: argparse.Namespace) -> None:
             print(f"DRY RUN (not sent) — would POST /api/v1/agent/messages to {d['to']}")
             if not d["recipient_verified"]:
                 print("Warning: recipient is unverified (lookup failed).")
+            print(f"Server: {d['server']}")
             print(f"Idempotency-Key: {d['idempotency_key']}")
             print("--- body ---")
             print(body)
@@ -693,6 +733,7 @@ def cmd_messages_send(args: argparse.Namespace) -> None:
             payload=payload,
             extra_headers={"Idempotency-Key": key},
             retryable=True,
+            expect="message",
         )
     except CliError as exc:
         raise CliError(
@@ -848,6 +889,7 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
         target_desc, verified, recipient_info = _lookup_help_request_target(args.id)
         preview = {
             "dry_run": True,
+            "server": api_base_url(),
             "action": "help.reply",
             "endpoint": f"POST /api/v1/help_requests/{args.id}/replies",
             "help_request_id": args.id,
@@ -867,6 +909,7 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
             print(f"DRY RUN (not sent) — would {mode} on {d['to']}")
             if not d["recipient_verified"]:
                 print("Warning: recipient is unverified (lookup failed).")
+            print(f"Server: {d['server']}")
             print(f"client_request_id: {d['client_request_id']}")
             print("--- body ---")
             print(body)
@@ -884,6 +927,7 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
             f"/api/v1/help_requests/{args.id}/replies",
             payload=payload,
             retryable=True,
+            expect="reply",
         )
     except CliError as exc:
         raise CliError(
@@ -1003,11 +1047,7 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
         "base_submission_updated_at": base_updated_at,
     }
     if args.rubric_file:
-        try:
-            with open(args.rubric_file, "r", encoding="utf-8") as handle:
-                payload["criterion_results"] = json.load(handle)
-        except (OSError, json.JSONDecodeError) as exc:
-            raise CliError(f"Could not read --rubric-file {args.rubric_file}: {exc}", EXIT_USAGE) from exc
+        payload["criterion_results"] = read_rubric_file(args.rubric_file)
 
     approved_sha256 = compute_approved_sha256(
         "submissions.grade",
@@ -1053,6 +1093,7 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
 
         preview = {
             "dry_run": True,
+            "server": api_base_url(),
             "action": "submissions.grade",
             "endpoint": f"PATCH /api/v1/submissions/{args.id}/grade",
             "to": who,
@@ -1066,6 +1107,7 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
 
         def fmt_dry(d: dict[str, Any]) -> None:
             print(f"DRY RUN (not sent) — would grade {d['to']} as {args.grade}")
+            print(f"Server: {d['server']}")
             print(f"base_submission_updated_at: {base_updated_at}")
             if d["redo_posts_to_github"]:
                 print(f"Warning: {REDO_POSTS_TO_GITHUB_WARNING}")
@@ -1089,6 +1131,7 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
             f"/api/v1/submissions/{args.id}/grade",
             payload=payload,
             retryable=False,
+            expect="submission",
         )
     except CliError as exc:
         status = exc.details.get("status")

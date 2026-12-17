@@ -37,4 +37,9 @@ else
   CLI="$SCRIPT_DIR/hafa"
 fi
 
+if [[ "$CLI" -ef "$0" ]]; then
+  echo "Error: Hafa Class CLI not found. Install scripts/hafa at $HOME/.local/libexec/hafa or set HAFA_BIN." >&2
+  exit 1
+fi
+
 exec "$CLI" "$@"
