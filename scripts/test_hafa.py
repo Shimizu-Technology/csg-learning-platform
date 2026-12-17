@@ -815,7 +815,8 @@ class HafaCliTest(unittest.TestCase):
             if req["method"] != "GET":
                 _send_json(http_h, 200, {"message": {"id": 1}, "reply": {"id": 1}, "submission": {"id": 99}})
             elif path == "/api/v1/channels/42" and "visibility" in changes:
-                _send_json(http_h, 200, {"channel": {"id": 42, "name": "Class Chat", "cohort_id": 10, "cohort_name": "Cohort 10", "visibility": changes["visibility"]}})
+                _send_json(http_h, 200, {"channel": {"id": 42, "name": "Class Chat", "cohort_id": 10, "cohort_name": "Cohort 10", "visibility": changes["visibility"],
+                    "learners_can_access": changes.get("learners_can_access", False)}})
             elif path == "/api/v1/direct_conversations":
                 _send_json(http_h, 200, {"direct_conversations": [{
                     "id": changes.get("dm_id", 8), "users": [{"id": 1, "full_name": "Leon"}, {"id": 2, "full_name": "Ada"}],
@@ -824,6 +825,7 @@ class HafaCliTest(unittest.TestCase):
                 _send_json(http_h, 200, {"submission": {
                     "id": 99, "user_name": "Ada", "content_block_title": "FizzBuzz", "updated_at": "2026-12-18T00:00:00Z",
                     "redo_posts_to_github": changes.get("redo_posts_to_github", False),
+                    "redo_github_destination": changes.get("redo_github_destination"),
                 }})
             else:
                 _send_lookup(req, http_h)
@@ -856,13 +858,16 @@ class HafaCliTest(unittest.TestCase):
             self.run_cli(approved, stdin_text="Hi", api_url=srv.url)
             self.assertEqual(srv.writes[0]["body"], {"body": "Hi", "direct_conversation_id": 8})
 
-            for command, change in (
-                (channel, {"visibility": "public"}),
-                (["messages", "send", "--recipient", "2"], {"dm_id": 12}),
-                (redo, {"redo_posts_to_github": True}),
+            for command, before, change in (
+                (channel, {}, {"visibility": "public"}),
+                (channel, {"visibility": "cohort"}, {"learners_can_access": True}),
+                (["messages", "send", "--recipient", "2"], {}, {"dm_id": 12}),
+                (redo, {}, {"redo_posts_to_github": True}),
+                (redo, {"redo_posts_to_github": True, "redo_github_destination": "ada/one"}, {"redo_github_destination": "ada/two"}),
             ):
                 with self.subTest(change=change):
                     changes.clear()
+                    changes.update(before)
                     approved = self.preview(command, "Hi", srv.url)
                     srv.requests.clear()
                     changes.update(change)
@@ -870,6 +875,12 @@ class HafaCliTest(unittest.TestCase):
                     self.assertEqual(code, hafa.EXIT_USAGE)
                     self.assertIn("changed since preview", err)
                     self.assertEqual(srv.writes, [])
+
+    def test_passing_grade_without_feedback_still_warns_about_github(self) -> None:
+        with _StubServer(_send_lookup) as srv:
+            code, out, err = self.run_cli(["submissions", "grade", "99", "--grade", "A"], stdin_text="", api_url=srv.url)
+        self.assertEqual(code, 0, err)
+        self.assertIn(hafa.PASS_CLOSES_GITHUB_ISSUE_NOTE, out)
 
     def test_send_without_saved_record_is_not_reported_as_sent(self) -> None:
         def handler(req: dict[str, Any], http_h: http.server.BaseHTTPRequestHandler) -> None:
@@ -898,6 +909,7 @@ class HafaCliTest(unittest.TestCase):
                 (b'[{"rubric_criterion_id": 1, "rating": "met", "comment": "lost"}]', "unknown keys: comment"),
                 (b'{"rubric_criterion_id": 1}', "JSON array"),
                 (b'[{"rubric_criterion_id": 1, "rating": "met", "feedback": ["lost"]}]', "text for rating and feedback"),
+                (b'[{"rubric_criterion_id": 1, "rating": "met", "feedback": 0}]', "text for rating and feedback"),
                 (b'[{"rubric_criterion_id": "1", "rating": "met"}]', "number for rubric_criterion_id"),
                 (b"\xff\xfe", "Could not read"),
             ):

@@ -79,6 +79,8 @@ class GithubIssueDeliveriesTest < ActionDispatch::IntegrationTest
         get "/api/v1/submissions/#{@submission.id}", headers: app_headers
         assert_response :success
         assert_equal true, response.parsed_body.dig("submission", "redo_posts_to_github")
+        assert_not response.parsed_body.fetch("submission").key?("redo_github_destination")
+        assert_equal "app-learner/prework-exercises (repository 98765)", GithubIssueService.redo_issue_destination(@submission)
         # Lists never pay for the per-record check.
         get "/api/v1/submissions", params: { cohort_id: @cohort.id }, headers: app_headers
         assert_response :success

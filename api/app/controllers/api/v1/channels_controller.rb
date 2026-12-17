@@ -59,8 +59,14 @@ module Api
         read_state = read_state_scope.find_by(channel: @channel)
         read_receipts = read_receipts_for(messages)
 
+        channel = channel_json(@channel, read_state, unread_count_for(@channel, read_state), messages.last, visible: true)
+        # Class chat settings can open or close a channel to students without changing its visibility.
+        if agent_token_request?
+          channel[:learners_can_access] = @channel.learners_can_access?(school_features: FeatureSwitches.for_school_id(current_school_context.school_id))
+        end
+
         render json: {
-          channel: channel_json(@channel, read_state, unread_count_for(@channel, read_state), messages.last, visible: true),
+          channel: channel,
           messages: messages.map { |message| message_json(message, read_receipts: read_receipts[message.id]) },
           pinned_messages: pinned_messages.map { |message| message_json(message) },
           meta: message_window_meta(message_scope, messages)

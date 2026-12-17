@@ -517,7 +517,46 @@ class AgentCliAccessTest < ActionDispatch::IntegrationTest
     assert_equal "puts 'hello'", clerk_grade_body.dig("submission", "text")
   end
 
+  test "agent keys see the facts an approval depends on and other sessions do not" do
+    _, token = AgentPostingToken.issue!(user: @admin, name: "Reader", scopes: [ "read" ])
+
+    [ true, false ].each do |class_chat|
+      @cohort.update!(settings: { features: { class_channels: class_chat } })
+      get "/api/v1/channels/#{@channel.id}", headers: auth_headers(token)
+      assert_response :success
+      assert_equal "cohort", response.parsed_body.dig("channel", "visibility")
+      assert_equal class_chat, response.parsed_body.dig("channel", "learners_can_access")
+    end
+    get "/api/v1/channels/#{@channel.id}", headers: clerk_headers(@admin)
+    assert_response :success
+    assert_not response.parsed_body.fetch("channel").key?("learners_can_access")
+
+    get "/api/v1/direct_conversations", params: { student_id: @student.id }, headers: auth_headers(token)
+    assert_equal [ @conversation.id ], response.parsed_body.fetch("direct_conversations").pluck("id")
+    get "/api/v1/direct_conversations", params: { student_id: @admin.id }, headers: auth_headers(token)
+    assert_equal [], response.parsed_body.fetch("direct_conversations")
+
+    with_redo_route(:legacy) do
+      @submission.user.update!(github_username: "cli-learner")
+      @cohort.update!(repository_name: "exercises")
+      get "/api/v1/submissions/#{@submission.id}", headers: auth_headers(token)
+      assert_equal "cli-learner/exercises", response.parsed_body.dig("submission", "redo_github_destination")
+      get "/api/v1/submissions/#{@submission.id}", headers: clerk_headers(@admin)
+      assert_not response.parsed_body.fetch("submission").key?("redo_github_destination")
+    end
+    get "/api/v1/submissions/#{@submission.id}", headers: auth_headers(token)
+    assert_not response.parsed_body.fetch("submission").key?("redo_github_destination")
+  end
+
   private
+
+  def with_redo_route(route)
+    original = GithubIssueService.method(:redo_issue_route)
+    GithubIssueService.define_singleton_method(:redo_issue_route) { |*, **| route }
+    yield
+  ensure
+    GithubIssueService.define_singleton_method(:redo_issue_route, original)
+  end
 
   def create_user(name, role)
     user = User.create!(

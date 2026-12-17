@@ -19431,6 +19431,10 @@
             "type": "boolean",
             "description": "Staff single-record views: whether saving a Redo opens or comments on a GitHub issue in the student's repository."
           },
+          "redo_github_destination": {
+            "type": "string",
+            "description": "Agent keys only, on the single-record view when redo_posts_to_github is true: the repository or existing issue a Redo would post to."
+          },
           "grade_suggestion": {
             "$ref": "#/components/schemas/SubmissionGradeSuggestion",
             "description": "Present only for staff when the submission's cohort has GitHub grade suggestions enabled and a suggestion exists."
@@ -21048,6 +21052,10 @@
           },
           "position": {
             "type": "number"
+          },
+          "learners_can_access": {
+            "type": "boolean",
+            "description": "Agent keys only, on the single-channel view: whether students can see the channel under the current class chat settings."
           },
           "can_post": {
             "type": "boolean"

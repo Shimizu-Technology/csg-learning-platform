@@ -158,8 +158,12 @@ module ClerkAuthenticatable
     @current_user
   end
 
+  def agent_token_request?
+    @agent_posting_token.present?
+  end
+
   def agent_write_only_token?
-    @agent_posting_token.present? && !@agent_posting_token.allows_scope?("read")
+    agent_token_request? && !@agent_posting_token.allows_scope?("read")
   end
 
   def require_admin!

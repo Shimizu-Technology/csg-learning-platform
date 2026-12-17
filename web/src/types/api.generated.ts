@@ -15202,6 +15202,8 @@ export interface components {
             github_issue_delivery?: components["schemas"]["GithubIssueDelivery"];
             /** @description Staff single-record views: whether saving a Redo opens or comments on a GitHub issue in the student's repository. */
             redo_posts_to_github?: boolean;
+            /** @description Agent keys only, on the single-record view when redo_posts_to_github is true: the repository or existing issue a Redo would post to. */
+            redo_github_destination?: string;
             /** @description Present only for staff when the submission's cohort has GitHub grade suggestions enabled and a suggestion exists. */
             grade_suggestion?: components["schemas"]["SubmissionGradeSuggestion"];
             cohort_name: string | null;
@@ -15542,6 +15544,8 @@ export interface components {
             visibility: "cohort" | "staff_only";
             status: "active" | "archived";
             position: number;
+            /** @description Agent keys only, on the single-channel view: whether students can see the channel under the current class chat settings. */
+            learners_can_access?: boolean;
             can_post?: boolean;
             post_disabled_reason?: string | null;
             muted: boolean;
