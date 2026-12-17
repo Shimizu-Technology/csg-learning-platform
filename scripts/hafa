@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -106,6 +108,56 @@ def format_approved_command(parts: list[str]) -> str:
     return " ".join(shlex.quote(part) for part in parts)
 
 
+def compute_approved_sha256(
+    action: str,
+    endpoint: str,
+    target: dict[str, Any],
+    payload: dict[str, Any],
+    key_info: dict[str, Any] | None = None,
+) -> str:
+    envelope: dict[str, Any] = {
+        "action": action,
+        "endpoint": endpoint,
+        "target": target,
+        "payload": payload,
+    }
+    if key_info:
+        envelope["key"] = key_info
+    canonical = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def verify_approved_sha256(provided: str | None, expected: str) -> None:
+    if not provided:
+        raise CliError(
+            "--approved-sha256 is required with --yes. Run without --yes first to preview and get an approved command.",
+            EXIT_USAGE,
+        )
+    normalized = provided.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", normalized) or not hmac.compare_digest(normalized, expected):
+        raise CliError(
+            "Content, target, or options changed since preview (--approved-sha256 mismatch). Run without --yes to preview again.",
+            EXIT_USAGE,
+        )
+
+
+def _help_request_cohort(hr: dict[str, Any]) -> tuple[Any, str | None]:
+    cohort = hr.get("cohort")
+    if isinstance(cohort, dict):
+        return cohort.get("id"), cohort.get("name")
+    return None, None
+
+
+def _help_request_student_name(hr: dict[str, Any]) -> str:
+    student = hr.get("student")
+    if isinstance(student, dict):
+        if student.get("full_name"):
+            return str(student["full_name"])
+        if student.get("id") is not None:
+            return f"user#{student['id']}"
+    return "student"
+
+
 def request_json(
     method: str,
     path: str,
@@ -142,7 +194,7 @@ def request_json(
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with _HTTP_OPENER.open(req, timeout=TIMEOUT_SECONDS) as resp:
-                raw = resp.read().decode("utf-8")
+                raw = resp.read().decode("utf-8", errors="replace")
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
             if 300 <= exc.code < 400:
@@ -154,7 +206,19 @@ def request_json(
                     {"status": exc.code, "location": location},
                 ) from exc
 
-            raw_body = exc.read().decode("utf-8", errors="replace")
+            try:
+                raw_body = exc.read().decode("utf-8", errors="replace")
+            except (TimeoutError, OSError, http.client.HTTPException) as read_exc:
+                last_error = read_exc
+                if retryable and attempt + 1 < attempts:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                raise CliError(
+                    f"Network error reading HTTP {exc.code} response from {method} {path}: {read_exc}",
+                    EXIT_ERROR,
+                    {"network_error": True, "status": exc.code},
+                ) from read_exc
+
             try:
                 body = json.loads(raw_body) if raw_body.strip() else {}
             except json.JSONDecodeError:
@@ -165,7 +229,7 @@ def request_json(
                 continue
 
             raise http_error_to_cli_error(exc.code, body, exc.headers) from exc
-        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
             last_error = exc
             if retryable and attempt + 1 < attempts:
                 time.sleep(0.5 * (attempt + 1))
@@ -317,11 +381,12 @@ def cmd_new(args: argparse.Namespace) -> None:
         ts_dt = parse_iso_timestamp(ts) if ts else None
         if since_dt is not None and ts_dt is not None and ts_dt < since_dt:
             continue
-        student = (hr.get("student") or {}).get("full_name") or hr.get("student_name") or f"user#{hr.get('student_id')}"
+        student = _help_request_student_name(hr)
+        hr_cohort_id, _ = _help_request_cohort(hr)
         items.append({
             "kind": "help_request",
             "id": hr["id"],
-            "cohort_id": hr.get("cohort_id"),
+            "cohort_id": hr_cohort_id,
             "status": hr.get("status"),
             "timestamp": ts,
             "label": f"{student} ({hr.get('context_label', hr.get('category', 'help'))})",
@@ -496,13 +561,26 @@ def _lookup_message_target(args: argparse.Namespace) -> tuple[str, bool, dict[st
         dms = resp.get("direct_conversations", [])
         if args.workspace is not None:
             dms = [dm for dm in dms if dm.get("workspace_id") == args.workspace]
+        matches: list[tuple[dict[str, Any], dict[str, Any]]] = []
         for dm in dms:
-            for user in dm.get("users", []):
-                if user.get("id") == args.recipient and user.get("full_name"):
-                    cohort_name = dm.get("cohort_name")
-                    extra = f", cohort: {cohort_name}" if cohort_name else ""
-                    desc = f"{base} ({user['full_name']}, DM #{dm.get('id')}{extra})"
-                    return desc, True, {"recipient_name": user["full_name"], "dm_id": dm.get("id"), "cohort_name": cohort_name}
+            users = dm.get("users") or []
+            user_ids = {u.get("id") for u in users if u.get("id") is not None}
+            if len(users) != 2 or len(user_ids) != 2 or args.recipient not in user_ids:
+                continue
+            recipient_user = next((u for u in users if u.get("id") == args.recipient), None)
+            if recipient_user:
+                matches.append((dm, recipient_user))
+        if len(matches) == 1:
+            dm, user = matches[0]
+            name = user.get("full_name") or f"user#{args.recipient}"
+            cohort_name = dm.get("cohort_name")
+            extra = f", cohort: {cohort_name}" if cohort_name else ""
+            desc = f"{base} ({name}, DM #{dm.get('id')}{extra})"
+            return desc, True, {"recipient_name": name, "dm_id": dm.get("id"), "cohort_name": cohort_name}
+        if len(matches) > 1:
+            dm_ids = [dm.get("id") for dm, _ in matches]
+            desc = f"{base} (multiple 1:1 DMs found; specify --workspace or --dm)"
+            return desc, False, {"ambiguous_dm_ids": dm_ids}
     except CliError:
         pass
     return f"{base} (recipient unverified)", False, {}
@@ -514,8 +592,18 @@ def cmd_messages_send(args: argparse.Namespace) -> None:
             "--idempotency-key is required with --yes. Run without --yes first to get an approval preview and key.",
             EXIT_USAGE,
         )
+    if args.yes and not args.approved_sha256:
+        raise CliError(
+            "--approved-sha256 is required with --yes. Run without --yes first to preview and get an approved command.",
+            EXIT_USAGE,
+        )
 
-    body = read_body_text(args.file, required=True)
+    body = read_body_text(args.file, required=not args.yes)
+    if args.yes and not body.strip():
+        raise CliError(
+            "Content is missing or changed since preview (provide the same --file or pipe the same text into stdin). Run without --yes to preview again.",
+            EXIT_USAGE,
+        )
     key = args.idempotency_key or f"hafa-{uuid.uuid4().hex}"
     if not IDEMPOTENCY_PATTERN.match(key):
         raise CliError("Idempotency key must be 8-64 chars of [A-Za-z0-9._:-].", EXIT_USAGE)
@@ -542,9 +630,28 @@ def cmd_messages_send(args: argparse.Namespace) -> None:
         payload["workspace_id"] = args.workspace
         cmd_parts.extend(["--workspace", str(args.workspace)])
     if args.file:
-        cmd_parts.extend(["--file", args.file])
-    cmd_parts.extend(["--idempotency-key", key, "--yes"])
+        cmd_parts.extend(["--file", os.path.abspath(args.file)])
+
+    approval_target = {
+        "channel_id": args.channel,
+        "direct_conversation_id": args.dm,
+        "recipient_user_id": args.recipient,
+        "thread_root_id": args.thread,
+        "workspace_id": args.workspace,
+    }
+    approved_sha256 = compute_approved_sha256(
+        "messages.send",
+        "POST /api/v1/agent/messages",
+        approval_target,
+        payload,
+        {"idempotency_key": key},
+    )
+    cmd_parts.extend(["--idempotency-key", key, "--approved-sha256", approved_sha256, "--yes"])
     approved_command = format_approved_command(cmd_parts)
+    stdin_required = not bool(args.file)
+
+    if args.yes:
+        verify_approved_sha256(args.approved_sha256, approved_sha256)
 
     if not args.yes:
         resolved_desc, verified, recipient_info = _lookup_message_target(args)
@@ -558,6 +665,8 @@ def cmd_messages_send(args: argparse.Namespace) -> None:
             "recipient_verified": verified,
             "recipient": recipient_info,
             "idempotency_key": key,
+            "approved_sha256": approved_sha256,
+            "stdin_required": stdin_required,
             "approved_command": approved_command,
             "payload": payload,
         }
@@ -571,6 +680,8 @@ def cmd_messages_send(args: argparse.Namespace) -> None:
             print(body)
             print("--- end ---")
             print(f"Approved command: {d['approved_command']}")
+            if d["stdin_required"]:
+                print("Note: body text came from stdin — pipe the exact same text into stdin when running the approved command.")
 
         emit(preview, args.json, fmt_dry)
         return
@@ -611,7 +722,8 @@ def cmd_help_list(args: argparse.Namespace) -> None:
             items = queue.get("help_requests", [])
             print(f"Support queue help requests: {len(items)}")
             for hr in items:
-                print(f"- [help #{hr['id']}] [{hr.get('status')}] {hr.get('student_name', '')} ({hr.get('context_label', '')}): {clip(hr.get('message'))}")
+                student = _help_request_student_name(hr)
+                print(f"- [help #{hr['id']}] [{hr.get('status')}] {student} ({hr.get('context_label', '')}): {clip(hr.get('message'))}")
 
         emit(data, args.json, fmt_queue)
         return
@@ -629,7 +741,7 @@ def cmd_help_list(args: argparse.Namespace) -> None:
         if warning:
             print(f"Warning: {warning}")
         for hr in items:
-            student = (hr.get("student") or {}).get("full_name") or hr.get("student_name") or f"user#{hr.get('student_id')}"
+            student = _help_request_student_name(hr)
             print(f"- [help #{hr['id']}] [{hr.get('status')}] {student} ({hr.get('context_label', '')}): {clip(hr.get('message'))}")
         if not items:
             print("No help requests matched.")
@@ -642,7 +754,7 @@ def cmd_help_show(args: argparse.Namespace) -> None:
 
     def fmt(d: dict[str, Any]) -> None:
         hr = d.get("help_request") or {}
-        student = (hr.get("student") or {}).get("full_name") or hr.get("student_name") or f"user#{hr.get('student_id')}"
+        student = _help_request_student_name(hr)
         print(f"Help Request #{hr.get('id')} [{hr.get('status')}] — {student} ({hr.get('context_label', '')})")
         print(f"Created: {hr.get('created_at')}  Urgency: {hr.get('urgency')}  Category: {hr.get('category')}")
         print(f"\n{hr.get('message', '')}\n")
@@ -663,9 +775,9 @@ def _lookup_help_request_target(help_request_id: int) -> tuple[str, bool, dict[s
         resp = request_json("GET", f"/api/v1/help_requests/{help_request_id}", retryable=True)
         hr = resp.get("help_request") or {}
         if hr:
-            student = (hr.get("student") or {}).get("full_name") or hr.get("student_name") or f"user#{hr.get('student_id')}"
+            student = _help_request_student_name(hr)
             context = hr.get("context_label") or hr.get("category") or ""
-            cohort_name = hr.get("cohort_name")
+            cohort_id, cohort_name = _help_request_cohort(hr)
             status = hr.get("status")
             details = f"{student} — {context}" if context else student
             if cohort_name:
@@ -675,7 +787,7 @@ def _lookup_help_request_target(help_request_id: int) -> tuple[str, bool, dict[s
             return (
                 f"{base} ({details})",
                 True,
-                {"student_name": student, "context_label": context, "cohort_name": cohort_name, "status": status},
+                {"student_name": student, "context_label": context, "cohort_id": cohort_id, "cohort_name": cohort_name, "status": status},
             )
     except CliError:
         pass
@@ -688,8 +800,18 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
             "--client-request-id is required with --yes. Run without --yes first to get an approval preview and key.",
             EXIT_USAGE,
         )
+    if args.yes and not args.approved_sha256:
+        raise CliError(
+            "--approved-sha256 is required with --yes. Run without --yes first to preview and get an approved command.",
+            EXIT_USAGE,
+        )
 
-    body = read_body_text(args.file, required=True)
+    body = read_body_text(args.file, required=not args.yes)
+    if args.yes and not body.strip():
+        raise CliError(
+            "Content is missing or changed since preview (provide the same --file or pipe the same text into stdin). Run without --yes to preview again.",
+            EXIT_USAGE,
+        )
     req_id = args.client_request_id or f"hafa-{uuid.uuid4().hex}"
     if not CLIENT_REQUEST_ID_PATTERN.match(req_id):
         raise CliError("client-request-id must be 8-64 chars of [A-Za-z0-9_-].", EXIT_USAGE)
@@ -702,13 +824,25 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
         }
     }
 
+    approved_sha256 = compute_approved_sha256(
+        "help.reply",
+        f"POST /api/v1/help_requests/{args.id}/replies",
+        {"help_request_id": args.id},
+        payload,
+        {"client_request_id": req_id},
+    )
+
     cmd_parts = ["hafa", "help", "reply", str(args.id)]
     if args.resolve:
         cmd_parts.append("--resolve")
     if args.file:
-        cmd_parts.extend(["--file", args.file])
-    cmd_parts.extend(["--client-request-id", req_id, "--yes"])
+        cmd_parts.extend(["--file", os.path.abspath(args.file)])
+    cmd_parts.extend(["--client-request-id", req_id, "--approved-sha256", approved_sha256, "--yes"])
     approved_command = format_approved_command(cmd_parts)
+    stdin_required = not bool(args.file)
+
+    if args.yes:
+        verify_approved_sha256(args.approved_sha256, approved_sha256)
 
     if not args.yes:
         target_desc, verified, recipient_info = _lookup_help_request_target(args.id)
@@ -722,6 +856,8 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
             "recipient": recipient_info,
             "resolve": bool(args.resolve),
             "client_request_id": req_id,
+            "approved_sha256": approved_sha256,
+            "stdin_required": stdin_required,
             "approved_command": approved_command,
             "payload": payload,
         }
@@ -736,6 +872,8 @@ def cmd_help_reply(args: argparse.Namespace) -> None:
             print(body)
             print("--- end ---")
             print(f"Approved command: {d['approved_command']}")
+            if d["stdin_required"]:
+                print("Note: reply text came from stdin — pipe the exact same text into stdin when running the approved command.")
 
         emit(preview, args.json, fmt_dry)
         return
@@ -841,6 +979,11 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
             "--base-updated-at is required with --yes. Run without --yes first to review the current submission version.",
             EXIT_USAGE,
         )
+    if args.yes and not args.approved_sha256:
+        raise CliError(
+            "--approved-sha256 is required with --yes. Run without --yes first to preview and get an approved command.",
+            EXIT_USAGE,
+        )
 
     feedback = read_body_text(args.file, required=False)
     base_updated_at = args.base_updated_at
@@ -866,6 +1009,16 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
         except (OSError, json.JSONDecodeError) as exc:
             raise CliError(f"Could not read --rubric-file {args.rubric_file}: {exc}", EXIT_USAGE) from exc
 
+    approved_sha256 = compute_approved_sha256(
+        "submissions.grade",
+        f"PATCH /api/v1/submissions/{args.id}/grade",
+        {"submission_id": args.id},
+        payload,
+    )
+
+    if args.yes:
+        verify_approved_sha256(args.approved_sha256, approved_sha256)
+
     who = (
         f"submission #{args.id} ({submission_meta.get('user_name')} — {submission_meta.get('content_block_title')})"
         if submission_meta
@@ -884,11 +1037,12 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
             str(base_updated_at),
         ]
         if args.file:
-            cmd_parts.extend(["--file", args.file])
+            cmd_parts.extend(["--file", os.path.abspath(args.file)])
         if args.rubric_file:
-            cmd_parts.extend(["--rubric-file", args.rubric_file])
-        cmd_parts.append("--yes")
+            cmd_parts.extend(["--rubric-file", os.path.abspath(args.rubric_file)])
+        cmd_parts.extend(["--approved-sha256", approved_sha256, "--yes"])
         approved_command = format_approved_command(cmd_parts)
+        stdin_required = (not bool(args.file)) and bool(feedback)
 
         redo_posts_to_github = bool(
             args.grade.strip().upper() == "R"
@@ -904,6 +1058,8 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
             "to": who,
             "redo_posts_to_github": redo_posts_to_github,
             "warnings": warnings,
+            "approved_sha256": approved_sha256,
+            "stdin_required": stdin_required,
             "approved_command": approved_command,
             "payload": payload,
         }
@@ -919,6 +1075,8 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
             print(feedback)
             print("--- end ---")
             print(f"Approved command: {d['approved_command']}")
+            if d["stdin_required"]:
+                print("Note: feedback text came from stdin — pipe the exact same text into stdin when running the approved command.")
 
         emit(preview, args.json, fmt_dry)
         return
@@ -933,9 +1091,10 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
             retryable=False,
         )
     except CliError as exc:
-        if exc.details.get("network_error"):
+        status = exc.details.get("status")
+        if exc.details.get("network_error") or (isinstance(status, int) and status >= 500):
             raise CliError(
-                f"{exc}\nOutcome is unknown because the response was lost. Check `hafa submissions show {args.id}` before retrying.",
+                f"{exc}\nOutcome is unknown because the response was lost or the server returned an error. Check `hafa submissions show {args.id}` before retrying.",
                 exc.exit_code,
                 {**exc.details, "outcome_unknown": True},
             ) from exc
@@ -943,7 +1102,14 @@ def cmd_submissions_grade(args: argparse.Namespace) -> None:
 
     def fmt_saved(d: dict[str, Any]) -> None:
         sub = d.get("submission") or {}
-        print(f"Graded submission #{sub.get('id')} ({sub.get('user_name')} — {sub.get('content_block_title')}): {sub.get('grade')}")
+        sub_id = sub.get("id") or args.id
+        user_name = sub.get("user_name")
+        block_title = sub.get("content_block_title")
+        if user_name or block_title:
+            label = " — ".join(part for part in (user_name, block_title) if part)
+            print(f"Graded submission #{sub_id} ({label}): {sub.get('grade')}")
+        else:
+            print(f"Graded submission #{sub_id}: {sub.get('grade')}")
 
     emit(data, args.json, fmt_saved)
 
@@ -1003,6 +1169,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_msend.add_argument("--workspace", type=int, help="Workspace ID (when disambiguating --recipient)")
     p_msend.add_argument("--file", help="Path to file containing message body (otherwise reads stdin)")
     p_msend.add_argument("--idempotency-key", help="Explicit Idempotency-Key (8-64 chars)")
+    p_msend.add_argument("--approved-sha256", help="SHA-256 hash from dry-run preview (required with --yes)")
     p_msend.add_argument("--yes", action="store_true", help="Actually send (without --yes, prints dry-run preview)")
     p_msend.set_defaults(func=cmd_messages_send)
 
@@ -1026,6 +1193,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_hreply.add_argument("--resolve", action="store_true", help="Also resolve the help request")
     p_hreply.add_argument("--file", help="Path to file containing reply body (otherwise reads stdin)")
     p_hreply.add_argument("--client-request-id", help="Explicit client_request_id (8-64 chars)")
+    p_hreply.add_argument("--approved-sha256", help="SHA-256 hash from dry-run preview (required with --yes)")
     p_hreply.add_argument("--yes", action="store_true", help="Actually send (without --yes, prints dry-run preview)")
     p_hreply.set_defaults(func=cmd_help_reply)
 
@@ -1052,6 +1220,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sgrade.add_argument("--base-updated-at", help="Submission updated_at ISO timestamp for stale-write protection")
     p_sgrade.add_argument("--file", help="Path to file containing feedback text (otherwise reads stdin)")
     p_sgrade.add_argument("--rubric-file", help="Path to JSON array of criterion_results")
+    p_sgrade.add_argument("--approved-sha256", help="SHA-256 hash from dry-run preview (required with --yes)")
     p_sgrade.add_argument("--yes", action="store_true", help="Actually save grade (without --yes, prints dry-run preview)")
     p_sgrade.set_defaults(func=cmd_submissions_grade)
 

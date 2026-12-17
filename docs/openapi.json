@@ -2323,7 +2323,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SubmissionResponse"
+                  "$ref": "#/components/schemas/SubmissionGradeResponse"
                 }
               }
             }
@@ -2338,7 +2338,8 @@
               "type": "integer"
             }
           }
-        ]
+        ],
+        "description": "When called with an AgentPostingToken without `read` scope, returns only `{ submission: { id, grade, updated_at } }`."
       }
     },
     "/api/v1/submissions/{submission_id}/github_checks": {
@@ -3520,7 +3521,9 @@
             "description": "Cohort email settings",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/CohortEmailSettings" }
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailSettings"
+                }
               }
             }
           }
@@ -3532,7 +3535,9 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/CohortEmailSettingsUpdate" }
+              "schema": {
+                "$ref": "#/components/schemas/CohortEmailSettingsUpdate"
+              }
             }
           }
         },
@@ -3541,7 +3546,9 @@
             "description": "Saved cohort email settings",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/CohortEmailSettings" }
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailSettings"
+                }
               }
             }
           }
@@ -3796,10 +3803,17 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "accepted": { "const": true },
-                  "version": { "type": "string" }
+                  "accepted": {
+                    "const": true
+                  },
+                  "version": {
+                    "type": "string"
+                  }
                 },
-                "required": ["accepted", "version"]
+                "required": [
+                  "accepted",
+                  "version"
+                ]
               }
             }
           }
@@ -6490,14 +6504,14 @@
     "/api/v1/help_requests/{help_request_id}/replies": {
       "post": {
         "summary": "Reply to a help request (staff), or follow up on one (the learner who asked)",
-        "description": "Body: `{ \"reply\": { \"body\": string, \"resolve\": boolean, \"client_request_id\"?: string } }`. Without `resolve` the request stays active (an open request becomes acknowledged by the replier); with it the request is resolved. The learner is notified once, after the reply commits. `client_request_id` (8\u201364 letters, digits, `-` or `_`; one per reply attempt, reused on retry) makes a retry safe: if this author already saved a reply with that id on this request, that reply is returned with `replayed: true` and nobody is notified again, even when the first attempt resolved the request. The learner who asked may follow up on their own open or acknowledged request, before or after staff reply (`resolve` is ignored): the reply has `from_student: true`, the status, owner and `staff_response` stay as they were, and the owner (every cohort staff member when nobody owns it) is notified; the learner's response omits staff-only fields. 403 for other roles, or a learner whose course no longer offers instructor help; 404 outside the staff member's cohorts or for another learner's request, 422 for a blank or too-long reply, a malformed client request id, or a new reply on a resolved or canceled request.",
+        "description": "Body: `{ \"reply\": { \"body\": string, \"resolve\": boolean, \"client_request_id\"?: string } }`. Without `resolve` the request stays active (an open request becomes acknowledged by the replier); with it the request is resolved. The learner is notified once, after the reply commits. `client_request_id` (8\u201364 letters, digits, `-` or `_`; one per reply attempt, reused on retry) makes a retry safe: if this author already saved a reply with that id on this request, that reply is returned with `replayed: true` and nobody is notified again, even when the first attempt resolved the request. The learner who asked may follow up on their own open or acknowledged request, before or after staff reply (`resolve` is ignored): the reply has `from_student: true`, the status, owner and `staff_response` stay as they were, and the owner (every cohort staff member when nobody owns it) is notified; the learner's response omits staff-only fields. 403 for other roles, or a learner whose course no longer offers instructor help; 404 outside the staff member's cohorts or for another learner's request, 422 for a blank or too-long reply, a malformed client request id, or a new reply on a resolved or canceled request. When called with an AgentPostingToken without `read` scope, returns only `{ help_request: { id, status, updated_at }, reply: { id }, replayed }`.",
         "responses": {
           "201": {
             "description": "Reply saved",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HelpRequestReplyResponse"
+                  "$ref": "#/components/schemas/HelpRequestReplyCreateResponse"
                 }
               }
             }
@@ -14181,13 +14195,30 @@
           "timing": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["status", "send_at", "send_zone", "school_zone", "target_date", "cutoff_at", "school_fallback", "linked_lesson_access"],
+            "required": [
+              "status",
+              "send_at",
+              "send_zone",
+              "school_zone",
+              "target_date",
+              "cutoff_at",
+              "school_fallback",
+              "linked_lesson_access"
+            ],
             "properties": {
               "status": {
-                "enum": ["projected", "frozen", "awaiting_event", "unresolved_date"]
+                "enum": [
+                  "projected",
+                  "frozen",
+                  "awaiting_event",
+                  "unresolved_date"
+                ]
               },
               "send_at": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "format": "date-time"
               },
               "send_zone": {
@@ -14197,31 +14228,50 @@
                 "type": "string"
               },
               "target_date": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "format": "date"
               },
               "cutoff_at": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "format": "date-time"
               },
               "school_fallback": {
                 "type": "boolean"
               },
               "linked_lesson_access": {
-                "enum": ["open", "locked", null]
+                "enum": [
+                  "open",
+                  "locked",
+                  null
+                ]
               },
               "trigger_event": {
-                "enum": ["purchase_fulfillment", "first_course_open"]
+                "enum": [
+                  "purchase_fulfillment",
+                  "first_course_open"
+                ]
               },
               "trigger_date": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "format": "date"
               },
               "trigger_zone": {
                 "type": "string"
               },
               "personal_start_date": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "format": "date"
               }
             }
@@ -23436,25 +23486,41 @@
             "$ref": "#/components/schemas/ObserverAcknowledgement"
           }
         },
-        "required": ["observer_acknowledgement"],
+        "required": [
+          "observer_acknowledgement"
+        ],
         "additionalProperties": false
       },
       "ObserverAcknowledgement": {
         "type": "object",
         "properties": {
-          "version": { "type": "string" },
+          "version": {
+            "type": "string"
+          },
           "statements": {
             "type": "array",
             "minItems": 1,
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           },
-          "accepted": { "type": "boolean" },
+          "accepted": {
+            "type": "boolean"
+          },
           "accepted_at": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         },
-        "required": ["version", "statements", "accepted", "accepted_at"],
+        "required": [
+          "version",
+          "statements",
+          "accepted",
+          "accepted_at"
+        ],
         "additionalProperties": false
       },
       "MobilePushConfig": {
@@ -23937,18 +24003,33 @@
       "CohortEmailSettings": {
         "type": "object",
         "properties": {
-          "enabled": { "type": "boolean" },
-          "reply_to_configured": { "type": "boolean" },
-          "can_enable": { "type": "boolean" },
-          "sender_ready": { "type": "boolean" },
-          "defaults": { "$ref": "#/components/schemas/CohortEmailSchoolDefaults" },
+          "enabled": {
+            "type": "boolean"
+          },
+          "reply_to_configured": {
+            "type": "boolean"
+          },
+          "can_enable": {
+            "type": "boolean"
+          },
+          "sender_ready": {
+            "type": "boolean"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/CohortEmailSchoolDefaults"
+          },
           "suggested_support_email": {
             "type": "string",
             "format": "email",
             "description": "An existing school support address offered to the platform owner for confirmation."
           }
         },
-        "required": ["enabled", "reply_to_configured", "can_enable", "sender_ready"],
+        "required": [
+          "enabled",
+          "reply_to_configured",
+          "can_enable",
+          "sender_ready"
+        ],
         "additionalProperties": false
       },
       "CohortEmailSettingsUpdate": {
@@ -42789,17 +42870,17 @@
             "type": "integer",
             "description": "Continue this conversation. Omit to start a new one."
           },
-            "code": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/StudyHelperTurnCode"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The student's code, sent with the message: pasted into the panel, or attached from Hafa Code with its last run. Omit or null for none. Each provider request carries one copy of the conversation's latest code: this message's, or the latest earlier message's when this one brings none, so the same code can go with later turns."
-            }
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyHelperTurnCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The student's code, sent with the message: pasted into the panel, or attached from Hafa Code with its last run. Omit or null for none. Each provider request carries one copy of the conversation's latest code: this message's, or the latest earlier message's when this one brings none, so the same code can go with later turns."
+          }
         },
         "required": [
           "cohort_id",
@@ -42809,99 +42890,99 @@
         ],
         "additionalProperties": false
       },
-        "StudyHelperTurnCode": {
-          "type": "object",
-          "description": "Code the learner sends with a message. Lengths count characters (code points). At most 8,000 characters of code in all; over that the send is refused with code_too_long.",
-          "properties": {
-            "source": {
-              "type": "string",
-              "enum": [
-                "paste",
-                "handoff"
-              ],
-              "description": "paste: one file whose path is \"pasted\", with no run. handoff: the project's files from Hafa Code."
-            },
-            "files": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 8,
-              "items": {
-                "$ref": "#/components/schemas/StudyHelperTurnCodeFile"
+      "StudyHelperTurnCode": {
+        "type": "object",
+        "description": "Code the learner sends with a message. Lengths count characters (code points). At most 8,000 characters of code in all; over that the send is refused with code_too_long.",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "paste",
+              "handoff"
+            ],
+            "description": "paste: one file whose path is \"pasted\", with no run. handoff: the project's files from Hafa Code."
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperTurnCodeFile"
+            }
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyHelperTurnCodeRun"
+              },
+              {
+                "type": "null"
               }
-            },
-            "run": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/StudyHelperTurnCodeRun"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The last run's output. Omit or null when the code hasn't run."
-            }
-          },
-          "required": [
-            "source",
-            "files"
-          ],
-          "additionalProperties": false
+            ],
+            "description": "The last run's output. Omit or null when the code hasn't run."
+          }
         },
-        "StudyHelperTurnCodeFile": {
-          "type": "object",
-          "properties": {
-            "path": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 100
-            },
-            "content": {
-              "type": "string",
-              "maxLength": 8000
-            }
+        "required": [
+          "source",
+          "files"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperTurnCodeFile": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
           },
-          "required": [
-            "path",
-            "content"
-          ],
-          "additionalProperties": false
+          "content": {
+            "type": "string",
+            "maxLength": 8000
+          }
         },
-        "StudyHelperTurnCodeRun": {
-          "type": "object",
-          "properties": {
-            "at": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "date-time",
-                  "maxLength": 40
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "When the code ran: an ISO 8601 date and time with its offset, such as 2026-12-07T01:00:00.000Z, or null. Kept as the UTC time it names, to the second. Anything else is refused with invalid_request."
-            },
-            "status": {
-              "type": "string",
-              "enum": [
-                "ok",
-                "error"
-              ]
-            },
-            "output": {
-              "type": "string",
-              "maxLength": 3000,
-              "description": "The end of the run's output."
-            }
+        "required": [
+          "path",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperTurnCodeRun": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the code ran: an ISO 8601 date and time with its offset, such as 2026-12-07T01:00:00.000Z, or null. Kept as the UTC time it names, to the second. Anything else is refused with invalid_request."
           },
-          "required": [
-            "at",
-            "status",
-            "output"
-          ],
-          "additionalProperties": false
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ]
+          },
+          "output": {
+            "type": "string",
+            "maxLength": 3000,
+            "description": "The end of the run's output."
+          }
         },
+        "required": [
+          "at",
+          "status",
+          "output"
+        ],
+        "additionalProperties": false
+      },
       "StudyHelperTurnResponse": {
         "type": "object",
         "properties": {
@@ -43619,7 +43700,9 @@
       },
       "ClassTemplateSaved": {
         "type": "object",
-        "required": ["template"],
+        "required": [
+          "template"
+        ],
         "properties": {
           "template": {
             "$ref": "#/components/schemas/ClassTemplate"
@@ -49424,7 +49507,10 @@
             }
           },
           "paused_at": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "activation_version": {
@@ -49625,7 +49711,10 @@
                           "type": "boolean"
                         },
                         "progress_filter": {
-                          "type": ["string", "null"]
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "threshold_percent": {
                           "type": "integer"
@@ -49795,7 +49884,10 @@
                           "type": "boolean"
                         },
                         "progress_filter": {
-                          "type": ["string", "null"]
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "threshold_percent": {
                           "type": "integer"
@@ -49901,7 +49993,11 @@
                   "format": "date"
                 },
                 "late_joiner_policy": {
-                  "enum": ["skip", "catch_up", null]
+                  "enum": [
+                    "skip",
+                    "catch_up",
+                    null
+                  ]
                 },
                 "recipient_local": {
                   "type": "boolean"
@@ -49959,12 +50055,33 @@
                   "type": "array",
                   "items": {
                     "type": "object",
-                    "required": ["zone", "count", "send_at", "cutoff_at"],
+                    "required": [
+                      "zone",
+                      "count",
+                      "send_at",
+                      "cutoff_at"
+                    ],
                     "properties": {
-                      "zone": { "type": "string" },
-                      "count": { "type": "integer" },
-                      "send_at": { "type": ["string", "null"], "format": "date-time" },
-                      "cutoff_at": { "type": ["string", "null"], "format": "date-time" }
+                      "zone": {
+                        "type": "string"
+                      },
+                      "count": {
+                        "type": "integer"
+                      },
+                      "send_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
+                      "cutoff_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      }
                     }
                   }
                 },
@@ -51496,7 +51613,10 @@
         "type": "object",
         "properties": {
           "cohort_id": {
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 1,
             "description": "Omit for a school-wide review. A cohort request can edit only that cohort's dates."
           },
@@ -51504,12 +51624,27 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["skip_on"],
+              "required": [
+                "skip_on"
+              ],
               "properties": {
-                "skip_on": { "type": "string", "format": "date", "description": "Calendar date in the school's time zone." },
-                "label": { "type": ["string", "null"], "maxLength": 120 },
+                "skip_on": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "Calendar date in the school's time zone."
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 120
+                },
                 "cohort_id": {
-                  "type": ["integer", "null"],
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
                   "minimum": 1,
                   "description": "Inherits the requested cohort when set at the top level. Otherwise omit for a school holiday."
                 }
@@ -51518,39 +51653,71 @@
           },
           "remove_ids": {
             "type": "array",
-            "items": { "type": "integer", "minimum": 1 },
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
             "description": "IDs of scheduled skip dates to remove within the requested scope."
           }
         }
       },
       "LearningSkipDatesApplyRequest": {
         "allOf": [
-          { "$ref": "#/components/schemas/LearningSkipDatesPreviewRequest" },
+          {
+            "$ref": "#/components/schemas/LearningSkipDatesPreviewRequest"
+          },
           {
             "type": "object",
-            "required": ["fingerprint"],
+            "required": [
+              "fingerprint"
+            ],
             "properties": {
-              "fingerprint": { "type": "string", "description": "Fingerprint from the preview of this exact batch." },
-              "cutoff_date": { "type": "string", "format": "date", "description": "School-local cutoff date returned by the preview." },
-              "confirm_conflicts": { "type": "boolean", "default": false },
-              "confirm_shortening": { "type": "boolean", "default": false }
+              "fingerprint": {
+                "type": "string",
+                "description": "Fingerprint from the preview of this exact batch."
+              },
+              "cutoff_date": {
+                "type": "string",
+                "format": "date",
+                "description": "School-local cutoff date returned by the preview."
+              },
+              "confirm_conflicts": {
+                "type": "boolean",
+                "default": false
+              },
+              "confirm_shortening": {
+                "type": "boolean",
+                "default": false
+              }
             }
           }
         ]
       },
       "LearningSkipDatesApplyConflict": {
         "oneOf": [
-          { "$ref": "#/components/schemas/LearningSkipDatesStaleError" },
-          { "$ref": "#/components/schemas/LearningSkipDatesBusyError" }
+          {
+            "$ref": "#/components/schemas/LearningSkipDatesStaleError"
+          },
+          {
+            "$ref": "#/components/schemas/LearningSkipDatesBusyError"
+          }
         ]
       },
       "LearningSkipDatesBusyError": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["error", "code"],
+        "required": [
+          "error",
+          "code"
+        ],
         "properties": {
-          "error": { "type": "string" },
-          "code": { "type": "string", "const": "busy" }
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "const": "busy"
+          }
         }
       },
       "LearningSkipDatesStaleError": {
@@ -51686,10 +51853,16 @@
             ]
           },
           "recipient_name": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "template_name": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "requires_duplicate_ack": {
             "type": "boolean"
@@ -51875,6 +52048,114 @@
             }
           }
         }
+      },
+      "AgentHelpRequestReplyResponse": {
+        "type": "object",
+        "description": "Minimal response returned to an AgentPostingToken without read scope so write-only keys cannot read help request details.",
+        "properties": {
+          "help_request": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "acknowledged",
+                  "resolved",
+                  "canceled"
+                ]
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "updated_at"
+            ],
+            "additionalProperties": false
+          },
+          "reply": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "help_request",
+          "reply",
+          "replayed"
+        ],
+        "additionalProperties": false
+      },
+      "HelpRequestReplyCreateResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/HelpRequestReplyResponse"
+          },
+          {
+            "$ref": "#/components/schemas/AgentHelpRequestReplyResponse"
+          }
+        ]
+      },
+      "AgentSubmissionGradeResponse": {
+        "type": "object",
+        "description": "Minimal response returned to an AgentPostingToken without read scope so write-only keys cannot read submission contents.",
+        "properties": {
+          "submission": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "grade": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "grade",
+              "updated_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "submission"
+        ],
+        "additionalProperties": false
+      },
+      "SubmissionGradeResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SubmissionResponse"
+          },
+          {
+            "$ref": "#/components/schemas/AgentSubmissionGradeResponse"
+          }
+        ]
       }
     },
     "responses": {

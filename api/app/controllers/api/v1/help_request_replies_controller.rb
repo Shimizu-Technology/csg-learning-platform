@@ -88,6 +88,22 @@ module Api
       end
 
       def render_reply(help_request, reply)
+        if agent_write_only_token?
+          help_request.reload
+          render json: {
+            help_request: {
+              id: help_request.id,
+              status: help_request.status,
+              updated_at: help_request.updated_at
+            },
+            reply: {
+              id: reply.id
+            },
+            replayed: reply.replayed == true
+          }, status: :created
+          return
+        end
+
         record = school_help_requests.includes(:cohort, :student, :owner, replies: :author).find(help_request.id)
         render json: {
           help_request: HelpRequestSerializer.as_json(record, include_student: current_school_staff?, include_follow_up: current_school_staff?,

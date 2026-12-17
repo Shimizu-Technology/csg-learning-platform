@@ -158,6 +158,10 @@ module ClerkAuthenticatable
     @current_user
   end
 
+  def agent_write_only_token?
+    @agent_posting_token.present? && !@agent_posting_token.allows_scope?("read")
+  end
+
   def require_admin!
     authenticate_user! unless @current_user
     return if performed?

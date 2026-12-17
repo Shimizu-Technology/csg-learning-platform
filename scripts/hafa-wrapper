@@ -1,4 +1,4 @@
-#!/bin/zsh
+#!/usr/bin/env bash
 # Hafa Class CLI wrapper: injects HAFA_API_KEY from a 0600 config file (Mac mini)
 # or macOS Keychain service "hafa-class-api" / account "agent-key" (MacBook).
 set -euo pipefail
@@ -24,7 +24,17 @@ if [[ -n "${HAFA_BIN:-}" ]]; then
 elif [[ -x "$HOME/.local/libexec/hafa" ]]; then
   CLI="$HOME/.local/libexec/hafa"
 else
-  CLI="${0:A:h}/hafa"
+  SCRIPT_PATH="$0"
+  while [[ -L "$SCRIPT_PATH" ]]; do
+    SCRIPT_DIR="$(cd -P "$(dirname "$SCRIPT_PATH")" && pwd)"
+    SCRIPT_PATH="$(readlink "$SCRIPT_PATH")"
+    case "$SCRIPT_PATH" in
+      /*) ;;
+      *) SCRIPT_PATH="$SCRIPT_DIR/$SCRIPT_PATH" ;;
+    esac
+  done
+  SCRIPT_DIR="$(cd -P "$(dirname "$SCRIPT_PATH")" && pwd)"
+  CLI="$SCRIPT_DIR/hafa"
 fi
 
 exec "$CLI" "$@"

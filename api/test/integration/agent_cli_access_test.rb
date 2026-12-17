@@ -399,6 +399,115 @@ class AgentCliAccessTest < ActionDispatch::IntegrationTest
     assert_response :too_many_requests
   end
 
+  test "write-only agent keys do not leak read data on help replies, grading, or messages, while read+write keys and Clerk users keep full responses" do
+    _, msg_only_token = AgentPostingToken.issue!(user: @admin, name: "Msg write only", scopes: [ "messages:write" ])
+    _, grade_only_token = AgentPostingToken.issue!(user: @admin, name: "Grade write only", scopes: [ "grading:write" ])
+    _, full_token = AgentPostingToken.issue!(user: @admin, name: "Full CLI", scopes: AgentPostingToken::SCOPES)
+
+    # 1. POST /api/v1/agent/messages echoes only the posted message fields
+    post "/api/v1/agent/messages",
+      params: { channel_id: @channel.id, body: "Write-only post" },
+      headers: auth_headers(msg_only_token).merge("Idempotency-Key" => "write-only-msg-01"),
+      as: :json
+    assert_response :created
+    msg_body = JSON.parse(response.body)
+    assert_equal [ "message" ], msg_body.keys
+    assert_equal %w[body channel_id created_at direct_conversation_id id sent_via_label thread_root_id], msg_body["message"].keys.sort
+    assert_equal "Write-only post", msg_body["message"]["body"]
+
+    # 2. POST /api/v1/help_requests/:id/replies without read returns only IDs, status, updated_at, replayed
+    post "/api/v1/help_requests/#{@help_request.id}/replies",
+      params: { reply: { body: "Check your loop.", resolve: false, client_request_id: "wo-reply-0001" } },
+      headers: auth_headers(msg_only_token),
+      as: :json
+    assert_response :created
+    wo_reply_body = JSON.parse(response.body)
+    assert_equal %w[help_request replayed reply], wo_reply_body.keys.sort
+    assert_equal %w[id status updated_at], wo_reply_body["help_request"].keys.sort
+    assert_equal %w[id], wo_reply_body["reply"].keys.sort
+    assert_equal false, wo_reply_body["replayed"]
+    assert_equal "acknowledged", wo_reply_body["help_request"]["status"]
+
+    # Replay with write-only token also stays minimal
+    post "/api/v1/help_requests/#{@help_request.id}/replies",
+      params: { reply: { body: "Check your loop.", resolve: false, client_request_id: "wo-reply-0001" } },
+      headers: auth_headers(msg_only_token),
+      as: :json
+    assert_response :created
+    replay_body = JSON.parse(response.body)
+    assert_equal %w[id status updated_at], replay_body["help_request"].keys.sort
+    assert_equal %w[id], replay_body["reply"].keys.sort
+    assert_equal true, replay_body["replayed"]
+
+    # Agent token with read + messages:write keeps full help_request & reply response
+    post "/api/v1/help_requests/#{@help_request.id}/replies",
+      params: { reply: { body: "With read scope.", resolve: false, client_request_id: "rw-reply-0001" } },
+      headers: auth_headers(full_token),
+      as: :json
+    assert_response :created
+    rw_reply_body = JSON.parse(response.body)
+    assert_equal @student.email, rw_reply_body.dig("help_request", "student", "email")
+    assert_equal "With read scope.", rw_reply_body.dig("reply", "body")
+
+    # Normal Clerk admin keeps full help_request & reply response
+    post "/api/v1/help_requests/#{@help_request.id}/replies",
+      params: { reply: { body: "Clerk reply.", resolve: true, client_request_id: "clerk-reply-0001" } },
+      headers: clerk_headers(@admin),
+      as: :json
+    assert_response :created
+    clerk_reply_body = JSON.parse(response.body)
+    assert_equal @student.email, clerk_reply_body.dig("help_request", "student", "email")
+    assert_equal "resolved", clerk_reply_body.dig("help_request", "status")
+    assert_equal "Clerk reply.", clerk_reply_body.dig("reply", "body")
+
+    # 3. PATCH /api/v1/submissions/:id/grade without read returns only id, grade, updated_at
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "A",
+        feedback: "Great work",
+        base_submission_updated_at: @submission.updated_at.iso8601(6),
+        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", feedback: "Clear" } ]
+      },
+      headers: auth_headers(grade_only_token),
+      as: :json
+    assert_response :success
+    wo_grade_body = JSON.parse(response.body)
+    assert_equal [ "submission" ], wo_grade_body.keys
+    assert_equal %w[grade id updated_at], wo_grade_body["submission"].keys.sort
+    assert_equal "A", wo_grade_body["submission"]["grade"]
+    assert_equal @submission.id, wo_grade_body["submission"]["id"]
+
+    # Agent token with read + grading:write keeps full submission response
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "B",
+        feedback: "Updated with read",
+        base_submission_updated_at: @submission.reload.updated_at.iso8601(6),
+        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", feedback: "Clear" } ]
+      },
+      headers: auth_headers(full_token),
+      as: :json
+    assert_response :success
+    rw_grade_body = JSON.parse(response.body)
+    assert_equal @student.full_name, rw_grade_body.dig("submission", "user_name")
+    assert_equal "puts 'hello'", rw_grade_body.dig("submission", "text")
+
+    # Normal Clerk admin keeps full submission response
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "A",
+        feedback: "Clerk grade",
+        base_submission_updated_at: @submission.reload.updated_at.iso8601(6),
+        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", feedback: "Clear" } ]
+      },
+      headers: clerk_headers(@admin),
+      as: :json
+    assert_response :success
+    clerk_grade_body = JSON.parse(response.body)
+    assert_equal @student.full_name, clerk_grade_body.dig("submission", "user_name")
+    assert_equal "puts 'hello'", clerk_grade_body.dig("submission", "text")
+  end
+
   private
 
   def create_user(name, role)

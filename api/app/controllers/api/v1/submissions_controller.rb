@@ -298,7 +298,17 @@ module Api
             response.headers["X-AI-Grading-Attribution-Reason"] = ai_grading_attribution_result[:reason].to_s
           end
         end
-        render json: { submission: submission_json(@submission, include_github_checks: true, staff_view: true) }
+        if agent_write_only_token?
+          render json: {
+            submission: {
+              id: @submission.id,
+              grade: @submission.grade,
+              updated_at: @submission.updated_at.iso8601(6)
+            }
+          }
+        else
+          render json: { submission: submission_json(@submission, include_github_checks: true, staff_view: true) }
+        end
       rescue SupersededAttempt
         render_superseded_attempt
       rescue StaleGradingWrite
