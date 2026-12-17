@@ -213,6 +213,15 @@ class HafaCliTest(unittest.TestCase):
             self.assertEqual(proc_flag.returncode, 0, proc_flag.stderr)
             self.assertEqual(proc_flag.stdout.strip(), "KEY= ARGS=--help")
 
+            proc_json_health = subprocess.run(
+                [bash, WRAPPER_PATH, "--json", "health"],
+                env={**base_env, "PATH": f"{tmp_home}:{base_env['PATH']}"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_json_health.stdout.strip(), "KEY= ARGS=--json health", proc_json_health.stderr)
+
             # Symlinked wrapper without HAFA_BIN resolves sibling scripts/hafa
             link_path = os.path.join(tmp_home, "hafa-link")
             os.symlink(WRAPPER_PATH, link_path)

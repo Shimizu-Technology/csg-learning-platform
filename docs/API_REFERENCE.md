@@ -1362,7 +1362,7 @@ realtime connections, manage users or tokens, or call any off-allowlist endpoint
 holding it can act as the owner within those scopes, so keep it in the assistant's secret
 store, grant only the scopes needed, give it an expiry, and revoke it from Settings if it
 might have leaked. Owners who stop being active admins disable their tokens automatically.
-The rate limit is held per API process (memory store): 120 reads/min and 30 writes/min per
+The rate limit is held per API process (memory store): 120 reads/min, 30 messages/min, and 30 help replies and grades/min per
 token, so with several processes the effective ceiling scales with process count.
 
 
