@@ -83,7 +83,8 @@ it.each([
 it('dates the privacy policy separately from the terms', () => {
   const privacy = renderToStaticMarkup(<MemoryRouter><PrivacyPolicyPage /></MemoryRouter>)
   const terms = renderToStaticMarkup(<MemoryRouter><TermsPage /></MemoryRouter>)
-  expect(privacy).toContain('Effective and last updated December 10, 2026')
+  expect(privacy).toContain('Effective and last updated December 18, 2026')
+  expect(privacy).toContain('Authorized school staff may use AI assistants to help read and draft replies or feedback on class messages, help requests and submissions. Staff review every reply and grade before it is sent.')
   expect(privacy).toContain('approximate location (city or region) from your IP address')
   expect(terms).toContain('Effective and last updated August 17, 2026')
 })
