@@ -14,7 +14,7 @@ import { AiFeatureDisclosureSection } from '../components/legal/AiFeatureDisclos
 // Display only. The community-terms acceptance gate keys on CommunityPolicy::VERSION (API), not these dates,
 // so changing a date here never asks existing users to accept again.
 const updatedAt = 'August 17, 2026'
-const privacyUpdatedAt = 'December 10, 2026'
+const privacyUpdatedAt = 'December 18, 2026'
 function useLegalContext() {
   const viewer = useAuthContext()
   const school = useSchoolBrand()
@@ -99,6 +99,8 @@ export function PrivacyPolicyPage() {
       <p>If you subscribe to a private calendar link in an external calendar app, that calendar provider fetches your eligible schedule events (effective due dates, live classes, office hours, and neutral “1:1 Meeting” bookings) with links back to the signed-in app. Feeds do not include grades, rosters, attendance, notes, learner names in private meetings, or direct meeting join links. Your calendar provider controls refresh timing and may keep events it already downloaded.</p>
 
       {discloseOpenAI && <p>When you use voice dictation, OpenAI processes your audio to create an editable draft.</p>}
+
+      <p>Authorized school staff may use AI assistants to help read and draft replies or feedback on class messages, help requests and submissions. Staff review every reply and grade before it is sent.</p>
 
       <AiFeatureDisclosureSection />
 
