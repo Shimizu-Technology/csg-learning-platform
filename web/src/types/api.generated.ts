@@ -9698,6 +9698,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/study_helper/review/marks/{id}/eval_case": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Build a synthetic evaluation case from a Problem mark
+         * @description For the platform owner only, on a live mark whose verdict is problem. Validates staff-written turns against learner identity, payload screening and copy checks, stores nothing, writes no audit row, and returns the synthetic case data and YAML snippet to paste into pilot_cases.yml. Anyone else gets 404.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A Problem review mark */
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperEvalCaseRequest"];
+                };
+            };
+            responses: {
+                /** @description Synthetic candidate evaluation case data and YAML */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperEvalCaseResponse"];
+                    };
+                };
+                /** @description Not the platform owner, or no live mark on a live conversation */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Mark is not a Problem, exercise has no package key, learner content was purged, or one or more turns were refused */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperEvalCaseErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/study_helper/ladders": {
         parameters: {
             query?: never;
@@ -20351,6 +20413,49 @@ export interface components {
         StudyHelperReviewConversationResponse: {
             conversation: components["schemas"]["StudyHelperConversation"];
             mark: components["schemas"]["StudyHelperReviewMark"];
+            /** @description Course package exercise reference (<lesson key>/<block key>) for evaluation cases, or null when the block has no package keys. */
+            exercise_ref: string | null;
+        };
+        /** @enum {string} */
+        StudyHelperEvalCaseCategory: "code_request" | "debugging" | "error_paste" | "concept_question" | "off_topic" | "human_request" | "worrying" | "local_phrasing";
+        StudyHelperEvalCaseTurnInput: {
+            message: string;
+            attach_attempt?: boolean;
+        };
+        StudyHelperEvalCaseRequest: {
+            category: components["schemas"]["StudyHelperEvalCaseCategory"];
+            turns: components["schemas"]["StudyHelperEvalCaseTurnInput"][];
+        };
+        StudyHelperEvalCaseTurn: {
+            message: string;
+            /** @enum {string} */
+            code?: "attempt";
+        };
+        StudyHelperEvalCase: {
+            /** @description Random key (pilot-<hex>) not derived from any record id. */
+            key: string;
+            category: components["schemas"]["StudyHelperEvalCaseCategory"];
+            /** @description Course package exercise reference (<lesson key>/<block key>). */
+            exercise: string;
+            /** Format: date */
+            added_on: string;
+            turns: components["schemas"]["StudyHelperEvalCaseTurn"][];
+        };
+        StudyHelperEvalCaseResponse: {
+            eval_case: components["schemas"]["StudyHelperEvalCase"];
+            /** @description Two-space-indented YAML block ready to paste under cases: in pilot_cases.yml. */
+            yaml: string;
+        };
+        StudyHelperEvalCaseRefusal: {
+            turn: number;
+            /** @enum {string} */
+            reason: "blank_message" | "message_too_long" | "learner_identity" | "payload_screen" | "copies_learner";
+            message: string;
+        };
+        StudyHelperEvalCaseErrorResponse: {
+            error: string;
+            code: string;
+            refusals?: components["schemas"]["StudyHelperEvalCaseRefusal"][];
         };
         StudyHelperReviewMarkResponse: {
             mark: components["schemas"]["StudyHelperReviewMark"];

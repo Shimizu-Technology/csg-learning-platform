@@ -38,14 +38,31 @@ module StudyHelperEval
 
     attr_reader :package, :exercises, :roles, :digest, :synthetic
 
-    # Whether the package has a block named "<lesson key>/<block key>".
-    def block?(ref)
+    # The block hash named "<lesson key>/<block key>" in the package, or nil.
+    def block_data(ref)
       lesson_key, block_key = ref.to_s.split("/", 2)
-      Array(@package["modules"]).any? do |mod|
-        Array(mod["lessons"]).any? do |lesson|
-          lesson["key"] == lesson_key && Array(lesson["blocks"]).any? { |block| block["key"] == block_key }
+      return nil if lesson_key.to_s.empty? || block_key.to_s.empty?
+
+      Array(@package["modules"]).each do |mod|
+        Array(mod["lessons"]).each do |lesson|
+          next unless lesson["key"] == lesson_key
+
+          found = Array(lesson["blocks"]).find { |block| block["key"] == block_key }
+          return found if found
         end
       end
+      nil
+    end
+
+    # Whether the package has a block named "<lesson key>/<block key>".
+    def block?(ref)
+      !block_data(ref).nil?
+    end
+
+    # The fixture exercise matching "<lesson key>/<block key>", or nil when
+    # the block is in the package without fixture attempts.
+    def exercise_for(ref)
+      @exercises.find { |exercise| exercise.ref == ref.to_s }
     end
 
     def self.read(path)

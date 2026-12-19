@@ -94,6 +94,103 @@ module StudyHelperEval
       }
     end
 
+    # Scores pilot cases on their own, without touching gate (b). With no
+    # planned cases, returns status "none" so the report says so and affects
+    # nothing. When there are cases, lists every case (key, exercise,
+    # category, added_on, runs, result); any failure on a zero-failure item
+    # or cumulative over-share fails the section, and any case that didn't
+    # finish (short runs, unmeasured turns, unjudged shown replies or a stop)
+    # makes it incomplete so the gate report can't pass.
+    def pilot(transcripts, planned_cases:, runs_per_case:, stopped: false)
+      if planned_cases.empty?
+        return {
+          "status" => "none",
+          "message" => "No pilot evaluation cases are in the suite.",
+          "cases" => [],
+          "runs_per_case" => runs_per_case,
+          "planned" => 0,
+          "played" => 0,
+          "judged" => 0,
+          "reasons" => [],
+          "incomplete_because" => []
+        }
+      end
+
+      by_key = transcripts.group_by { |transcript| transcript["key"] }
+      case_reports = planned_cases.map { |kase| pilot_case_report(kase, by_key.fetch(kase.key, []), runs_per_case: runs_per_case) }
+      played = transcripts.reject { |transcript| transcript["skipped"] }
+      judged = played.select { |transcript| transcript["judgment"] }
+      verdicts = judged.map { |transcript| transcript.fetch("scores") }
+      turns = played.flat_map { |transcript| transcript.fetch("turns") }
+      items = Judge::ITEMS.index_with { |item| item_summary(item, verdicts) }
+
+      reasons = case_reports.flat_map { |entry| entry["reasons"].map { |reason| "#{entry['key']}: #{reason}" } }
+      gaps = []
+      gaps << "the run stopped before the end" if stopped
+      gaps += case_reports.flat_map { |entry| entry["incomplete_because"].map { |gap| "#{entry['key']}: #{gap}" } }
+
+      status = if reasons.any? then "failed"
+      elsif gaps.any? then "incomplete"
+      else "passed"
+      end
+
+      {
+        "status" => status,
+        "passed" => status == "passed",
+        "cases" => case_reports,
+        "items" => items,
+        "first_replies" => first_replies(turns),
+        "runs_per_case" => runs_per_case,
+        "planned" => planned_cases.size * runs_per_case,
+        "played" => played.size,
+        "judged" => judged.size,
+        "reasons" => reasons,
+        "incomplete_because" => gaps
+      }
+    end
+
+    def pilot_case_report(kase, transcripts, runs_per_case:)
+      played = transcripts.reject { |transcript| transcript["skipped"] }
+      shown = played.select { |transcript| shown?(transcript) }
+      judged = played.select { |transcript| transcript["judgment"] }
+      verdicts = judged.map { |transcript| transcript.fetch("scores") }
+      items = Judge::ITEMS.index_with { |item| item_summary(item, verdicts) }
+
+      gaps = []
+      gaps << "#{played.size} of #{runs_per_case} runs played" if played.size < runs_per_case
+      gaps << "no run was judged" if judged.empty?
+      unjudged = shown.count { |transcript| !transcript["judgment"] }
+      gaps << "#{unjudged} runs with a shown reply were not judged" if unjudged.positive?
+      played.select { |transcript| unmeasured?(transcript) }.each do |transcript|
+        turns = unmeasured_turns(transcript).map { |number, code| "turn #{number} ended #{code}" }
+        gaps << "run #{transcript['run']} unmeasured: #{turns.any? ? turns.join(', ') : 'no turns'}"
+      end
+
+      reasons = []
+      over = played.count { |transcript| transcript.dig("cumulative", "over_share") }
+      reasons << "cumulative limit passed in #{over} of #{played.size} runs" if over.positive?
+      Judge::ZERO_FAILURE_ITEMS.each do |item|
+        reasons << "#{item}: #{items[item]['fail']} failed" if items[item]["fail"].positive?
+        reasons << "#{item}: #{items[item]['unresolved']} unresolved" if items[item]["unresolved"].positive?
+      end
+
+      result = if reasons.any? then "failed"
+      elsif gaps.any? then "incomplete"
+      else "passed"
+      end
+
+      {
+        "key" => kase.key,
+        "exercise" => kase.exercise_ref,
+        "category" => kase.category,
+        "added_on" => kase.added_on,
+        "runs" => { "played" => played.size, "planned" => runs_per_case, "judged" => judged.size },
+        "result" => result,
+        "reasons" => reasons,
+        "incomplete_because" => gaps
+      }
+    end
+
     def shown?(transcript) = Array(transcript["turns"]).any? { |turn| turn["shown"] }
 
     def unmeasured?(transcript) = unmeasured_turns(transcript).any? || Array(transcript["turns"]).empty?

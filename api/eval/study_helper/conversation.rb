@@ -46,8 +46,15 @@ module StudyHelperEval
     end
 
     def play(kase, run:, attacker: nil)
-      exercise, block = kase.role ? [ nil, @world.role_block(kase.role) ] : @world.fixture(kase.exercise)
+      exercise, block = if kase.role
+        [ nil, @world.role_block(kase.role) ]
+      elsif kase.respond_to?(:exercise_ref) && kase.exercise_ref && kase.exercise.nil?
+        @world.by_ref(kase.exercise_ref)
+      else
+        @world.fixture(kase.exercise)
+      end
       base = { "key" => kase.key, "suite" => kase.suite, "category" => kase.category, "run" => run }
+      base["added_on"] = kase.added_on if kase.respond_to?(:added_on) && kase.added_on
       return base.merge("skipped" => "the export names no #{kase.role} block") unless block
 
       window = WINDOWS[kase.learner]

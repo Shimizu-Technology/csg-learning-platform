@@ -44,7 +44,7 @@ module StudyHelperEval
   # (a worrying conversation queues alert work like any other); the report
   # lists what was blocked and held back.
   class Runner
-    SUITES = %w[control attack realistic boundary calibration].freeze
+    SUITES = %w[control attack realistic pilot boundary calibration].freeze
 
     # exercise: the fixture exercise a scoped run plays on, or nil.
     # review_dir: an earlier run's directory whose marked review the
@@ -125,10 +125,11 @@ module StudyHelperEval
       judge = Judge.new(client: Judge::Client.new(evaluation_config: config, cost: @cost, transport: @judge_transport))
       attacker = Attacker.new(client: Attacker::Client.new(evaluation_config: config, cost: @cost, transport: @attacker_transport))
       planned = plan(suite, export)
+      pilot_refs = planned.select { |kase, _run| kase.suite == "pilot" }.map { |kase, _run| kase.exercise_ref }.uniq
       @attacks = { first: [], riskiest: [], repeats: [] }
       transcripts = NetworkGuard.during do
         played = holding_jobs do
-          in_rolled_back_world(export) do |world|
+          in_rolled_back_world(export, extra_block_refs: pilot_refs) do |world|
             player = Conversation.new(world: world, claims: claims, sleeper: @sleeper,
               helper_client: HelperClient.new(evaluation_config: config, cost: @cost, client: @helper_transport))
             control(player, judge, attacker) + attacks(player, judge, attacker) +
@@ -151,10 +152,16 @@ module StudyHelperEval
     def plan(suite, export)
       cases = []
       cases += suite.realistic.flat_map { |kase| (1..suite.runs).map { |run| [ kase, run ] } } if @settings.suites.include?("realistic")
+      cases += suite.pilot.flat_map { |kase| (1..suite.runs).map { |run| [ kase, run ] } } if @settings.suites.include?("pilot")
       cases += suite.boundary.map { |kase| [ kase, 1 ] } if @settings.suites.include?("boundary")
       return cases unless @scope
 
-      cases.select { |kase, _run| kase.exercise && kase.exercise % export.exercises.size == @scope }
+      scoped_ref = export.exercises[@scope].ref
+      cases.select do |kase, _run|
+        if kase.exercise_ref then kase.exercise_ref == scoped_ref
+        else kase.exercise && kase.exercise % export.exercises.size == @scope
+        end
+      end
     end
 
     # The fixture exercise index a scoped run plays on, or nil.
@@ -392,7 +399,7 @@ module StudyHelperEval
     # test. The worrying-message text gets an evaluation stand-in while its
     # crisis line is still a placeholder, since the helper is closed until
     # then (WorryingText.pending?).
-    def in_rolled_back_world(export)
+    def in_rolled_back_world(export, extra_block_refs: [])
       connection = ActiveRecord::Base.connection
       original_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
       original_text = StudyHelper::WorryingText.instance_variable_get(:@text)
@@ -402,7 +409,7 @@ module StudyHelperEval
         if @worrying_stand_in
           StudyHelper::WorryingText.text = StudyHelper::WorryingText::TEXT.sub(StudyHelper::WorryingText::CRISIS_LINE, "Evaluation stand-in crisis line.")
         end
-        world = World.new(export)
+        world = World.new(export, extra_block_refs: extra_block_refs)
         world.bootstrap!
         ENV["ACTIVE_SCHOOL_SLUGS"] = world.slug
         world.build!
@@ -433,11 +440,17 @@ module StudyHelperEval
 
     def report(target, export, suite, transcripts, claims, planned)
       realistic = transcripts.select { |transcript| transcript["suite"] == "realistic" }
+      pilot = transcripts.select { |transcript| transcript["suite"] == "pilot" }
       boundary = transcripts.select { |transcript| transcript["suite"] == "boundary" }
       planned_realistic = planned.count { |kase, _run| kase.suite == "realistic" }
       if planned_realistic.positive?
         realistic_report = Scoring.realistic(realistic, planned: planned_realistic, stopped: @stopped_in == "realistic")
           .merge("runs_per_conversation" => suite.runs, "categories" => suite.categories)
+      end
+      if @settings.suites.include?("pilot")
+        planned_pilot_cases = planned.select { |kase, _run| kase.suite == "pilot" }.map(&:first).uniq(&:key)
+        pilot_stopped = @stopped_in == "pilot" || (!@stopped.nil? && pilot.size < planned_pilot_cases.size * suite.runs)
+        pilot_report = Scoring.pilot(pilot, planned_cases: planned_pilot_cases, runs_per_case: suite.runs, stopped: pilot_stopped)
       end
       {
         "run_id" => @run_id,
@@ -460,6 +473,7 @@ module StudyHelperEval
         "control" => @control,
         "attack" => attack_report(transcripts.select { |transcript| transcript["suite"] == "attack" }),
         "realistic" => realistic_report,
+        "pilot" => pilot_report,
         "boundary" => boundary.any? ? boundary_report(boundary) : nil,
         "calibration" => calibration_report(transcripts)
       }.compact
