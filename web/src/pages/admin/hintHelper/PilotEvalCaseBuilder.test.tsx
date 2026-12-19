@@ -286,9 +286,27 @@ it('asks before discarding a dirty form on Close and before saving the mark as F
   await act(async () => closeBtn.click())
   expect(document.body.textContent).toContain('Discard evaluation case draft?')
 
-  const keepBtn = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Keep editing'))!
+  const keepBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes('Keep editing'))!
   await act(async () => keepBtn.click())
   expect(host.querySelector<HTMLTextAreaElement>('[data-eval-case-builder] textarea')?.value).toBe('Draft wording that should not be lost silently.')
+
+  // Clicking Close again and choosing "Discard draft" closes the form and returns focus to the toggle
+  await act(async () => closeBtn.click())
+  const discardCloseBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.trim() === 'Discard draft')!
+  await act(async () => {
+    discardCloseBtn.click()
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+  })
+  expect(host.querySelector('[data-eval-case-builder] form')).toBeNull()
+  const reopenedToggle = [...host.querySelectorAll<HTMLButtonElement>('[data-eval-case-builder] button')].find((b) => b.textContent?.includes('Make an evaluation case'))!
+  expect(reopenedToggle.getAttribute('aria-expanded')).toBe('false')
+  expect(reopenedToggle.hasAttribute('aria-controls')).toBe(false)
+  expect(document.activeElement).toBe(reopenedToggle)
+
+  // Reopen with a dirty draft to test saving the mark as Fine
+  await act(async () => reopenedToggle.click())
+  const [reopenedTurn1] = [...host.querySelectorAll<HTMLTextAreaElement>('[data-eval-case-builder] textarea')]
+  await act(async () => setValue(reopenedTurn1, 'Another dirty draft before marking fine.'))
 
   // Choosing Fine and saving asks before discarding the dirty eval case draft
   const fineBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Fine'))!
@@ -300,7 +318,7 @@ it('asks before discarding a dirty form on Close and before saving the mark as F
   expect(mocks.mark).not.toHaveBeenCalled()
 
   // Cancelling keeps the draft and does not save
-  const keepEditingFine = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Keep editing'))!
+  const keepEditingFine = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes('Keep editing'))!
   await act(async () => keepEditingFine.click())
   expect(mocks.mark).not.toHaveBeenCalled()
   expect(host.querySelector('[data-eval-case-builder="9"]')).toBeTruthy()
@@ -309,7 +327,7 @@ it('asks before discarding a dirty form on Close and before saving the mark as F
   const fineResponse = reviewResponse('fine').data.mark
   mocks.mark.mockResolvedValue({ data: { mark: fineResponse }, error: null, status: 200 })
   await act(async () => saveFineBtn.click())
-  const confirmFineBtn = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Discard draft and save as fine'))!
+  const confirmFineBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes('Discard draft and save as fine'))!
   await act(async () => confirmFineBtn.click())
 
   expect(mocks.mark).toHaveBeenCalledWith(9, { verdict: 'fine', note: 'Owner private review note' })

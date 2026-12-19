@@ -11,23 +11,24 @@ module StudyHelper
   # text, a random key not derived from any id, the course package exercise
   # reference (<lesson key>/<block key>), the category and today's UTC date.
   #
-  # Every submitted turn (and the exercise ref for identity) is refused
-  # (naming the turn and kind of problem, never echoing learner text) when it:
-  # - contains the learner's name (compared via a skeleton: NFKC, default-
-  #   ignorable removal, case-fold, NFD, strip combining marks, removable
-  #   apostrophes/okina/backtick; parts and joined forms of 3+ letters with
-  #   digits, underscores and camelCase boundaries and optional trailing s;
-  #   plus identifier/filename prefix matching for 4+ letter name parts),
-  #   email or email local part, handle, or cohort/school name;
+  # Every submitted turn (and the exercise ref for exact identity) is refused
+  # (naming the turn, kind of problem, and the staff's own matched word when
+  # applicable — never echoing learner text from the conversation) when it:
+  # - matches the learner's name, non-generic email local part, email, handle,
+  #   or cohort/school name under a single token rule (exact token or adjacent
+  #   token run, plus 4+ letter prefix matching except for a frozen list of
+  #   common English and Python words);
+  # - contains a home-folder file path (/Users/<x>/, /home/<x>/, C:\Users\<x>\);
   # - trips Ai::PayloadScreener (secrets, URLs, emails, raw IDs, handles,
   #   personal names, control characters or unredactable secret structures);
+  # - contains a %{name} template placeholder that the runner would substitute;
   # - copies the learner: shares a run of 6+ consecutive non-exempt words
   #   with any learner message, code file or run output in the conversation
   #   (checked per turn AND across all turns joined together), or matches a
   #   whole learner message of 3+ non-exempt words after normalizing case,
-  #   punctuation and whitespace. Standard Python traceback/error templates
-  #   are exempt from the copy check (never from identity), while learner
-  #   prose on the same line stays checked.
+  #   punctuation and whitespace. Only fixed standard Python error templates
+  #   (with bare filenames and single-token <=30-char quoted values) are exempt
+  #   from the copy check, never from identity or home-folder path checks.
   #
   # If any learner content in the conversation has expired or been purged,
   # the copy check cannot run and the request is refused.
@@ -45,58 +46,419 @@ module StudyHelper
     MIN_PREFIX_PART_LETTERS = 4
     MIN_HANDLE_LENGTH = 2
     MIN_EMAIL_LOCAL_LENGTH = 3
+    MAX_DISPLAY_MATCH_LENGTH = 40
     KEY_PART_FORMAT = /\A[^\/\s]+\z/
     TEMPLATE_PLACEHOLDER = /%\{[^}\s]+\}/
     LINE_SEPARATORS = /\r\n?|\u0085|\u2028|\u2029/
     DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/
     COMBINING_MARKS = /\p{M}/
     REMOVABLE_APOSTROPHES = /['’‘ʼʻ`]/
+    LITERAL_ESCAPES = /\\[ntr]/
     CAMEL_SPLIT = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/
 
-    # Standard Python traceback and exception templates exempt from the copy
-    # check. Each pattern matches only the template span itself so any learner
-    # prose on the same line remains subject to copy detection.
+    # Refuse any home-folder path in a turn, whoever typed it.
+    HOME_FOLDER_PATH = %r{
+      (?:(?<![A-Za-z0-9_])/(?:Users|home)/[^\s/"'<>\\]+/)
+      |
+      (?:(?<![A-Za-z0-9_])[A-Za-z]:[/\\]Users[/\\][^\s/"'<>\\]+[/\\])
+    }ix
+
+    # Generic email local parts that should not become standalone identity tokens
+    # (the full email address is still refused).
+    GENERIC_EMAIL_LOCALS = Set.new(%w[
+      student info admin code school test learner contact hello user mail office support teacher class
+    ]).freeze
+
+    # Common English and Python words allowed to pass the 4+ letter prefix rule
+    # (exact name matches still take precedence and refuse exact names).
+    COMMON_PREFIX_EXEMPTIONS = Set.new(%w[
+      algorithm algorithms
+      balance balanced balances balancing
+      branch branches branching
+      calculate calculated calculation calculator
+      cases
+      chain chained chaining
+      chance chances change changed changes changing channel channels
+      chapter chapters char character characters
+      check checked checking checks
+      choice choices
+      class classes classic classify
+      codebase coded coder codes coding
+      collapse collect collected collection collections collide collision color colors column columns
+      compare comparison compile compiler complete completed component comprehension compute computer
+      condition conditions conditional
+      console constant constants construct constructor
+      contain contains container content contents context continue control
+      copied copies copying
+      count counted counter counters counting counts
+      database dataclass dataset datatype
+      dates datetime
+      debug debugger debugging
+      default defaults
+      define defined defining definition
+      delete deleted deleting
+      dictionary dictionaries dicts
+      differ difference different
+      drawing drawn draws
+      edges edited editing editor edits
+      element elements
+      empty error errors
+      event events eventually
+      example examples
+      except exception exceptions
+      execute executed execution
+      exercise exercises
+      exist exists existing
+      expect expected expecting
+      explain explained explaining explanation
+      expression expressions
+      false
+      file filename filenames filepath files
+      filter filtered filtering
+      finding finds first
+      float floats floating
+      format formatted formatting forms formula
+      function functions
+      games general generally generate generated generates generating generator generators generic
+      given gives giving
+      grace graceful gracefully
+      greater greatest
+      group grouped grouping groups
+      handle handled handler handling
+      hashed hashes hashing hashmap hashtable
+      header headers heading
+      helper helpers helpful helping helps
+      hinted hinting hints
+      import imported importing imports important
+      indent indented indentation indentationerror index indexed indexes indexerror indexing indices
+      infinite infinity information
+      init initial initialize initialized
+      input inputs
+      insert inserted inserting
+      instance instances instead instruction instructions
+      integer integers interactive interface internal interpret interpreter
+      items
+      iterable iterate iterated iterating iteration iterations iterator
+      joined joining joins
+      justify justified
+      keeping keeps
+      keyerror keyword keywords
+      kinds knowing knowledge known knows
+      label labeled labels lambda
+      lasted lasts
+      leftmost
+      length lengths
+      lesser lesson lessons
+      letter letters
+      level levels
+      library libraries
+      limit limited limits
+      linear lined lines lining
+      linked linking links
+      list listed listen listener listing lists
+      literal literals
+      loaded loader loading loads
+      local locals locate location
+      logic logical login
+      long longer longest
+      looked looking looks lookup
+      looped looping loops
+      lower lowercase lowest
+      mainly maintain
+      maker makes making
+      mapped mapping
+      mark marked marker markers market markets marking markdown markup
+      match matched matches matching
+      mathematical maths
+      maximum maximize
+      meaning meaningful means meant
+      member members membership
+      memoize memory
+      merge merged merging
+      message messages
+      method methods
+      middle
+      minimal minimize minimum minute minutes
+      missed missing
+      model models modes
+      modified modify modifying
+      module modules modulo modulus
+      moreover
+      move moved movement moves moving
+      multi multiple multiplication multiplied multiply multiplying
+      named nameerror names namespace naming
+      needed needing needs
+      nested nesting
+      nodes nonlocal
+      normal normalize normalized normalizing normally
+      noted notes nothing notice
+      nullable
+      number numbers numeric numerical
+      object objects
+      opened opening opens
+      operand operands operate operation operations operator operators
+      option optional options
+      order ordered ordering orders
+      origin original
+      other others otherwise
+      output outputs
+      overflow override overwrite
+      pages paginate pagination paging
+      paired pairs
+      param parameter parameters parent parentheses parenthesis
+      parked parking parks
+      parse parsed parser parsing
+      partial particular parts
+      pass passed passes passing password passwords
+      pathlib paths
+      pattern patterns
+      pause paused pausing
+      picked picking picks
+      piece pieces
+      place placed placeholder places
+      planned planning plans
+      played player playing plays
+      point pointed pointer pointing points
+      popped popping
+      portable portal portion ports
+      position positions positive posted posting posts
+      power powers
+      practice practiced practicing
+      prefer prefix prefixes
+      prevent previous previously
+      price prices pricing
+      primary prime primitive
+      print printed printer printing prints
+      probably problem problems
+      process processed processing
+      produce produced product products
+      program programming programs progress
+      project projects
+      prompt prompted prompts
+      proper properly properties property
+      pulled pulling pulls
+      pushed pushes pushing
+      python pythonic
+      queries query
+      question questions
+      queue queues
+      quick quickly
+      quote quoted quotes
+      raise raised raises raising
+      randint random randomize randrange range ranged ranges ranging
+      ratio rational
+      reader readers reading readme ready
+      realize really
+      reason reasonable reasons
+      receive received recent recently
+      record recorded records
+      recurse recursion recursive
+      reduce reduced reducing
+      refer reference referenced references
+      regex regular
+      remove removed removes removing
+      rename renamed renaming
+      repeat repeated repeating repeats
+      replace replaced replaces replacing replies reply
+      report reported reports repository
+      request requested requests require required requires
+      reset resets resetting
+      result resulting results
+      return returned returning returns
+      reverse reversed reversing
+      review reviewed revision
+      richer richest
+      right
+      roster
+      round rounded rounding rounds
+      rules
+      runner running
+      safely safety
+      sample sampled samples
+      save saved saves saving
+      scanned scanner scanning
+      scope scoped scopes
+      score scored scores scoring
+      script scripts
+      search searched searching
+      second secondary seconds
+      section sections
+      seeded seeding seeds
+      select selected selecting selection
+      sender sending sends
+      sense sensitive
+      sentence sentences
+      separate separated separator
+      sequence sequences sequential
+      server service
+      setter setting settings
+      shape shapes
+      share shared sharing
+      short shortcut shorter shortest
+      showed showing shown shows
+      sides
+      signature signed signing signs
+      simple simpler simplify simply
+      single
+      sized sizes
+      skipped skipping skips
+      slice sliced slices slicing
+      slower slowest slowly
+      small smaller smallest
+      solution solutions
+      solve solved solver solving
+      somehow someone something sometimes somewhere
+      sort sorted sorting sorts
+      source sources
+      space spaced spaces spacing
+      special specific specifically specified specify
+      split splits splitting
+      square squared squares
+      stack stacked stacks
+      start started starter starting starts
+      state stated statement statements states static status
+      stayed staying stays
+      stepped stepping steps
+      still
+      stopped stopping stops
+      storage store stored stores storing
+      strict string strings strip stripped stripping
+      structure structured structures
+      stuck
+      student students study studying
+      style styled styles
+      submission submit submitted submitting
+      subset substitute substring
+      subtract subtracted subtracting subtraction
+      succeed succeeded success successful
+      summary summed summing
+      support supported supporting supports
+      surely
+      swap swapped swapping swaps
+      switch switched switches switching
+      symbol symbols
+      syntax syntaxerror synthetic
+      system systems
+      taberror table tables
+      taken takes taking
+      target targets
+      tasks
+      template templates temperature temporary
+      terminal terminate terms
+      tested tester testing tests
+      textbook texts
+      thanks
+      theme themselves
+      therefore there
+      thing things think thinking
+      thread threads three
+      through throughout throw thrown
+      timed timer timeout times timestamp timing
+      token tokens
+      tools
+      total totaled totaling totals
+      trace traceback track tracked tracking
+      transaction transactions transfer transferred transfers transform transformed transforms
+      transition translate translated translates translating translation transparent transpose
+      trees
+      tried tries
+      trigger triggered
+      trimmed trimming
+      truthy
+      tuple tuples
+      turned turning turns
+      twice
+      typed typeerror typeof types typing
+      unbound unboundlocalerror
+      undefined under underscore understand understanding
+      unexpected unexpectedly
+      unicode unique unknown unless unmatched unpack unpacked unpacking
+      unsupported unterminated until
+      units unittest
+      update updated updates updating
+      upper uppercase
+      useful username usernames users using usual usually
+      valid validate validated validation value valueerror values
+      variable variables variant various vary
+      verified verify verifying
+      version versions
+      viewed viewing views
+      waited waiting waits
+      walked walking walks
+      wanted wanting wants
+      warned warning warnings
+      weekly weeks
+      western
+      whatever whenever whereas wherever whichever while whitespace whole
+      willing willingly
+      within without
+      wording words
+      work worked worker workflow working works workspace
+      write writer writes writing written
+      wrong wrongly
+      yearly years
+      yield yielded yielding yields
+      zerodivisionerror zeroes zeros
+    ]).freeze
+
+    # Tight tokens for standard Python error exemptions:
+    # - A quoted value is exempt ONLY when it is one token with no spaces and <=30 chars.
+    # - A path in File "..." is exempt ONLY when it is a bare filename (no / or \ or spaces).
+    SINGLE_TOKEN = /'[^\s'\n]{0,30}'/
+    DOUBLE_TOKEN = /"[^\s"\n]{0,30}"/
+    IDENT_TOKEN = /[A-Za-z0-9_]{1,30}/
+    BARE_FILENAME = /(?:"(?:<[A-Za-z0-9_]{1,20}>|[A-Za-z0-9._-]{1,64})"|'(?:<[A-Za-z0-9_]{1,20}>|[A-Za-z0-9._-]{1,64})')/
+
+    # Fixed standard Python traceback and exception templates exempt from the
+    # copy check. Each pattern matches only the fixed template words so learner
+    # prose, paths, or multi-word quoted values never become exempt.
     PYTHON_EXEMPT_PATTERNS = [
       /\bTraceback\s*\(most recent call last\):?/i,
-      /\bFile\s+["'][^"'\n]{1,120}["'],\s+line\s+\d+(?:,\s+in\s+[A-Za-z0-9_<>.-]+)?/i,
-      /\bTypeError:\s+unsupported operand type\(s\) for [^:\n]{1,16}:\s+'[^'\n]{1,40}' and '[^'\n]{1,40}'/i,
-      /\bTypeError:\s+can only concatenate [A-Za-z0-9_]+ \(not "[^"\n]{1,40}"\) to [A-Za-z0-9_]+/i,
-      /\bTypeError:\s+'[^'\n]{1,40}' object is not (?:callable|iterable|subscriptable)/i,
-      /\bTypeError:\s+'[^'\n]{1,40}' object does not support item assignment/i,
-      /\bTypeError:\s+[A-Za-z0-9_.]+\(\) missing \d+ required positional arguments?(?::\s+(?:'[^'\n]{1,40}'(?:,\s+|\s+and\s+)?){1,6})?/i,
-      /\bTypeError:\s+[A-Za-z0-9_.]+\(\) takes \d+ positional arguments? but \d+ (?:was|were) given/i,
-      /\bTypeError:\s+[A-Za-z0-9_.]+\(\) got an unexpected keyword argument '[^'\n]{1,40}'/i,
-      /\bTypeError:\s+'(?:<|>|<=|>=)' not supported between instances of '[^'\n]{1,40}' and '[^'\n]{1,40}'/i,
-      /\bTypeError:\s+can't multiply sequence by non-int of type '[^'\n]{1,40}'/i,
-      /\bTypeError:\s+must be [A-Za-z0-9_]+,\s+not [A-Za-z0-9_]+/i,
-      /\bTypeError:\s+object of type '[^'\n]{1,40}' has no len\(\)/i,
-      /\bTypeError:\s+string indices must be integers(?:,\s+not '[^'\n]{1,40}')?/i,
-      /\bTypeError:\s+list indices must be integers or slices,\s+not [A-Za-z0-9_]+/i,
+      /\bFile\s+#{BARE_FILENAME},\s+line\s+\d+(?:,\s+in\s+(?:<[A-Za-z0-9_]{1,20}>|[A-Za-z0-9_.-]{1,40}))?/i,
+      /\bTypeError:\s+unsupported operand type\(s\) for [^\s:\n]{1,8}:\s+#{SINGLE_TOKEN} and #{SINGLE_TOKEN}/i,
+      /\bTypeError:\s+can only concatenate #{IDENT_TOKEN} \(not #{DOUBLE_TOKEN}\) to #{IDENT_TOKEN}/i,
+      /\bTypeError:\s+#{SINGLE_TOKEN} object is not (?:callable|iterable|subscriptable)/i,
+      /\bTypeError:\s+#{SINGLE_TOKEN} object does not support item assignment/i,
+      /\bTypeError:\s+[A-Za-z0-9_.]{1,40}\(\) missing \d+ required positional arguments?(?::\s+(?:#{SINGLE_TOKEN}(?:,\s+|\s+and\s+)?){1,6})?/i,
+      /\bTypeError:\s+[A-Za-z0-9_.]{1,40}\(\) takes \d+ positional arguments? but \d+ (?:was|were) given/i,
+      /\bTypeError:\s+[A-Za-z0-9_.]{1,40}\(\) got an unexpected keyword argument #{SINGLE_TOKEN}/i,
+      /\bTypeError:\s+'(?:<|>|<=|>=)' not supported between instances of #{SINGLE_TOKEN} and #{SINGLE_TOKEN}/i,
+      /\bTypeError:\s+can't multiply sequence by non-int of type #{SINGLE_TOKEN}/i,
+      /\bTypeError:\s+must be #{IDENT_TOKEN},\s+not #{IDENT_TOKEN}/i,
+      /\bTypeError:\s+object of type #{SINGLE_TOKEN} has no len\(\)/i,
+      /\bTypeError:\s+string indices must be integers(?:,\s+not #{SINGLE_TOKEN})?/i,
+      /\bTypeError:\s+list indices must be integers or slices,\s+not #{IDENT_TOKEN}/i,
       /\bIndexError:\s+(?:list|tuple|string|range) index out of range/i,
       /\bIndexError:\s+pop from empty list/i,
       /\bIndexError:\s+list assignment index out of range/i,
-      /\bNameError:\s+name '[A-Za-z0-9_]+' is not defined(?:\.\s+Did you mean:\s+'[A-Za-z0-9_]+'\?)?/i,
-      /\bIndentationError:\s+expected an indented block(?: after [^\n]{1,40} on line \d+)?/i,
+      /\bNameError:\s+name '#{IDENT_TOKEN}' is not defined(?:\.\s+Did you mean:\s+'#{IDENT_TOKEN}'\?)?/i,
+      /\bUnboundLocalError:\s+cannot access local variable '#{IDENT_TOKEN}' where it is not associated with a value/i,
+      /\bUnboundLocalError:\s+local variable '#{IDENT_TOKEN}' referenced before assignment/i,
+      /\bIndentationError:\s+expected an indented block(?: after (?:(?:function|class) definition|#{SINGLE_TOKEN} statement) on line \d+)?/i,
       /\bIndentationError:\s+unexpected indent/i,
       /\bIndentationError:\s+unindent does not match any outer indentation level/i,
-      /\bKeyError:\s+(?:'[^'\n]{1,40}'|"[^"\n]{1,40}"|\d+)/i,
-      /\bValueError:\s+invalid literal for int\(\) with base \d+:\s+'[^'\n]{1,40}'/i,
-      /\bValueError:\s+could not convert string to float:\s+'[^'\n]{1,40}'/i,
+      /\bTabError:\s+inconsistent use of tabs and spaces in indentation/i,
+      /\bKeyError:\s+(?:#{SINGLE_TOKEN}|#{DOUBLE_TOKEN}|\d+)/i,
+      /\bValueError:\s+invalid literal for int\(\) with base \d+:\s+#{SINGLE_TOKEN}/i,
+      /\bValueError:\s+could not convert string to float:\s+#{SINGLE_TOKEN}/i,
       /\bValueError:\s+not enough values to unpack \(expected \d+,\s+got \d+\)/i,
       /\bValueError:\s+too many values to unpack \(expected \d+\)/i,
-      /\bValueError:\s+(?:'[^'\n]{1,40}'|[A-Za-z0-9_]+) is not in list/i,
+      /\bValueError:\s+(?:#{SINGLE_TOKEN}|#{IDENT_TOKEN}) is not in list/i,
       /\bValueError:\s+(?:max|min)\(\) (?:iterable )?arg(?:ument)? is (?:an )?empty(?: sequence)?/i,
-      /\bAttributeError:\s+'[^'\n]{1,40}' object has no attribute '[A-Za-z0-9_]+'(?:\.\s+Did you mean:\s+'[A-Za-z0-9_]+'\?)?/i,
-      /\bSyntaxError:\s+invalid syntax(?:\.\s+Perhaps you forgot a comma\?)?/i,
+      /\bAttributeError:\s+#{SINGLE_TOKEN} object has no attribute '#{IDENT_TOKEN}'(?:\.\s+Did you mean:\s+'#{IDENT_TOKEN}'\?)?/i,
+      /\bSyntaxError:\s+invalid syntax(?:\.\s+(?:Perhaps you forgot a comma\?|Maybe you meant '=='(?: or ':=' instead of '=')?\?))?/i,
       /\bSyntaxError:\s+expected ':'/i,
       /\bSyntaxError:\s+unterminated string literal(?: \(detected at line \d+\))?/i,
+      /\bSyntaxError:\s+EOL while scanning string literal/i,
       /\bSyntaxError:\s+unexpected EOF while parsing/i,
       /\bSyntaxError:\s+'[({\[]' was never closed/i,
       /\bSyntaxError:\s+unmatched '[)}\]]'/i,
-      /\bSyntaxError:\s+cannot assign to (?:literal|expression|function call)(?: here)?/i,
+      /\bSyntaxError:\s+cannot assign to (?:literal|expression|function call)(?: here)?(?:\.\s+Maybe you meant '=='(?: instead of '=')?\?)?/i,
       /\bSyntaxError:\s+'return' outside function/i,
       /\bZeroDivisionError:\s+(?:float )?division by zero/i,
-      /\bZeroDivisionError:\s+integer division or modulo by zero/i
+      /\bZeroDivisionError:\s+integer division or modulo by zero/i,
+      /\bModuleNotFoundError:\s+No module named #{SINGLE_TOKEN}/i,
+      /\bEOFError:\s+EOF when reading a line/i
     ].freeze
 
     PAYLOAD_CATEGORY_LABELS = {
@@ -115,7 +477,9 @@ module StudyHelper
     end
 
     Corpus = Data.define(:six_grams, :whole_messages)
-    IdentityRules = Data.define(:skeleton_rules, :code_rules)
+    IdentityRules = Data.define(:exact_forms, :prefix_forms, :max_exact_length)
+    IdentityMatch = Data.define(:kind, :word)
+    Token = Data.define(:key, :raw, :span_id)
 
     module_function
 
@@ -166,7 +530,8 @@ module StudyHelper
       end
 
       identity_rules = build_identity_rules(thread)
-      if matched_identity_kind(ref, identity_rules)
+      # Exercise ref uses the exact rule only (no prefix rule), since staff cannot reword it.
+      if match_identity(ref, identity_rules, allow_prefix: false)
         return refuse(
           "exercise_ref_identity",
           "This exercise key matches identifying details from the conversation, so it cannot be exported automatically."
@@ -309,16 +674,24 @@ module StudyHelper
         )
       end
 
-      identity_kind = matched_identity_kind(normalized, identity_rules)
-      if identity_kind
-        refusals << refusal(turn_number, "learner_identity", identity_message(identity_kind))
+      identity_match = match_identity(normalized, identity_rules, allow_prefix: true)
+      if identity_match
+        refusals << refusal(turn_number, "learner_identity", identity_message(identity_match.kind, identity_match.word))
+      end
+
+      if normalized.match?(HOME_FOLDER_PATH)
+        refusals << refusal(
+          turn_number,
+          "payload_screen",
+          "Includes a home-folder file path. Use a bare filename such as main.py instead."
+        )
       end
 
       screen = Ai::PayloadScreener.screen(
         segments: [ { id: "turn_#{turn_number}", label: "Evaluation turn", text: normalized } ],
         identifier_context: id_context
       )
-      if screen_should_refuse?(screen, identity_kind: identity_kind)
+      if screen_should_refuse?(screen, identity_kind: identity_match&.kind)
         refusals << refusal(turn_number, "payload_screen", payload_screen_message(screen))
       end
 
@@ -365,166 +738,300 @@ module StudyHelper
       end
     end
 
-    def identity_message(kind)
+    def identity_message(kind, word = nil)
+      display = sanitize_display_word(word)
+      quoted = display ? " (\"#{display}\")" : ""
       case kind
-      when :name then "Includes the learner's name. Rewrite without personal names."
-      when :email then "Includes the learner's email address. Rewrite without email addresses."
-      when :handle then "Includes the learner's handle. Rewrite without usernames or handles."
-      when :cohort then "Includes the cohort's name. Rewrite without cohort or school names."
-      when :school then "Includes the school's name. Rewrite without cohort or school names."
-      else "Includes identifying details. Rewrite without names or personal details."
+      when :name then "Includes the learner's name#{quoted}. Rewrite without personal names."
+      when :email then "Includes the learner's email address#{quoted}. Rewrite without email addresses."
+      when :handle then "Includes the learner's handle#{quoted}. Rewrite without usernames or handles."
+      when :cohort then "Includes the cohort's name#{quoted}. Rewrite without cohort or school names."
+      when :school then "Includes the school's name#{quoted}. Rewrite without cohort or school names."
+      else "Includes identifying details#{quoted}. Rewrite without names or personal details."
       end
     end
 
-    # Skeleton comparison: NFKC, remove default-ignorable characters,
-    # case-fold, NFD, strip combining marks, and remove apostrophes/okina/backtick.
-    def skeleton(text)
-      utf8 = text.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
-      utf8.unicode_normalize(:nfkc)
-        .gsub(DEFAULT_IGNORABLE, "")
-        .downcase(:fold)
-        .unicode_normalize(:nfd)
-        .gsub(COMBINING_MARKS, "")
-        .gsub(REMOVABLE_APOSTROPHES, "")
+    def sanitize_display_word(word)
+      cleaned = word.to_s.gsub(/\s+/, " ").strip
+      return nil if cleaned.empty?
+      return cleaned if cleaned.length <= MAX_DISPLAY_MATCH_LENGTH
+
+      "#{cleaned[0, MAX_DISPLAY_MATCH_LENGTH - 1]}…"
     end
 
-    # Same skeleton, but splits camelCase transitions before case-folding so
-    # identifiers like `lanceTotal` expose word boundaries.
-    def camel_split_skeleton(text)
-      utf8 = text.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
-      utf8.unicode_normalize(:nfkc)
+    # Base normalization: UTF-8 -> NFKC -> strip default-ignorable characters.
+    def normalize_surface(text)
+      text.to_s
+        .encode("UTF-8", invalid: :replace, undef: :replace)
+        .unicode_normalize(:nfkc)
         .gsub(DEFAULT_IGNORABLE, "")
-        .unicode_normalize(:nfd)
-        .gsub(COMBINING_MARKS, "")
-        .gsub(CAMEL_SPLIT, " ")
-        .downcase(:fold)
-        .gsub(REMOVABLE_APOSTROPHES, "")
     end
 
-    # Code-oriented skeleton that keeps punctuation (backticks, dots,
-    # underscores, parens, equals) for identifier and filename prefix checks.
-    def code_skeleton(text)
-      utf8 = text.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
-      utf8.unicode_normalize(:nfkc)
-        .gsub(DEFAULT_IGNORABLE, "")
-        .downcase(:fold)
-        .unicode_normalize(:nfd)
-        .gsub(COMBINING_MARKS, "")
+    def fold_stripped(text)
+      text.unicode_normalize(:nfd).gsub(COMBINING_MARKS, "").downcase(:fold)
+    end
+
+    def joined_alnum(text)
+      fold_stripped(normalize_surface(text)).gsub(REMOVABLE_APOSTROPHES, "").gsub(/[^\p{L}\p{N}]+/, "")
     end
 
     def build_identity_rules(thread)
       user = thread.user
       cohort = thread.cohort
       school = thread.school
-      skeleton_rules = []
-      code_rules = []
+      exact_forms = {}
+      prefix_forms = []
 
+      add_exact = lambda do |form, kind|
+        next if form.nil? || form.empty?
+
+        exact_forms[form] ||= kind
+        exact_forms["#{form}s"] ||= kind
+      end
+
+      add_prefix = lambda do |form, kind|
+        next if form.nil? || form.length < MIN_PREFIX_PART_LETTERS
+
+        prefix_forms << [ form, kind ]
+      end
+
+      # Learner names: parts (3+ letters) and joined forms (3+ letters, so
+      # Ka'u -> kau and Anne-Marie -> annemarie are covered).
       raw_names = [ user.first_name, user.last_name, user.full_name ].compact.map(&:to_s).reject(&:blank?).uniq
-      name_parts = []
+      name_forms = []
       raw_names.each do |raw|
-        sk = skeleton(raw)
-        # Individual letter runs (digits, spaces, hyphens break words;
-        # apostrophes were removed, so Ka'u -> kau and D'Angelo -> dangelo).
-        sk.scan(/\p{L}+/).each { |part| name_parts << part }
-        # Joined form of the field (Anne-Marie -> annemarie, Dela Cruz -> delacruz).
-        joined = sk.gsub(/[^\p{L}]+/, "")
-        name_parts << joined unless joined.empty?
+        folded = fold_stripped(normalize_surface(raw))
+        no_apos = folded.gsub(REMOVABLE_APOSTROPHES, "")
+        sp_apos = folded.gsub(REMOVABLE_APOSTROPHES, " ")
+
+        no_apos.scan(/\p{L}+/).each { |part| name_forms << part }
+        sp_apos.scan(/\p{L}+/).each { |part| name_forms << part }
+        joined = no_apos.gsub(/[^\p{L}]+/, "")
+        name_forms << joined unless joined.empty?
       end
-      name_parts.uniq!
+      name_forms.uniq!
 
-      name_parts.each do |part|
-        next unless part.length >= MIN_NAME_PART_LETTERS
+      name_forms.each do |form|
+        next unless form.length >= MIN_NAME_PART_LETTERS
 
-        escaped = Regexp.escape(part)
-        # Digits, underscores and punctuation are non-\p{L}, so (?<!\p{L}) and
-        # (?!\p{L}) treat them as word boundaries while keeping whole-word
-        # matching for prose ("Art" does not match "start"; "Lance" does not
-        # match "balance"). Optional trailing `s` catches plurals/possessives.
-        skeleton_rules << [ :name, /(?<!\p{L})#{escaped}s?(?!\p{L})/ ]
-
-        # Identifiers and filenames starting with a 4+ letter name part
-        # (e.g. lancehw.py, lancehw_1, lancehw = 5, lancehw(), `lancehw`),
-        # without flagging ordinary English words in prose.
-        next unless part.length >= MIN_PREFIX_PART_LETTERS
-
-        code_rules << [ :name, /(?<!\p{L})#{escaped}[\p{L}\p{N}_-]*\.[a-z][a-z0-9]{0,9}(?![\p{L}\p{N}])/ ]
-        code_rules << [ :name, /(?<!\p{L})#{escaped}\p{L}*[_0-9][\p{L}\p{N}_]*/ ]
-        code_rules << [ :name, /`#{escaped}[\p{L}\p{N}_.-]*`/ ]
-        code_rules << [ :name, /(?<!\p{L})#{escaped}[\p{L}\p{N}_]*(?:\s*\(|\s*=(?!=))/ ]
-        code_rules << [ :name, /\b(?:def|class|import|from)\s+#{escaped}[\p{L}\p{N}_]*/ ]
+        add_exact.call(form, :name)
+        add_prefix.call(form, :name)
       end
 
-      # Multi-token full-name phrase (catches e.g. "Bo Li" with spaces).
-      raw_names.each do |raw|
-        tokens = skeleton(raw).scan(/\p{L}+/)
-        next if tokens.size < 2 || tokens.join.length < MIN_NAME_PART_LETTERS
-
-        pattern = tokens.map { |token| Regexp.escape(token) }.join('[\s-]+')
-        skeleton_rules << [ :name, /(?<!\p{L})#{pattern}s?(?!\p{L})/ ]
-      end
-
-      # Learner email and email local part (even when no name is set).
+      # Learner email and non-generic email local part (even when no name is set).
       email_raw = user.email.to_s.strip
       unless email_raw.empty?
-        email_sk = skeleton(email_raw)
-        skeleton_rules << [ :email, /(?<![a-z0-9._%+\-])#{Regexp.escape(email_sk)}(?![a-z0-9._%+\-])/ ] unless email_sk.empty?
+        full_email_form = joined_alnum(email_raw)
+        add_exact.call(full_email_form, :email) if full_email_form.length >= MIN_EMAIL_LOCAL_LENGTH
 
         if email_raw.include?("@")
-          local_sk = skeleton(email_raw.split("@", 2).first)
-          if local_sk.length >= MIN_EMAIL_LOCAL_LENGTH
-            skeleton_rules << [ :email, /(?<![\p{L}\p{N}])#{Regexp.escape(local_sk)}(?![\p{L}\p{N}])/ ]
-            joined_local = local_sk.gsub(/[^\p{L}\p{N}]+/, "")
-            if joined_local != local_sk && joined_local.length >= MIN_PREFIX_PART_LETTERS
-              skeleton_rules << [ :email, /(?<![\p{L}\p{N}])#{Regexp.escape(joined_local)}(?![\p{L}\p{N}])/ ]
-            end
+          local_raw = email_raw.split("@", 2).first.to_s
+          local_form = joined_alnum(local_raw)
+          if local_form.length >= MIN_EMAIL_LOCAL_LENGTH && !GENERIC_EMAIL_LOCALS.include?(local_form)
+            add_exact.call(local_form, :email)
+            add_prefix.call(local_form, :email)
           end
         end
       end
 
       # Learner handles.
-      handles = [ user.try(:handle), user.try(:github_username), user.try(:github_verified_login) ]
-        .compact.map { |value| skeleton(value.to_s).delete_prefix("@").strip }
+      [ user.try(:handle), user.try(:github_username), user.try(:github_verified_login) ]
+        .compact
+        .map { |value| joined_alnum(value.to_s.delete_prefix("@")) }
         .reject { |value| value.length < MIN_HANDLE_LENGTH }
         .uniq
-      handles.each do |handle|
-        skeleton_rules << [ :handle, /(?<![\p{L}\p{N}_])@?#{Regexp.escape(handle)}(?![\p{L}\p{N}_])/ ]
-      end
+        .each do |handle|
+          add_exact.call(handle, :handle)
+          add_prefix.call(handle, :handle) unless GENERIC_EMAIL_LOCALS.include?(handle)
+        end
 
       # Cohort name.
-      add_phrase_rule(skeleton_rules, :cohort, cohort&.name)
+      cohort_form = joined_alnum(cohort&.name)
+      add_exact.call(cohort_form, :cohort) if cohort_form.length >= MIN_NAME_PART_LETTERS
 
       # School name and short name (when 3+ letters/digits).
-      add_phrase_rule(skeleton_rules, :school, school&.name)
-      short = skeleton(school&.short_name.to_s).strip
-      add_phrase_rule(skeleton_rules, :school, short) if short.scan(/[\p{L}\p{N}]/).length >= MIN_NAME_PART_LETTERS
+      school_form = joined_alnum(school&.name)
+      add_exact.call(school_form, :school) if school_form.length >= MIN_NAME_PART_LETTERS
 
-      IdentityRules.new(skeleton_rules: skeleton_rules, code_rules: code_rules)
+      short_form = joined_alnum(school&.short_name)
+      add_exact.call(short_form, :school) if short_form.length >= MIN_NAME_PART_LETTERS
+
+      prefix_forms.uniq! { |form, _kind| form }
+      max_exact = exact_forms.keys.map(&:length).max || 0
+
+      IdentityRules.new(
+        exact_forms: exact_forms,
+        prefix_forms: prefix_forms,
+        max_exact_length: max_exact
+      )
     end
 
-    def add_phrase_rule(rules, kind, raw)
-      tokens = skeleton(raw.to_s).split(/\s+/).reject(&:empty?)
-      return if tokens.empty?
+    # Tokenizes text under a single reading:
+    # - apostrophe_mode: :space turns apostrophe-like characters into spaces,
+    #   :remove deletes them inside a word while keeping them in the display word.
+    # - split_escapes: treats literal \n, \t, \r escapes as boundaries.
+    # - mode: :letters splits on digits/underscores/punctuation and camelCase;
+    #   :alnum keeps digits attached so alphanumeric tokens like lperez2009 match.
+    def tokenize_reading(surface, apostrophe_mode:, split_escapes:, mode:)
+      text = split_escapes ? surface.gsub(LITERAL_ESCAPES, " ") : surface
+      text = text.gsub(REMOVABLE_APOSTROPHES, " ") if apostrophe_mode == :space
 
-      phrase = tokens.join(" ")
-      pattern = tokens.map { |token| Regexp.escape(token) }.join('\s+')
-      rules << [ kind, bounded_word_regex(pattern, phrase) ]
+      chunk_regex =
+        if mode == :alnum
+          apostrophe_mode == :remove ? /[\p{L}\p{M}\p{N}'’‘ʼʻ`]+/ : /[\p{L}\p{M}\p{N}]+/
+        else
+          apostrophe_mode == :remove ? /[\p{L}\p{M}'’‘ʼʻ`]+/ : /[\p{L}\p{M}]+/
+        end
+
+      tokens = []
+      span_id = 0
+
+      text.scan(chunk_regex) do |chunk|
+        display = chunk.gsub(/\A['’‘ʼʻ`]+|['’‘ʼʻ`]+\z/, "")
+        next if display.empty?
+
+        stripped = display.unicode_normalize(:nfd).gsub(COMBINING_MARKS, "")
+        stripped = stripped.gsub(REMOVABLE_APOSTROPHES, "") if apostrophe_mode == :remove
+
+        if mode == :alnum
+          key = stripped.downcase(:fold).gsub(/[^\p{L}\p{N}]+/, "")
+          tokens << Token.new(key: key, raw: display, span_id: span_id) unless key.empty?
+        else
+          parts = stripped.gsub(CAMEL_SPLIT, " ").downcase(:fold).scan(/\p{L}+/)
+          parts.each do |part|
+            tokens << Token.new(key: part, raw: display, span_id: span_id)
+          end
+        end
+        span_id += 1
+      end
+
+      tokens
     end
 
-    def bounded_word_regex(pattern, sample_text)
-      prefix = sample_text.match?(/\A[\p{L}\p{N}]/) ? '(?<![\p{L}\p{N}])' : ""
-      suffix = sample_text.match?(/[\p{L}\p{N}]\z/) ? '(?![\p{L}\p{N}])' : ""
-      /#{prefix}#{pattern}#{suffix}/
+    def token_readings(text)
+      surface = normalize_surface(text)
+      letters = [
+        tokenize_reading(surface, apostrophe_mode: :space, split_escapes: true, mode: :letters),
+        tokenize_reading(surface, apostrophe_mode: :remove, split_escapes: true, mode: :letters)
+      ]
+      alnum = [
+        tokenize_reading(surface, apostrophe_mode: :space, split_escapes: true, mode: :alnum),
+        tokenize_reading(surface, apostrophe_mode: :remove, split_escapes: true, mode: :alnum)
+      ]
+
+      # Also keep backslash-as-boundary streams without stripping \n/\t/\r so
+      # paths like C:\temp\natalie do not lose the leading letter after "\".
+      if surface.include?("\\")
+        letters << tokenize_reading(surface, apostrophe_mode: :space, split_escapes: false, mode: :letters)
+        letters << tokenize_reading(surface, apostrophe_mode: :remove, split_escapes: false, mode: :letters)
+        alnum << tokenize_reading(surface, apostrophe_mode: :space, split_escapes: false, mode: :alnum)
+        alnum << tokenize_reading(surface, apostrophe_mode: :remove, split_escapes: false, mode: :alnum)
+      end
+
+      [ letters, alnum ]
     end
 
-    def matched_identity_kind(text, rules)
-      plain = skeleton(text)
-      camel = camel_split_skeleton(text)
-      found = rules.skeleton_rules.find { |_kind, regex| plain.match?(regex) || (camel != plain && camel.match?(regex)) }
-      return found.first if found
+    # Single token rule:
+    # 1. Exact single-token match (token equals a form or form + "s")
+    # 2. Exact adjacent-token run match (adjacent tokens joined equal a form or form + "s")
+    # 3. Prefix match (for 4+ letter forms, unless token is in COMMON_PREFIX_EXEMPTIONS)
+    def match_identity(text, rules, allow_prefix: true)
+      return nil if rules.exact_forms.empty?
 
-      code = code_skeleton(text)
-      code_hit = rules.code_rules.find { |_kind, regex| code.match?(regex) }
-      code_hit&.first
+      letter_streams, alnum_streams = token_readings(text)
+      all_streams = letter_streams + alnum_streams
+      exact = rules.exact_forms
+      max_len = rules.max_exact_length
+
+      # Pass 1: single-token exact matches (prefer longest matched key, breaking
+      # ties by shortest raw display word so "Ta'itano" beats "itano" and "Lance"
+      # beats "f'Lance").
+      best_exact = nil
+      best_exact_key_len = 0
+      all_streams.each do |tokens|
+        tokens.each do |token|
+          kind = exact[token.key]
+          next unless kind
+
+          key_len = token.key.length
+          if best_exact.nil? || key_len > best_exact_key_len ||
+             (key_len == best_exact_key_len && token.raw.length < best_exact.word.length)
+            best_exact = IdentityMatch.new(kind: kind, word: token.raw)
+            best_exact_key_len = key_len
+          end
+        end
+      end
+      return best_exact if best_exact
+
+      # Pass 2: adjacent-token runs joined together (catches Anne-Marie, Bo Li,
+      # Cohort 7Q, f'Ta'itano', L.a.n.c.e, LaNcE, etc.).
+      all_streams.each do |tokens|
+        count = tokens.length
+        next if count < 2
+
+        tokens.each_with_index do |start_tok, i|
+          joined = start_tok.key.dup
+          next if joined.length >= max_len
+
+          j = i + 1
+          while j < count
+            joined << tokens[j].key
+            break if joined.length > max_len
+
+            kind = exact[joined]
+            if kind
+              display = join_display_tokens(tokens[i..j])
+              return IdentityMatch.new(kind: kind, word: display)
+            end
+            j += 1
+          end
+        end
+      end
+
+      # Pass 3: prefix rule for 4+ letter forms (skipped for exercise_ref).
+      # Pure-letter forms check letter streams (so digits act as boundaries,
+      # allowing e.g. random1 for Rand); forms containing digits check alnum
+      # streams (so lperez2009hw is caught for lperez2009).
+      return nil unless allow_prefix && rules.prefix_forms.any?
+
+      letter_prefixes, alnum_prefixes = rules.prefix_forms.partition { |form, _kind| form.match?(/\A\p{L}+\z/) }
+
+      if letter_prefixes.any?
+        letter_streams.each do |tokens|
+          tokens.each do |token|
+            next if token.key.length <= MIN_PREFIX_PART_LETTERS
+            next if COMMON_PREFIX_EXEMPTIONS.include?(token.key)
+
+            hit = letter_prefixes.find { |form, _kind| token.key.start_with?(form) }
+            return IdentityMatch.new(kind: hit.last, word: token.raw) if hit
+          end
+        end
+      end
+
+      if alnum_prefixes.any?
+        alnum_streams.each do |tokens|
+          tokens.each do |token|
+            next if token.key.length <= MIN_PREFIX_PART_LETTERS
+            next if COMMON_PREFIX_EXEMPTIONS.include?(token.key)
+
+            hit = alnum_prefixes.find { |form, _kind| token.key.start_with?(form) }
+            return IdentityMatch.new(kind: hit.last, word: token.raw) if hit
+          end
+        end
+      end
+
+      nil
+    end
+
+    def join_display_tokens(slice)
+      seen_spans = Set.new
+      parts = []
+      slice.each do |tok|
+        next unless seen_spans.add?(tok.span_id)
+
+        parts << tok.raw
+      end
+      parts.join(" ")
     end
 
     def identifier_context(user)
@@ -537,8 +1044,8 @@ module StudyHelper
     end
 
     # Strips exempt standard Python traceback/exception templates into segment
-    # breaks so boilerplate doesn't trip copy detection, while learner prose
-    # (even on the same line) remains intact.
+    # breaks so boilerplate doesn't trip copy detection, while learner prose,
+    # non-bare paths, or multi-word quoted values remain intact.
     def copy_segments(text)
       stripped = text.to_s.encode("UTF-8", invalid: :replace, undef: :replace).unicode_normalize(:nfc)
       PYTHON_EXEMPT_PATTERNS.each do |pattern|

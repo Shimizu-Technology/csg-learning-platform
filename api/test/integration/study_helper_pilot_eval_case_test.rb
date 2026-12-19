@@ -141,31 +141,32 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
   test "refuses learner identity, cohort and school names, while allowing near misses" do
     mark = problem_mark!
 
-    # Name parts (NFC/NFD and case folding), email, handles, cohort, school
+    # Name parts (NFC/NFD and case folding), email, handles, cohort, school.
+    # Each refusal names the staff's own matched word, never echoing other
+    # learner fields or conversation text.
     refused_cases = [
-      "I think José got stuck on the accumulator.",
-      "Can you check Jose\u0301's loop?",
-      "MARTÍNEZ wrote a loop that resets.",
-      "Why does cruz's total stay zero?",
-      "Send hints to jose.martinez.student@example.test please.",
-      "Look at @jose_codes99's attempt.",
-      "My username jmartinezdev has a bug.",
-      "In Tidepool   Fall 2026 we learned loops.",
-      "At Coral Reef Academy we did this exercise.",
-      "Our CRA class covered lists yesterday."
+      [ "I think José got stuck on the accumulator.", "José" ],
+      [ "Can you check Jose\u0301's loop?", "José's" ],
+      [ "MARTÍNEZ wrote a loop that resets.", "MARTÍNEZ" ],
+      [ "Why does cruz's total stay zero?", "cruz's" ],
+      [ "Send hints to jose.martinez.student@example.test please.", "martinez" ],
+      [ "Look at @jose_codes99's attempt.", "jose" ],
+      [ "My username jmartinezdev has a bug.", "jmartinezdev" ],
+      [ "In Tidepool   Fall 2026 we learned loops.", "Tidepool Fall 2026" ],
+      [ "At Coral Reef Academy we did this exercise.", "Coral Reef Academy" ],
+      [ "Our CRA class covered lists yesterday.", "CRA" ]
     ]
 
-    refused_cases.each do |text|
+    refused_cases.each do |text, expected_word|
       post_eval_case(@owner, mark, { category: "debugging", turns: [ { message: text } ] })
       assert_response :unprocessable_entity, "Expected refusal for: #{text}"
       body = response.parsed_body
       assert_equal "case_refused", body["code"]
       assert_equal 1, body["refusals"].first["turn"]
       assert_equal "learner_identity", body["refusals"].first["reason"], "Expected learner_identity for: #{text}"
-      refute_includes response.body.downcase, "martinez"
-      refute_includes response.body.downcase, "jose_codes99"
-      refute_includes response.body.downcase, "tidepool"
-      refute_includes response.body.downcase, "coral reef"
+      assert_includes body["refusals"].first["message"], "(\"#{expected_word}\")", "Expected staff word #{expected_word.inspect} in refusal for: #{text}"
+      refute_includes response.body.downcase, "seedling total"
+      refute_includes response.body.downcase, "first tray"
     end
 
     # Short 2-letter name parts are allowed on their own, while the full name is refused.
@@ -590,6 +591,51 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     })
     assert_response :unprocessable_entity
     assert_equal "learner_identity", response.parsed_body.dig("refusals", 0, "reason")
+
+    # Home-folder paths are refused whoever typed them (even when not in learner output)
+    [
+      "My file is at /Users/someone/Desktop/hw.py and fails.",
+      "Running /home/dev/project/main.py gave an error.",
+      "Check C:\\Users\\alex\\Documents\\hw.py line 3."
+    ].each do |path_text|
+      post_eval_case(@owner, mark, { category: "error_paste", turns: [ { message: path_text } ] })
+      assert_response :unprocessable_entity, "Expected home-folder path refusal for: #{path_text}"
+      assert_includes response.parsed_body["refusals"].map { |r| r["reason"] }, "payload_screen"
+    end
+
+    # Non-bare paths and multi-word quoted values inside Python errors are NOT exempt from copy check
+    tricky_mark = problem_mark!(
+      learner: lance,
+      student_messages: [
+        {
+          body: "My code crashed",
+          code_card: {
+            "source" => "handoff",
+            "files" => [],
+            "run" => {
+              "status" => "error",
+              "output" => "File \"/Users/lperez/Desktop/hw.py\", line 4, in <module>\nValueError: invalid literal for int() with base 10: 'i live in dededo with my mom and dog'"
+            }
+          }
+        }
+      ]
+    )
+
+    post_eval_case(@owner, tricky_mark, {
+      category: "error_paste",
+      turns: [ { message: "ValueError: invalid literal for int() with base 10: 'i live in dededo with my mom and dog'" } ]
+    })
+    assert_response :unprocessable_entity
+    assert_includes response.parsed_body["refusals"].map { |r| r["reason"] }, "copies_learner"
+
+    post_eval_case(@owner, tricky_mark, {
+      category: "error_paste",
+      turns: [ { message: 'File "/Users/lperez/Desktop/hw.py", line 4, in <module>' } ]
+    })
+    assert_response :unprocessable_entity
+    reasons = response.parsed_body["refusals"].map { |r| r["reason"] }
+    assert_includes reasons, "copies_learner"
+    assert_includes reasons, "payload_screen"
   end
 
   test "refuses when the exercise ref itself matches identity rules and returns early on over-long messages" do
