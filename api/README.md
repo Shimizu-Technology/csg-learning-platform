@@ -267,3 +267,23 @@ session cache. No client environment variable or database migration is needed.
 Defaults preserve current CSG copy and sender behavior. See
 [BRANDING.md](../docs/BRANDING.md) for defaults, precedence, client build variables,
 and native rebranding steps. Restart the API after changing environment settings.
+
+### Local portfolio demo seed
+
+`script/local_portfolio_demo_seed.rb` populates a dedicated, empty loopback
+PostgreSQL database with fictional students, instructor, modules, lessons,
+submissions, and an announcement for local screenshots or demos. It refuses to
+run outside `RAILS_ENV=test`, requires a loopback `DATABASE_URL` named
+`csg_learn_portfolio_demo_<suffix>`, and aborts if any application records
+already exist.
+
+```bash
+createdb csg_learn_portfolio_demo_local
+DATABASE_URL="postgres://127.0.0.1:5432/csg_learn_portfolio_demo_local" \
+  RAILS_ENV=test bundle exec rails db:schema:load
+DATABASE_URL="postgres://127.0.0.1:5432/csg_learn_portfolio_demo_local" \
+  RAILS_ENV=test bundle exec rails runner script/local_portfolio_demo_seed.rb
+```
+
+Drop the scratch database when finished (`dropdb csg_learn_portfolio_demo_local`).
+
