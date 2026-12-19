@@ -9448,7 +9448,7 @@ export interface paths {
         };
         /**
          * Hint helper monthly spend and daily message counts
-         * @description For the platform owner only, at every school without a membership there: current school-local billing month spend (settled, held, committed, remaining) against the study_helper budget and learner-sent messages per day over the last 14 school-local days (today included, test cohorts included, helper replies excluded). Covers every school with a study_helper budget, spend this month, or learner messages in the 14-day window. Read-only; returns no learner identity or message text. Anyone else gets 404 (403 for observers).
+         * @description For the platform owner only, at every school without a membership there: current school-local billing month spend (settled, held, committed, remaining, budget_reached) against the study_helper budget and learner-sent messages per day over the last 14 school-local days (today included, test cohorts included, helper replies excluded). Turns with no model reply store no message, so messages refused at a limit, blocked by the screen, or lost to a provider failure aren't counted. Covers every school with a study_helper budget, spend this month, or learner messages in the 14-day window. Read-only; returns no learner identity or message text. Anyone else gets 404 (403 for observers).
          */
         get: {
             parameters: {
@@ -20452,7 +20452,7 @@ export interface components {
              * @description School-local calendar date.
              */
             date: string;
-            /** @description Learner-sent messages on that school-local day (test cohorts included). */
+            /** @description Learner-sent messages saved on turns the helper answered or recorded for staff on that school-local day (test cohorts included; turns with no model reply store no message). */
             count: number;
         };
         /** @description Current-month hint helper spend and 14-day learner message counts for one school. */
@@ -20485,8 +20485,10 @@ export interface components {
             committed_microdollars: number;
             /** @description Remaining monthly budget in microdollars, or null when no budget is set. */
             remaining_microdollars: number | null;
+            /** @description Whether the school's month has no room left for a whole hint helper turn envelope (same rule as StudyHelper::Limits.budget_reached?; false when no budget is set or pricing is unavailable). */
+            budget_reached: boolean;
             dispatch_paused: boolean;
-            /** @description Learner-sent messages per day for the last 14 school-local days, oldest first, today included, with zeros for empty days. */
+            /** @description Learner-sent messages saved on turns the helper answered or recorded for staff over the last 14 school-local days, oldest first, today included, with zeros for empty days (turns with no model reply store no message). */
             messages_per_day: components["schemas"]["StudyHelperReviewUsageDay"][];
         };
         StudyHelperReviewUsageResponse: {

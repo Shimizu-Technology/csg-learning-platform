@@ -5,8 +5,10 @@ module StudyHelper
   #
   # Covers every school that has a study_helper budget, spend in its current
   # school-local billing month, or learner-sent messages in its last 14
-  # school-local days (today included). Counts learner-sent messages only
-  # (not helper replies), including test cohorts.
+  # school-local days (today included). Counts learner-sent messages saved on
+  # turns the helper answered or recorded for staff (turns with no model reply
+  # store no message, so limit refusals, screen blocks, and provider failures
+  # aren't counted; helper replies are excluded; test cohorts are included).
   #
   # Aggregates in a fixed set of four queries regardless of school or day count.
   module OwnerUsage
@@ -57,6 +59,7 @@ module StudyHelper
           held_microdollars: held,
           committed_microdollars: committed,
           remaining_microdollars: remaining,
+          budget_reached: Limits.budget_reached_for?(budget: budget, ledger: ledger),
           dispatch_paused: budget&.dispatch_paused || false,
           messages_per_day: messages_per_day
         }

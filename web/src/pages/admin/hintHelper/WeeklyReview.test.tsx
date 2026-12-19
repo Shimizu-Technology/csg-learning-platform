@@ -603,6 +603,7 @@ it('keeps the weekly review usable while monthly usage is loading or errored, an
         held_microdollars: 500_000,
         committed_microdollars: 4_500_000,
         remaining_microdollars: 20_500_000,
+        budget_reached: false,
         dispatch_paused: false,
         messages_per_day: Array.from({ length: 14 }, (_, idx) => ({
           date: `2026-12-${String(7 + idx).padStart(2, '0')}`,
@@ -616,6 +617,20 @@ it('keeps the weekly review usable while monthly usage is loading or errored, an
   await act(async () => button('Try again')!.click())
   expect(host.textContent).toContain('$4.50 of $25.00 (18%)')
   expect(host.textContent).toContain('3 messages')
+})
+
+it('shows the normal usage error state with Retry if the review loads but usage returns 404', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.usage.mockResolvedValueOnce({ data: null, error: 'Not found', status: 404 })
+  await render()
+  expect(host.textContent).toContain("This week's sample")
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Not found')
+  expect(button('Try again')).toBeDefined()
+
+  mocks.usage.mockResolvedValueOnce({ data: { schools: [] }, error: null, status: 200 })
+  await act(async () => button('Try again')!.click())
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(host.textContent).toContain('No hint helper budgets, spend, or learner messages yet this month.')
 })
 
 it('does not show the usage section when the weekly review is unavailable to non-owners', async () => {

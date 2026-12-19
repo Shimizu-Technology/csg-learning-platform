@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 
 # Owner-only usage endpoint (GET /api/v1/study_helper/review/usage) and
 # non-owner money-gap closure on /api/v1/ai_foundation/* for study_helper
@@ -295,6 +296,68 @@ class StudyHelperOwnerUsageTest < ActionDispatch::IntegrationTest
     many_schools_queries = count_sql_queries { StudyHelper::OwnerUsage.schools(now: NOW) }
     assert_equal one_school_queries, many_schools_queries, "Query count must not grow with school count"
     assert_operator many_schools_queries, :<=, 4, "Expected at most 4 SQL queries, got #{many_schools_queries}"
+  end
+
+  test "budget_reached matches StudyHelper::Limits just under, at the stopping point, zero limit, no budget, and pricing unavailable" do
+    envelope = 2 * StudyHelper::TurnEnvelope.allocation_microdollars
+    limit = envelope + 1_000_000
+    billing_month = Ai::SpendLedger.billing_month_for(@school_a, at: NOW)
+
+    budget = AiFeatureBudget.create!(
+      school: @school_a, feature_key: "study_helper",
+      monthly_limit_microdollars: limit, warning_threshold_bps: 8000, updated_by_user: @owner
+    )
+    ledger = AiSpendLedger.create!(
+      school: @school_a, feature_key: "study_helper", billing_month: billing_month,
+      settled_microdollars: limit - envelope, held_microdollars: 0
+    )
+
+    # School B: zero limit, zero spend -> budget_reached is true.
+    AiFeatureBudget.create!(
+      school: @school_b, feature_key: "study_helper",
+      monthly_limit_microdollars: 0, warning_threshold_bps: 8000, updated_by_user: @owner
+    )
+
+    # Idle school: no budget, has spend -> budget_reached is false.
+    AiSpendLedger.create!(
+      school: @school_idle, feature_key: "study_helper",
+      billing_month: Ai::SpendLedger.billing_month_for(@school_idle, at: NOW),
+      settled_microdollars: 50_000, held_microdollars: 0
+    )
+
+    # Just under: committed + envelope == limit -> room for one more turn -> false.
+    assert_equal false, StudyHelper::Limits.budget_reached?(school: @school_a, now: NOW)
+    assert_equal true, StudyHelper::Limits.budget_reached?(school: @school_b, now: NOW)
+    assert_equal false, StudyHelper::Limits.budget_reached?(school: @school_idle, now: NOW)
+
+    as_user(@owner, school: @school_b) do
+      get "/api/v1/study_helper/review/usage", headers: @headers
+      assert_response :success
+    end
+    by_id = response.parsed_body.fetch("schools").index_by { |row| row.dig("school", "id") }
+    assert_equal false, by_id[@school_a.id]["budget_reached"]
+    assert_equal true, by_id[@school_b.id]["budget_reached"]
+    assert_equal false, by_id[@school_idle.id]["budget_reached"]
+
+    # At the stopping point: 1 microdollar more leaves no room for a whole turn -> true.
+    ledger.update!(held_microdollars: 1)
+    assert_equal true, StudyHelper::Limits.budget_reached?(school: @school_a, now: NOW)
+
+    as_user(@owner, school: @school_b) do
+      get "/api/v1/study_helper/review/usage", headers: @headers
+      assert_response :success
+    end
+    by_id = response.parsed_body.fetch("schools").index_by { |row| row.dig("school", "id") }
+    assert_equal true, by_id[@school_a.id]["budget_reached"]
+
+    # Pricing unavailable: same fail-false handling as StudyHelper::Limits.budget_reached?.
+    StudyHelper::TurnEnvelope.stub(:allocation_microdollars, -> { raise Ai::PricingUnavailableError, "missing" }) do
+      assert_equal false, StudyHelper::Limits.budget_reached?(school: @school_a, now: NOW)
+      assert_equal false, StudyHelper::Limits.budget_reached_for?(budget: budget, ledger: ledger)
+      entries = StudyHelper::OwnerUsage.schools(now: NOW).index_by { |row| row.dig(:school, :id) }
+      assert_equal false, entries[@school_a.id][:budget_reached]
+      assert_equal false, entries[@school_b.id][:budget_reached]
+    end
   end
 
   test "closes study_helper money gap on ai_foundation endpoints while leaving grading unchanged and owner unrestricted" do

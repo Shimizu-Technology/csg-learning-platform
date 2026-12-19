@@ -135,11 +135,6 @@ export function WeeklyReview() {
       if (cancelled) return
       setUsageLoading(false)
       if (!result.data) {
-        if (result.status === 404 || result.status === 403) {
-          setUsage(null)
-          setUsageError(null)
-          return
-        }
         setUsageError(result.error || "Couldn't load this month's hint helper usage.")
         return
       }

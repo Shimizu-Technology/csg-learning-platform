@@ -73,7 +73,7 @@ function SchoolUsageBlock({ entry }: { entry: UsageSchool }) {
   const limit = entry.monthly_limit_microdollars
   const hasBudget = limit !== null
   const pct = hasBudget ? usagePercent(entry.committed_microdollars, limit) : null
-  const reached = hasBudget && (limit > 0 ? entry.committed_microdollars >= limit : entry.committed_microdollars > 0)
+  const reached = entry.budget_reached
   const overWarning = hasBudget && isOverWarningThreshold(entry.committed_microdollars, limit, entry.warning_threshold_bps)
   const barRatio = hasBudget ? (limit > 0 ? Math.min(Math.max(entry.committed_microdollars / limit, 0), 1) : (entry.committed_microdollars > 0 ? 1 : 0)) : 0
 
@@ -92,6 +92,7 @@ function SchoolUsageBlock({ entry }: { entry: UsageSchool }) {
 
   const spendLabelId = `usage-spend-label-${entry.school.id}`
   const resetLabel = formatShortDate(entry.reset_date)
+  const resetShortLabel = formatShortDate(entry.reset_date, '—', { withYear: false })
 
   return (
     <article className="space-y-5 px-4 py-5 sm:px-6" data-usage-school={entry.school.id}>
@@ -108,7 +109,9 @@ function SchoolUsageBlock({ entry }: { entry: UsageSchool }) {
           )}
           {!hasBudget && <Badge tone="neutral">No budget set</Badge>}
           {hasBudget && !entry.dispatch_paused && reached && (
-            <Badge tone="danger" icon={<AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />}>Budget reached</Badge>
+            <Badge tone="danger" multiline icon={<AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}>
+              Budget reached: paused until {resetShortLabel}
+            </Badge>
           )}
           {hasBudget && !entry.dispatch_paused && !reached && overWarning && pct !== null && (
             <Badge tone="warning" icon={<AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />}>{pct}% of budget</Badge>
@@ -138,7 +141,7 @@ function SchoolUsageBlock({ entry }: { entry: UsageSchool }) {
               aria-valuetext={`${formatMicrodollars(entry.committed_microdollars)} spent of ${formatMicrodollars(limit)} budget (${pct}%)`}
             >
               <div
-                className={`h-2.5 origin-left rounded-full transition-transform duration-300 ease-out ${barToneClass}`}
+                className={`h-2.5 origin-left rounded-full transition-transform duration-[var(--duration-local)] ease-out motion-reduce:transition-none ${barToneClass}`}
                 style={{ transform: `scaleX(${barRatio})` }}
               />
             </div>
@@ -181,49 +184,61 @@ function SchoolUsageBlock({ entry }: { entry: UsageSchool }) {
             <BarChart3 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Learner messages per day (last 14 days)
           </p>
-          <p className="text-xs text-ink-muted tabular-nums">
-            {totalMessages === 0
-              ? '0 messages'
-              : `${totalMessages} ${totalMessages === 1 ? 'message' : 'messages'} · Peak ${peakDay.count} (${formatShortDate(peakDay.date, '—', { withYear: false })}) · Today ${todayDay.count}`}
-          </p>
+          {totalMessages === 0 && (
+            <p className="text-xs text-ink-muted tabular-nums">0 messages</p>
+          )}
         </div>
 
         {totalMessages === 0 ? (
-          <p className="rounded-xl border border-line bg-surface-sunken px-3 py-3 text-sm text-ink-muted">
-            No learner messages in the last 14 days.
-          </p>
+          <div className="space-y-1.5">
+            <p className="rounded-xl border border-line bg-surface-sunken px-3 py-3 text-sm text-ink-muted">
+              No learner messages in the last 14 days.
+            </p>
+            <p className="text-xs text-ink-muted">
+              Messages the helper answered or recorded for staff.
+            </p>
+          </div>
         ) : (
-          <figure className="space-y-2">
-            <div
-              className="rounded-xl border border-line bg-surface-sunken px-3 pt-3 pb-2"
-              aria-hidden="true"
-            >
-              <div className="flex h-20 items-end gap-1 sm:gap-1.5">
-                {days.map((day) => {
-                  const heightPct = maxDayCount > 0 ? Math.round((day.count / maxDayCount) * 100) : 0
-                  const label = `${formatShortDate(day.date, '—', { withYear: false })}: ${day.count} ${day.count === 1 ? 'message' : 'messages'}`
-                  return (
-                    <div
-                      key={day.date}
-                      title={label}
-                      className="flex h-full min-w-0 flex-1 items-end"
-                    >
+          <div className="space-y-2">
+            <figure className="space-y-1.5">
+              <div
+                className="rounded-xl border border-line bg-surface-sunken px-3 pt-3 pb-2"
+                aria-hidden="true"
+              >
+                <div className="flex h-20 items-end gap-1 sm:gap-1.5">
+                  {days.map((day) => {
+                    const heightPct = maxDayCount > 0 ? Math.round((day.count / maxDayCount) * 100) : 0
+                    const label = `${formatShortDate(day.date, '—', { withYear: false })}: ${day.count} ${day.count === 1 ? 'message' : 'messages'}`
+                    return (
                       <div
-                        className={day.count > 0 ? 'w-full rounded-t-sm bg-action-primary' : 'h-0.5 w-full rounded-full bg-line-strong'}
-                        style={day.count > 0 ? { height: `${Math.max(heightPct, 8)}%` } : undefined}
-                      />
-                    </div>
-                  )
-                })}
+                        key={day.date}
+                        title={label}
+                        className="flex h-full min-w-0 flex-1 items-end"
+                      >
+                        <div
+                          className={day.count > 0 ? 'w-full rounded-t-sm bg-action-primary' : 'h-0.5 w-full rounded-full bg-line-strong'}
+                          style={day.count > 0 ? { height: `${Math.max(heightPct, 8)}%` } : undefined}
+                        />
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="mt-2 flex items-center justify-between text-xs text-ink-muted tabular-nums">
+                  <span>{formatShortDate(days[0].date, '—', { withYear: false })}</span>
+                  <span>{formatShortDate(midDay.date, '—', { withYear: false })}</span>
+                  <span>Today</span>
+                </div>
               </div>
-              <div className="mt-2 flex items-center justify-between text-xs text-ink-muted tabular-nums">
-                <span>{formatShortDate(days[0].date, '—', { withYear: false })}</span>
-                <span>{formatShortDate(midDay.date, '—', { withYear: false })}</span>
-                <span>Today</span>
-              </div>
-            </div>
+              <figcaption className="text-xs text-ink-muted tabular-nums">
+                {totalMessages} {totalMessages === 1 ? 'message' : 'messages'} over 14 days · Peak {peakDay.count} ({formatShortDate(peakDay.date, '—', { withYear: false })}) · Today {todayDay.count}
+              </figcaption>
+            </figure>
 
-            <figcaption className="flex flex-col items-start">
+            <p className="text-xs text-ink-muted">
+              Messages the helper answered or recorded for staff.
+            </p>
+
+            <div>
               <button
                 type="button"
                 aria-expanded={showTable}
@@ -244,32 +259,34 @@ function SchoolUsageBlock({ entry }: { entry: UsageSchool }) {
                 )}
               </button>
 
-              <table
-                id={`usage-days-table-${entry.school.id}`}
-                className={showTable ? 'mt-2 w-full text-left text-xs tabular-nums' : 'sr-only'}
-              >
-                <caption className="sr-only">
-                  Daily learner messages sent to the hint helper for {entry.school.name} over the last 14 days
-                </caption>
-                <thead>
-                  <tr className="border-b border-line text-ink-muted">
-                    <th scope="col" className="py-1.5 pr-3 font-semibold">Date</th>
-                    <th scope="col" className="py-1.5 font-semibold">Learner messages</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {days.map((day) => (
-                    <tr key={day.date}>
-                      <th scope="row" className="py-1.5 pr-3 font-medium text-ink">
-                        {formatShortDate(day.date)}
-                      </th>
-                      <td className="py-1.5 text-ink">{day.count}</td>
+              {showTable && (
+                <table
+                  id={`usage-days-table-${entry.school.id}`}
+                  className="mt-2 w-full text-left text-xs tabular-nums"
+                >
+                  <caption className="sr-only">
+                    Daily learner messages sent to the hint helper for {entry.school.name} over the last 14 days
+                  </caption>
+                  <thead>
+                    <tr className="border-b border-line text-ink-muted">
+                      <th scope="col" className="py-1.5 pr-3 font-semibold">Date</th>
+                      <th scope="col" className="py-1.5 font-semibold">Learner messages</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </figcaption>
-          </figure>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {days.map((day) => (
+                      <tr key={day.date}>
+                        <th scope="row" className="py-1.5 pr-3 font-medium text-ink">
+                          {formatShortDate(day.date)}
+                        </th>
+                        <td className="py-1.5 text-ink">{day.count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </article>

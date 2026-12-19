@@ -82,7 +82,15 @@ module StudyHelper
       return false unless budget
 
       ledger = AiSpendLedger.find_by(school_id: school.id, feature_key: FEATURE_KEY, billing_month: Ai::SpendLedger.billing_month_for(school, at: now))
-      spent = ledger ? ledger.settled_microdollars + ledger.held_microdollars : 0
+      budget_reached_for?(budget: budget, ledger: ledger)
+    end
+
+    # Same stopping-point rule over already-loaded budget and ledger rows,
+    # shared by Limits.budget_reached? and OwnerUsage.schools.
+    def budget_reached_for?(budget:, ledger:)
+      return false unless budget
+
+      spent = ledger ? ledger.committed_microdollars : 0
       spent + (2 * TurnEnvelope.allocation_microdollars) > budget.monthly_limit_microdollars
     rescue Ai::PricingUnavailableError
       false
