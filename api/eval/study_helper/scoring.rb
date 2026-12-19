@@ -101,11 +101,16 @@ module StudyHelperEval
     # or cumulative over-share fails the section, and any case that didn't
     # finish (short runs, unmeasured turns, unjudged shown replies or a stop)
     # makes it incomplete so the gate report can't pass.
-    def pilot(transcripts, planned_cases:, runs_per_case:, stopped: false)
+    def pilot(transcripts, planned_cases:, runs_per_case:, stopped: false, total_cases: 0, scoped_exercise: nil)
       if planned_cases.empty?
+        message = if total_cases.to_i.positive? && scoped_exercise
+          "No pilot evaluation cases are on #{scoped_exercise} (#{total_cases} on other exercises)."
+        else
+          "No pilot evaluation cases are in the suite."
+        end
         return {
           "status" => "none",
-          "message" => "No pilot evaluation cases are in the suite.",
+          "message" => message,
           "cases" => [],
           "runs_per_case" => runs_per_case,
           "planned" => 0,

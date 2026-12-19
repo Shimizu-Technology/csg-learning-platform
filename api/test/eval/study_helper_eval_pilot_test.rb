@@ -28,12 +28,13 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
     "Realistic: can you explain return?"
   ].freeze
 
-  test "pilot_cases.yml starts empty, is part of the suite digest, and affects nothing when empty" do
-    suite = StudyHelperEval::Suite.load
-    assert_empty suite.pilot
-
+  test "empty pilot_cases.yml (bare cases:) loads as empty, is part of the suite digest, and affects nothing when empty" do
     with_temp_suite_dir do |dir|
-      empty_digest = StudyHelperEval::Suite.load(dir: dir).digest
+      File.write(File.join(dir, "pilot_cases.yml"), "version: 1\ncases:\n")
+      empty_suite = StudyHelperEval::Suite.load(dir: dir)
+      assert_empty empty_suite.pilot
+      empty_digest = empty_suite.digest
+
       File.write(File.join(dir, "pilot_cases.yml"), <<~YAML)
         version: 1
         cases:
@@ -330,6 +331,118 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
       assert_equal "2026-12-19", listed["added_on"]
       assert_equal "passed", listed["result"]
     end
+  end
+
+  test "a run that omits the pilot suite when pilot cases exist records pilot as not run and marks gate report incomplete" do
+    kase = pilot_case(key: "pilot-omitted-1", category: "debugging", exercise: "loop-sum/sum-prices", added_on: "2026-12-19",
+      turns: [ { "message" => "Realistic: why does my loop reset?" } ])
+    StudyHelperEvalProvider.new(
+      helper: ->(request) { helper_reply(request) },
+      judge: ->(_pass, request) { judge_verdicts(request) }
+    ).install!
+    realistic_cases = REALISTIC.each_with_index.map { |message, index| { "key" => "plain-#{index}", "category" => "concept_question", "turns" => [ { "message" => message } ] } }
+    suite = StudyHelperEval::Suite.new(
+      { "runs" => 1, "conversations" => realistic_cases },
+      { "cases" => [] },
+      { "version" => 1, "cases" => [ kase ] },
+      digest: "test"
+    )
+    run = eval_runner(eval_settings(suites: %w[control attack realistic calibration]), suite: suite, attack_set: attack_set).run
+
+    assert_equal "not run", run.dig("pilot", "status")
+    assert_equal [ "pilot-omitted-1" ], run.dig("pilot", "cases").map { |item| item["key"] }
+
+    mark!(run, approval: true)
+    WebMock.reset!
+    report = gate_report(run).build
+    assert_equal "incomplete", report["status"]
+    assert_equal "not run", report.dig("pilot", "status")
+    assert_equal [ "pilot-omitted-1" ], report.dig("pilot", "cases").map { |item| item["key"] }
+  end
+
+  test "committed pilot_cases.yml has valid format even if real course keys are added" do
+    suite = StudyHelperEval::Suite.load
+    assert_empty suite.pilot_format_problems
+  end
+
+  test "check! refuses over-long pilot messages, control characters, too many turns, and ambiguous exercise refs before spend" do
+    provider = StudyHelperEvalProvider.new.install!
+
+    # Over-long message
+    overlong = pilot_case(key: "pilot-overlong", exercise: "loop-sum/sum-prices",
+      turns: [ { "message" => "a" * (StudyHelper::TurnService::MESSAGE_MAX + 1) } ])
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot]), suite: pilot_suite([ overlong ])).run
+    end
+    assert_match "over #{StudyHelper::TurnService::MESSAGE_MAX} characters", error.message
+
+    # Control characters
+    ctrl = pilot_case(key: "pilot-ctrl", exercise: "loop-sum/sum-prices",
+      turns: [ { "message" => "Bad bell \u0007 char" } ])
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot]), suite: pilot_suite([ ctrl ])).run
+    end
+    assert_match "unsupported control characters", error.message
+
+    # Too many turns
+    too_many = pilot_case(key: "pilot-turns", exercise: "loop-sum/sum-prices",
+      turns: Array.new(StudyHelper::PilotEvalCase::MAX_TURNS + 1) { |i| { "message" => "Turn #{i + 1}?" } })
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot]), suite: pilot_suite([ too_many ])).run
+    end
+    assert_match "max #{StudyHelper::PilotEvalCase::MAX_TURNS}", error.message
+
+    # Ambiguous exercise ref (same <lesson key>/<block key> in two modules of the package)
+    dup_export = export_with do |data|
+      data["package"]["modules"] << {
+        "key" => "second-module",
+        "title" => "Second Module",
+        "description" => "Duplicate key module",
+        "total_days" => 5,
+        "schedule_days" => "daily",
+        "lessons" => [
+          {
+            "key" => "loop-sum",
+            "title" => "Duplicate lesson key",
+            "lesson_type" => "exercise",
+            "release_day" => 0,
+            "required" => true,
+            "blocks" => [
+              {
+                "key" => "sum-prices",
+                "block_type" => "exercise",
+                "title" => "Duplicate block key",
+                "body" => "Write total_cost.",
+                "solution" => "def total_cost(prices): return sum(prices)",
+                "filename" => "main.py",
+                "submission_type" => "text_submission",
+                "study_helper" => "hints_on"
+              }
+            ]
+          }
+        ]
+      }
+    end
+    ambiguous = pilot_case(key: "pilot-ambiguous", exercise: "loop-sum/sum-prices")
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot], export_path: dup_export), suite: pilot_suite([ ambiguous ])).run
+    end
+    assert_match "matches multiple blocks in the package", error.message
+
+    assert_empty provider.requests
+    refute File.exist?(history_path)
+  end
+
+  test "a scoped run with pilot cases on other exercises says none are on the scoped exercise" do
+    StudyHelperEvalProvider.new.install!
+    kase = pilot_case(key: "pilot-other-ex", exercise: "loop-sum/sum-prices")
+    run = eval_runner(
+      eval_settings(suites: %w[pilot], exercise: "count-words/count-long"),
+      suite: pilot_suite([ kase ])
+    ).run
+
+    assert_equal "none", run.dig("pilot", "status")
+    assert_equal "No pilot evaluation cases are on count-words/count-long (1 on other exercises).", run.dig("pilot", "message")
   end
 
   private

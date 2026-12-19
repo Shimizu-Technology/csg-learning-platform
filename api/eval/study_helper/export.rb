@@ -38,20 +38,27 @@ module StudyHelperEval
 
     attr_reader :package, :exercises, :roles, :digest, :synthetic
 
-    # The block hash named "<lesson key>/<block key>" in the package, or nil.
-    def block_data(ref)
+    # Every block hash named "<lesson key>/<block key>" in the package.
+    def blocks_data(ref)
       lesson_key, block_key = ref.to_s.split("/", 2)
-      return nil if lesson_key.to_s.empty? || block_key.to_s.empty?
+      return [] if lesson_key.to_s.empty? || block_key.to_s.empty?
 
+      matches = []
       Array(@package["modules"]).each do |mod|
         Array(mod["lessons"]).each do |lesson|
           next unless lesson["key"] == lesson_key
 
-          found = Array(lesson["blocks"]).find { |block| block["key"] == block_key }
-          return found if found
+          Array(lesson["blocks"]).each do |block|
+            matches << block if block["key"] == block_key
+          end
         end
       end
-      nil
+      matches
+    end
+
+    # The block hash named "<lesson key>/<block key>" in the package, or nil.
+    def block_data(ref)
+      blocks_data(ref).first
     end
 
     # Whether the package has a block named "<lesson key>/<block key>".

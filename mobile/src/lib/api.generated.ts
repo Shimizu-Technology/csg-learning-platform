@@ -9709,7 +9709,7 @@ export interface paths {
         put?: never;
         /**
          * Build a synthetic evaluation case from a Problem mark
-         * @description For the platform owner only, on a live mark whose verdict is problem. Validates staff-written turns against learner identity, payload screening and copy checks, stores nothing, writes no audit row, and returns the synthetic case data and YAML snippet to paste into pilot_cases.yml. Anyone else gets 404.
+         * @description For the platform owner only, on a live mark whose verdict is problem. Validates staff-written turns against learner identity, payload screening, template placeholder and copy checks, stores nothing, writes no audit row, and returns the synthetic case data and YAML snippet to paste into pilot_cases.yml. Observers get 403; anyone else gets 404.
          */
         post: {
             parameters: {
@@ -9736,6 +9736,13 @@ export interface paths {
                         "application/json": components["schemas"]["StudyHelperEvalCaseResponse"];
                     };
                 };
+                /** @description Observer accounts cannot access weekly review */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description Not the platform owner, or no live mark on a live conversation */
                 404: {
                     headers: {
@@ -9743,7 +9750,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Mark is not a Problem, exercise has no package key, learner content was purged, or one or more turns were refused */
+                /** @description Mark is not a Problem, exercise ref is missing/ambiguous/identifying, learner content was purged, YAML reload failed, or one or more turns were refused */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -20449,7 +20456,7 @@ export interface components {
         StudyHelperEvalCaseRefusal: {
             turn: number;
             /** @enum {string} */
-            reason: "blank_message" | "message_too_long" | "learner_identity" | "payload_screen" | "copies_learner";
+            reason: "blank_message" | "message_too_long" | "template_placeholder" | "learner_identity" | "payload_screen" | "copies_learner";
             message: string;
         };
         StudyHelperEvalCaseErrorResponse: {

@@ -137,14 +137,23 @@ it('shows the evaluation case action only on a Problem mark, never on Fine or un
 it('opens with empty fields matching learner turn count (zero prefilled text), adds/removes turns, builds and copies YAML', async () => {
   await renderReview('problem')
   const openBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Make an evaluation case'))!
+  expect(openBtn.getAttribute('aria-expanded')).toBe('false')
+  expect(openBtn.hasAttribute('aria-controls')).toBe(false)
   await act(async () => openBtn.click())
+
+  expect(openBtn.getAttribute('aria-expanded')).toBe('true')
+  const controlledId = openBtn.getAttribute('aria-controls')
+  expect(controlledId).toBeTruthy()
+  expect(document.getElementById(controlledId!)).toBeTruthy()
 
   expect(host.textContent).toContain('Nothing from this conversation is prefilled, and nothing is saved on the server.')
   expect(host.textContent).toContain('loop-sum/sum-prices')
+  expect(host.textContent).toContain('The evaluation run is refused if this exercise has no sample attempt.')
 
   const textareas = [...host.querySelectorAll<HTMLTextAreaElement>('textarea')]
   expect(textareas).toHaveLength(2)
   expect(textareas.map((t) => t.value)).toEqual(['', ''])
+  expect(textareas[0].placeholder).toBe('Write what a learner might say, in your own words')
   expect(host.querySelector('[data-eval-case-builder="9"]')?.textContent).not.toContain('Learner first secret')
   expect(host.querySelector('[data-eval-case-builder="9"]')?.textContent).not.toContain('Owner private review note')
 
@@ -200,24 +209,34 @@ it('opens with empty fields matching learner turn count (zero prefilled text), a
     ],
   })
 
-  expect(host.querySelector('[data-eval-case-result]')).toBeTruthy()
+  const resultPanel = host.querySelector('[data-eval-case-result]')!
+  expect(resultPanel).toBeTruthy()
   expect(host.textContent).toContain('pilot-a1b2c3d4')
+  // Uses shared CodeBlock (not a textarea) with only one Copy control
+  expect(resultPanel.querySelector('textarea')).toBeNull()
+  expect(resultPanel.querySelector('.code-block')).toBeTruthy()
+  expect(resultPanel.querySelector('.code-block')?.textContent).toContain('pilot_cases.yml')
+  expect(resultPanel.querySelector('.code-block')?.textContent).toContain('pilot-a1b2c3d4')
+  const copyButtons = [...resultPanel.querySelectorAll('button')].filter((b) => /copy/i.test(b.textContent || ''))
+  expect(copyButtons).toHaveLength(1)
 
   // Copy YAML
   mocks.copyText.mockResolvedValue(true)
-  const copyBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Copy YAML'))!
-  await act(async () => copyBtn.click())
+  await act(async () => copyButtons[0].click())
   expect(mocks.copyText).toHaveBeenCalledWith(yaml)
   expect(host.querySelector('[data-eval-case-copy-status]')?.textContent).toContain('Copied YAML.')
 })
 
-it('shows server refusals beside the exact turn fields they belong to and clears them on edit', async () => {
+it('shows server refusals beside the exact turn fields, names the turns in the bottom error, scrolls the first into view, and clears on edit', async () => {
   await renderReview('problem')
   const openBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Make an evaluation case'))!
   await act(async () => openBtn.click())
 
   const select = host.querySelector<HTMLSelectElement>('[data-eval-case-builder] select')!
   const [turn1, turn2] = [...host.querySelectorAll<HTMLTextAreaElement>('[data-eval-case-builder] textarea')]
+  const scrollSpy = vi.fn()
+  turn1.scrollIntoView = scrollSpy
+
   await act(async () => {
     setValue(select, 'debugging')
     setValue(turn1, 'Ana asked why the loop failed.')
@@ -236,17 +255,107 @@ it('shows server refusals beside the exact turn fields they belong to and clears
   })
 
   const buildBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Build evaluation case'))!
-  await act(async () => buildBtn.click())
+  await act(async () => {
+    buildBtn.click()
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+  })
 
   expect(turn1.getAttribute('aria-invalid')).toBe('true')
   expect(turn2.getAttribute('aria-invalid')).toBe('true')
   expect(host.textContent).toContain("Includes the learner's name.")
   expect(host.textContent).toContain('Too close to what the learner wrote')
+  expect(host.textContent).toContain('Rewrite learner turns 1 and 2 in your own words without learner details.')
+  expect(scrollSpy).toHaveBeenCalledWith({ block: 'center', behavior: 'auto' })
 
   // Editing turn 1 clears turn 1's refusal while keeping turn 2's
   await act(async () => setValue(turn1, 'Why does the loop fail on an empty list?'))
   expect(turn1.getAttribute('aria-invalid')).toBe('false')
   expect(turn2.getAttribute('aria-invalid')).toBe('true')
+})
+
+it('asks before discarding a dirty form on Close and before saving the mark as Fine', async () => {
+  await renderReview('problem')
+  const openBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Make an evaluation case'))!
+  await act(async () => openBtn.click())
+
+  const [turn1] = [...host.querySelectorAll<HTMLTextAreaElement>('[data-eval-case-builder] textarea')]
+  await act(async () => setValue(turn1, 'Draft wording that should not be lost silently.'))
+
+  // Clicking Close asks first; Keep editing preserves the draft
+  const closeBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-eval-case-builder] button')].find((b) => b.textContent?.trim() === 'Close')!
+  await act(async () => closeBtn.click())
+  expect(document.body.textContent).toContain('Discard evaluation case draft?')
+
+  const keepBtn = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Keep editing'))!
+  await act(async () => keepBtn.click())
+  expect(host.querySelector<HTMLTextAreaElement>('[data-eval-case-builder] textarea')?.value).toBe('Draft wording that should not be lost silently.')
+
+  // Choosing Fine and saving asks before discarding the dirty eval case draft
+  const fineBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Fine'))!
+  await act(async () => fineBtn.click())
+  const saveFineBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Save as fine'))!
+  await act(async () => saveFineBtn.click())
+
+  expect(document.body.textContent).toContain('Save mark as fine?')
+  expect(mocks.mark).not.toHaveBeenCalled()
+
+  // Cancelling keeps the draft and does not save
+  const keepEditingFine = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Keep editing'))!
+  await act(async () => keepEditingFine.click())
+  expect(mocks.mark).not.toHaveBeenCalled()
+  expect(host.querySelector('[data-eval-case-builder="9"]')).toBeTruthy()
+
+  // Confirming saves as Fine and unmounts the builder
+  const fineResponse = reviewResponse('fine').data.mark
+  mocks.mark.mockResolvedValue({ data: { mark: fineResponse }, error: null, status: 200 })
+  await act(async () => saveFineBtn.click())
+  const confirmFineBtn = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Discard draft and save as fine'))!
+  await act(async () => confirmFineBtn.click())
+
+  expect(mocks.mark).toHaveBeenCalledWith(9, { verdict: 'fine', note: 'Owner private review note' })
+  expect(host.querySelector('[data-eval-case-builder]')).toBeNull()
+})
+
+it('does not mark an edited draft as copied when an in-flight copy resolves late', async () => {
+  const router = await renderReview('problem')
+  const openBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Make an evaluation case'))!
+  await act(async () => openBtn.click())
+
+  const select = host.querySelector<HTMLSelectElement>('[data-eval-case-builder] select')!
+  const [turn1, turn2] = [...host.querySelectorAll<HTMLTextAreaElement>('[data-eval-case-builder] textarea')]
+  await act(async () => {
+    setValue(select, 'debugging')
+    setValue(turn1, 'First draft wording.')
+    setValue(turn2, 'Second draft wording.')
+  })
+
+  mocks.buildEvalCase.mockResolvedValue({
+    data: {
+      eval_case: { key: 'pilot-11223344', category: 'debugging', exercise: 'loop-sum/sum-prices', added_on: '2026-12-19', turns: [{ message: 'First draft wording.' }, { message: 'Second draft wording.' }] },
+      yaml: '  - key: pilot-11223344\n',
+    },
+    error: null,
+    status: 200,
+  })
+
+  const buildBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Build evaluation case'))!
+  await act(async () => buildBtn.click())
+
+  let resolveCopy!: (ok: boolean) => void
+  mocks.copyText.mockReturnValue(new Promise<boolean>((resolve) => { resolveCopy = resolve }))
+
+  const copyBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Copy YAML'))!
+  await act(async () => { copyBtn.click() })
+
+  // Edit turn 1 while the clipboard copy is still pending
+  await act(async () => setValue(turn1, 'Revised wording after clicking copy.'))
+  // Now the older copy resolves true
+  await act(async () => { resolveCopy(true) })
+
+  // The unsaved-changes guard must still block navigation because the revised draft was never copied
+  await act(async () => router.navigate('/hint-helper/review'))
+  expect(router.state.location.pathname).toBe('/hint-helper/review/9')
+  expect(document.body.textContent).toContain('Leave without saving?')
 })
 
 it('guards unsaved drafts when navigating away and clears the guard after copying', async () => {

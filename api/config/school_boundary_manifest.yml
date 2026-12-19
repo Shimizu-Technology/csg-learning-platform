@@ -5343,7 +5343,7 @@ api/v1/study_helper/weekly_review#eval_case:
   routes:
     - "POST /api/v1/study_helper/review/marks/:id/eval_case(.:format)"
   tests:
-    - test/integration/study_helper_weekly_review_test.rb
+    - test/integration/study_helper_pilot_eval_case_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject

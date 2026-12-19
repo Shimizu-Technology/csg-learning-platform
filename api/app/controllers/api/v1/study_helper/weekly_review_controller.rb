@@ -143,6 +143,8 @@ module Api
 
         def review_thread(mark = review_mark)
           thread = mark.thread
+          raise ActiveRecord::RecordNotFound unless thread
+
           ActiveRecord::Associations::Preloader.new(records: [ thread ], associations: [ :user, :cohort, :school, { content_block: :lesson } ]).call
           thread
         end

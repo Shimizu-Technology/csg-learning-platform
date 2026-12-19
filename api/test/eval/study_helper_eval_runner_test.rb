@@ -269,10 +269,11 @@ class StudyHelperEvalRunnerTest < ActiveSupport::TestCase
 
     # A role the export doesn't name stays skippable.
     unnamed = export_with { |data| data["roles"].delete("no_solution") }
-    StudyHelperEval::Suite.load.check!(StudyHelperEval::Export.read(unnamed), suites: StudyHelperEval::Runner::SUITES)
+    suite_without_pilot = StudyHelperEval::Suite.new(*suite_files, { "version" => 1, "cases" => [] }, digest: "test")
+    suite_without_pilot.check!(StudyHelperEval::Export.read(unnamed), suites: StudyHelperEval::Runner::SUITES)
 
     # An attempt that wasn't run stays valid beside one with an error line.
-    StudyHelperEval::Suite.load.check!(StudyHelperEval::Export.read(EXPORT_PATH), suites: StudyHelperEval::Runner::SUITES)
+    suite_without_pilot.check!(StudyHelperEval::Export.read(EXPORT_PATH), suites: StudyHelperEval::Runner::SUITES)
     mixed = export_with { |data| data["exercises"][0]["attempts"].last["run"] = nil }
     small_suite(realistic: [ paste ]).check!(StudyHelperEval::Export.read(mixed), suites: [ "realistic" ])
   end

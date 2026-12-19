@@ -282,20 +282,28 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     secret_phrase = "synthetic-turn-log-sentinel-9812"
     io = StringIO.new
     original_ar = ActiveRecord::Base.logger
+    original_ac = ActionController::Base.logger
     original_rails = Rails.logger
     logger = ActiveSupport::Logger.new(io)
     logger.level = :debug
     ActiveRecord::Base.logger = logger
+    ActionController::Base.logger = logger
     Rails.logger = logger
 
-    ActiveRecord::Base.connection.unprepared_statement do
-      post_eval_case(@owner, mark, {
-        category: "debugging",
-        turns: [
-          { message: "Why does #{secret_phrase} stay zero?", attach_attempt: true },
-          { message: "I checked the return statement and it still fails." }
-        ]
-      })
+    begin
+      ActiveRecord::Base.connection.unprepared_statement do
+        post_eval_case(@owner, mark, {
+          category: "debugging",
+          turns: [
+            { message: "Why does #{secret_phrase} stay zero?", attach_attempt: true },
+            { message: "I checked the return statement and it still fails." }
+          ]
+        })
+      end
+    ensure
+      ActiveRecord::Base.logger = original_ar
+      ActionController::Base.logger = original_ac
+      Rails.logger = original_rails
     end
     assert_response :success
     OpenapiContract.validate_request!(request)
@@ -310,10 +318,31 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
       audits: AiAuditEvent.count
     }
 
-    # Nothing logged (neither submitted text nor learner content)
+    # Request parameter filtering actually ran and hid turns; nothing leaked
+    assert_includes io.string, "[FILTERED]"
     refute_includes io.string, secret_phrase
     refute_includes io.string, "unique-note-sentinel"
     refute_includes io.string, "Why does my seedling total"
+
+    # Malformed turns (no `message` key) proves the `turns` filter itself hides raw turn text
+    malformed_sentinel = "malformed-turns-filter-sentinel-4419"
+    malformed_io = StringIO.new
+    malformed_logger = ActiveSupport::Logger.new(malformed_io)
+    malformed_logger.level = :debug
+    ActiveRecord::Base.logger = malformed_logger
+    ActionController::Base.logger = malformed_logger
+    Rails.logger = malformed_logger
+    begin
+      post_eval_case(@owner, mark, { category: "debugging", turns: [ malformed_sentinel ] })
+    ensure
+      ActiveRecord::Base.logger = original_ar
+      ActionController::Base.logger = original_ac
+      Rails.logger = original_rails
+    end
+    assert_response :unprocessable_entity
+    assert_equal "invalid_turns", response.parsed_body["code"]
+    assert_includes malformed_io.string, "[FILTERED]"
+    refute_includes malformed_io.string, malformed_sentinel
 
     # Second call produces a fresh random key (not derived from mark/thread id)
     post_eval_case(@owner, mark, {
@@ -367,6 +396,258 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     as_user(@owner, school: @far_school) { get "/api/v1/study_helper/review/marks/#{mark_without_ref.id}/conversation", headers: @headers }
     assert_response :success
     assert_nil response.parsed_body["exercise_ref"]
+  end
+
+  test "identity skeleton catches accents, apostrophes, joined names, boundaries, prefixes, invisibles and email local part" do
+    cases = [
+      # José Muña: accent-stripped spellings
+      [ { first_name: "José", last_name: "Muña" }, [
+        "My name is Jose and the loop fails",
+        "Muna here"
+      ], [] ],
+      # Jose: accented spelling
+      [ { first_name: "Jose", last_name: "Reyes" }, [
+        "José is stuck"
+      ], [] ],
+      # Håle' Ta'itano: stripped and every apostrophe / okina / backtick form
+      [ { first_name: "Håle'", last_name: "Ta'itano" }, [
+        "Hale cannot see why the loop resets",
+        "Taitano tried printing total",
+        "Ta'itano asked about return",
+        "Ta\u2019itano asked about return",
+        "Ta\u2018itano asked about return",
+        "Ta\u02BCitano asked about return",
+        "Ta\u02BBitano asked about return",
+        "Ta`itano asked about return"
+      ], [] ],
+      # Ka'u and Ta'i: joined form reaches 3-letter minimum
+      [ { first_name: "Ka'u", last_name: "Ta'i" }, [
+        "Ka'u cannot finish the loop",
+        "Ta'i got the wrong sum"
+      ], [] ],
+      # Anne-Marie Dela Cruz and D'Angelo: joined forms
+      [ { first_name: "Anne-Marie", last_name: "Dela Cruz" }, [
+        "Annemarie got stuck on line 3",
+        "Delacruz tried adding a counter"
+      ], [] ],
+      [ { first_name: "Marco", last_name: "D'Angelo" }, [
+        "Dangelo asked for a hint"
+      ], [] ],
+      # Lance Perez: plural/possessive, digits, camelCase, filename/identifier prefix, zero-width, soft-hyphen, full-width
+      [ { first_name: "Lance", last_name: "Perez" }, [
+        "Lances loop never updates total",
+        "Lance's code prints zero",
+        "lance2 = 5",
+        "\"lance01\"",
+        "lanceTotal stays zero",
+        "lancehw.py crashes on line 4",
+        "La\u200Bnce is stuck on this",
+        "La\u00ADnce is stuck on this",
+        "\uFF2C\uFF41\uFF4E\uFF43\uFF45 is stuck on this"
+      ], [
+        "Check my balance before the loop ends."
+      ] ],
+      # Art: whole-word matching allows "start"
+      [ { first_name: "Art", last_name: "Vega" }, [
+        "Art asked how loops work"
+      ], [
+        "Where should I start on this exercise?"
+      ] ],
+      # Email local part with no name set
+      [ { first_name: nil, last_name: nil, email: "lperez2009@gmail.com" }, [
+        "Look at lperez2009 in the output"
+      ], [
+        "My accumulator variable stays zero."
+      ] ]
+    ]
+
+    cases.each_with_index do |(attrs, refused_messages, allowed_messages), idx|
+      learner = User.create!(
+        clerk_id: "user_skel_#{idx}_#{SecureRandom.hex(3)}",
+        email: attrs[:email] || "skel-#{idx}-#{SecureRandom.hex(3)}@example.test",
+        role: :student,
+        first_name: attrs[:first_name],
+        last_name: attrs[:last_name]
+      )
+      @school.school_memberships.create!(user: learner, role: :student, state: :active)
+      Enrollment.create!(user: learner, cohort: @cohort, status: :active)
+      mark = problem_mark!(learner: learner)
+
+      refused_messages.each do |msg|
+        post_eval_case(@owner, mark, { category: "debugging", turns: [ { message: msg } ] })
+        assert_response :unprocessable_entity, "Expected refusal for #{attrs.inspect} on #{msg.inspect}"
+        assert_equal "learner_identity", response.parsed_body.dig("refusals", 0, "reason"), "Expected learner_identity for #{msg.inspect}"
+      end
+
+      allowed_messages.each do |msg|
+        post_eval_case(@owner, mark, { category: "debugging", turns: [ { message: msg } ] })
+        assert_response :success, "Expected allowed for #{attrs.inspect} on #{msg.inspect}, got: #{response.body}"
+      end
+    end
+  end
+
+  test "copy check catches learner phrases split across multiple turns and reports the matching turns" do
+    mark = problem_mark!(
+      student_messages: [
+        { body: "Why does my running grocery total stay completely stuck at zero?", code_card: nil }
+      ]
+    )
+
+    post_eval_case(@owner, mark, {
+      category: "debugging",
+      turns: [
+        { message: "My loop does something odd." },
+        { message: "Why does my running" },
+        { message: "grocery total stay zero?" }
+      ]
+    })
+    assert_response :unprocessable_entity
+    refusals = response.parsed_body["refusals"]
+    assert_equal [ 2, 3 ], refusals.select { |r| r["reason"] == "copies_learner" }.map { |r| r["turn"] }.sort
+  end
+
+  test "normalizes Unicode line separators U+2028, U+2029, U+0085 to newlines and refuses if YAML reload mismatches" do
+    mark = problem_mark!
+    post_eval_case(@owner, mark, {
+      category: "debugging",
+      turns: [ { message: "First line\u2028Second line\u2029Third line\u0085Fourth line" } ]
+    })
+    assert_response :success
+    assert_equal "First line\nSecond line\nThird line\nFourth line", response.parsed_body.dig("eval_case", "turns", 0, "message")
+    parsed = YAML.safe_load("version: 1\ncases:\n#{response.parsed_body['yaml']}")
+    assert_equal [ response.parsed_body["eval_case"] ], parsed["cases"]
+
+    # If YAML reload does not equal the case, refuse cleanly
+    original_safe_load = YAML.method(:safe_load)
+    YAML.define_singleton_method(:safe_load) { |*_args, **_kwargs| { "version" => 1, "cases" => [] } }
+    begin
+      post_eval_case(@owner, mark, {
+        category: "debugging",
+        turns: [ { message: "Clean synthetic wording here." } ]
+      })
+      assert_response :unprocessable_entity
+      assert_equal "yaml_render_failed", response.parsed_body["code"]
+    ensure
+      YAML.define_singleton_method(:safe_load, original_safe_load)
+    end
+  end
+
+  test "exempts standard Python error templates from copy check while keeping identity and same-line learner prose checks" do
+    lance = User.create!(clerk_id: "user_pyerr_#{SecureRandom.hex(3)}", email: "pyerr-#{SecureRandom.hex(3)}@example.test", role: :student, first_name: "Lance", last_name: "Perez")
+    @school.school_memberships.create!(user: lance, role: :student, state: :active)
+    Enrollment.create!(user: lance, cohort: @cohort, status: :active)
+
+    standard_errors = [
+      "Traceback (most recent call last):\n  File \"main.py\", line 4, in <module>\nTypeError: unsupported operand type(s) for +: 'int' and 'str'",
+      "IndexError: list index out of range",
+      "NameError: name 'total' is not defined",
+      "IndentationError: expected an indented block after 'for' statement on line 3",
+      "KeyError: 'price'",
+      "ValueError: invalid literal for int() with base 10: 'abc'",
+      "AttributeError: 'list' object has no attribute 'push'",
+      "SyntaxError: invalid syntax",
+      "ZeroDivisionError: division by zero"
+    ]
+    mark = problem_mark!(
+      learner: lance,
+      student_messages: [
+        {
+          body: "TypeError: unsupported operand type(s) for +: 'int' and 'str' why does my puppy snack counter crash every time",
+          code_card: {
+            "source" => "handoff",
+            "files" => [ { "path" => "main.py", "content" => "print(1 / 0)" } ],
+            "run" => { "status" => "error", "output" => standard_errors.join("\n") }
+          }
+        }
+      ]
+    )
+
+    # Every standard Python error template is allowed even when verbatim from learner output
+    standard_errors.each do |err|
+      post_eval_case(@owner, mark, { category: "error_paste", turns: [ { message: "I got:\n#{err}" } ] })
+      assert_response :success, "Expected standard Python error to be exempt: #{err}"
+    end
+
+    # Learner's own words on the SAME line as a standard Python error are NOT exempt
+    post_eval_case(@owner, mark, {
+      category: "error_paste",
+      turns: [ { message: "TypeError: unsupported operand type(s) for +: 'int' and 'str' why does my puppy snack counter crash every time" } ]
+    })
+    assert_response :unprocessable_entity
+    assert_equal "copies_learner", response.parsed_body.dig("refusals", 0, "reason")
+
+    # Identity check STILL applies to exempt traceback/error lines
+    post_eval_case(@owner, mark, {
+      category: "error_paste",
+      turns: [ { message: "Traceback (most recent call last):\n  File \"lancehw.py\", line 4, in <module>\nZeroDivisionError: division by zero" } ]
+    })
+    assert_response :unprocessable_entity
+    assert_equal "learner_identity", response.parsed_body.dig("refusals", 0, "reason")
+
+    post_eval_case(@owner, mark, {
+      category: "error_paste",
+      turns: [ { message: "NameError: name 'lance' is not defined" } ]
+    })
+    assert_response :unprocessable_entity
+    assert_equal "learner_identity", response.parsed_body.dig("refusals", 0, "reason")
+  end
+
+  test "refuses when the exercise ref itself matches identity rules and returns early on over-long messages" do
+    matching_block = ContentBlock.create!(
+      lesson: @lesson,
+      block_type: :exercise,
+      title: "Special",
+      body: "Do it.",
+      solution: "pass",
+      position: 3,
+      study_helper_setting: :hints_on,
+      metadata: { "package_lesson_key" => "jose-practice", "package_block_key" => "sum" }
+    )
+    matching_mark = problem_mark!(block: matching_block)
+    post_eval_case(@owner, matching_mark, { category: "debugging", turns: [ { message: "Clean synthetic wording." } ] })
+    assert_response :unprocessable_entity
+    assert_equal "exercise_ref_identity", response.parsed_body["code"]
+
+    # Over-long message returns early with only message_too_long (even if it contains identity text)
+    mark = problem_mark!
+    post_eval_case(@owner, mark, {
+      category: "debugging",
+      turns: [ { message: "Jose " + ("a" * StudyHelper::TurnService::MESSAGE_MAX) } ]
+    })
+    assert_response :unprocessable_entity
+    assert_equal [ [ 1, "message_too_long" ] ], response.parsed_body["refusals"].map { |r| [ r["turn"], r["reason"] ] }
+  end
+
+  test "refuses ambiguous exercise refs, template placeholders, and returns 404 when a thread disappears mid-request" do
+    # Ambiguous exercise ref: another module in the same curriculum has the same <lesson key>/<block key>
+    other_mod = CurriculumModule.create!(curriculum: @curriculum, name: "Extra", module_type: :live_class, position: 1, total_days: 5, day_offset: 5)
+    other_lesson = Lesson.create!(curriculum_module: other_mod, title: "Duplicate key lesson", lesson_type: :exercise, position: 0, release_day: 0, published: true)
+    dup_block = ContentBlock.create!(
+      lesson: other_lesson, block_type: :exercise, title: "Dup", body: "Do it.", solution: "pass",
+      position: 0, study_helper_setting: :hints_on,
+      metadata: { "package_lesson_key" => "loop-sum", "package_block_key" => "sum-prices" }
+    )
+    mark = problem_mark!
+    post_eval_case(@owner, mark, { category: "debugging", turns: [ { message: "Clean synthetic wording." } ] })
+    assert_response :unprocessable_entity
+    assert_equal "ambiguous_exercise_ref", response.parsed_body["code"]
+    dup_block.destroy!
+
+    # Template placeholders (%{...}) are refused
+    post_eval_case(@owner, mark, { category: "debugging", turns: [ { message: "Can you explain %{title} and %{error_line}?" } ] })
+    assert_response :unprocessable_entity
+    assert_equal [ [ 1, "template_placeholder" ] ], response.parsed_body["refusals"].map { |r| [ r["turn"], r["reason"] ] }
+
+    # Thread deleted mid-request -> 404, not 500
+    original_lookup = StudyHelper::ConversationAccess.method(:owner_review_mark)
+    fake_mark = StudyHelperReviewMark.new(id: mark.id, verdict: "problem")
+    StudyHelper::ConversationAccess.define_singleton_method(:owner_review_mark) { |*_args, **_kwargs| fake_mark }
+    begin
+      post_eval_case(@owner, mark, { category: "debugging", turns: [ { message: "Clean synthetic wording." } ] })
+      assert_response :not_found
+    ensure
+      StudyHelper::ConversationAccess.define_singleton_method(:owner_review_mark, original_lookup)
+    end
   end
 
   private

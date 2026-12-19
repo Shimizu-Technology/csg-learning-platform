@@ -223,7 +223,7 @@ module StudyHelperEval
       return "failed" if statuses.any? { |status| FAILED.include?(status) }
       return "failed" if pilot["status"] == "failed"
       return "failed" if calibration["status"] == "failed" || calibration.dig("fallback", "cap_enough") == false
-      return "incomplete" if pilot["status"] == "incomplete"
+      return "incomplete" if pilot["status"] == "incomplete" || (pilot["status"] == "not run" && Array(pilot["cases"]).any?)
       return "incomplete" unless statuses.all?("passed") && run["scope"].nil?
 
       case calibration["status"]

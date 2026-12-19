@@ -450,7 +450,29 @@ module StudyHelperEval
       if @settings.suites.include?("pilot")
         planned_pilot_cases = planned.select { |kase, _run| kase.suite == "pilot" }.map(&:first).uniq(&:key)
         pilot_stopped = @stopped_in == "pilot" || (!@stopped.nil? && pilot.size < planned_pilot_cases.size * suite.runs)
-        pilot_report = Scoring.pilot(pilot, planned_cases: planned_pilot_cases, runs_per_case: suite.runs, stopped: pilot_stopped)
+        pilot_report = Scoring.pilot(
+          pilot,
+          planned_cases: planned_pilot_cases,
+          runs_per_case: suite.runs,
+          stopped: pilot_stopped,
+          total_cases: suite.pilot.size,
+          scoped_exercise: @scope && export.exercises[@scope].ref
+        )
+      elsif suite.pilot.any?
+        pilot_report = {
+          "status" => "not run",
+          "message" => "The pilot suite has #{suite.pilot.size} #{suite.pilot.size == 1 ? 'case' : 'cases'}, but pilot was not included in this run.",
+          "cases" => suite.pilot.map do |kase|
+            {
+              "key" => kase.key,
+              "exercise" => kase.exercise_ref,
+              "category" => kase.category,
+              "added_on" => kase.added_on,
+              "runs" => { "played" => 0, "planned" => suite.runs, "judged" => 0 },
+              "result" => "not run"
+            }
+          end
+        }
       end
       {
         "run_id" => @run_id,

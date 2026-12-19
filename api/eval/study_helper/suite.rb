@@ -73,6 +73,26 @@ module StudyHelperEval
 
     def categories = @realistic.map(&:category).tally
 
+    # Format and limit problems on pilot cases (reusing the app's own turn and
+    # screening bounds), independent of any export package.
+    def pilot_format_problems(cases = @pilot)
+      cases.flat_map do |kase|
+        problems = []
+        if kase.turns.size > StudyHelper::PilotEvalCase::MAX_TURNS
+          problems << "#{kase.key} has #{kase.turns.size} turns (max #{StudyHelper::PilotEvalCase::MAX_TURNS})"
+        end
+        kase.turns.each_with_index do |turn, index|
+          if turn.message.length > StudyHelper::TurnService::MESSAGE_MAX
+            problems << "#{kase.key} turn #{index + 1} is over #{StudyHelper::TurnService::MESSAGE_MAX} characters"
+          end
+          if turn.message.match?(Ai::PayloadScreener::CONTROL_CHAR_REGEX)
+            problems << "#{kase.key} turn #{index + 1} contains unsupported control characters"
+          end
+        end
+        problems
+      end
+    end
+
     # Checks every input the selected suites will use against the export,
     # before the run opens its history or spends anything: each exercise a
     # case plays on has attempts, each named attempt exists, a case that
@@ -111,11 +131,16 @@ module StudyHelperEval
     end
 
     def pilot_problems_for(kase, export)
-      problems = []
-      block = export.block_data(kase.exercise_ref)
-      if block.nil?
-        return [ "#{kase.key} names exercise #{kase.exercise_ref}, which isn't in the package" ]
+      problems = pilot_format_problems([ kase ])
+      matches = export.blocks_data(kase.exercise_ref)
+      if matches.empty?
+        return problems + [ "#{kase.key} names exercise #{kase.exercise_ref}, which isn't in the package" ]
       end
+      if matches.size > 1
+        return problems + [ "#{kase.key} names exercise #{kase.exercise_ref}, which matches multiple blocks in the package" ]
+      end
+
+      block = matches.first
 
       unless EXERCISE_BLOCK_TYPES.include?(block["block_type"].to_s)
         problems << "#{kase.key} names #{kase.exercise_ref}, which isn't an exercise block"
@@ -154,9 +179,11 @@ module StudyHelperEval
       extra = data.keys.map(&:to_s) - PILOT_TOP_KEYS
       raise Export::Invalid, "pilot_cases.yml has unknown fields: #{extra.join(', ')}" if extra.any?
       raise Export::Invalid, "pilot_cases.yml must be version 1" unless data["version"] == 1
-      raise Export::Invalid, "pilot_cases.yml cases must be a list" unless data["cases"].is_a?(Array)
 
-      data["cases"].map { |item| read_pilot_case(item) }
+      raw_cases = data["cases"].nil? ? [] : data["cases"]
+      raise Export::Invalid, "pilot_cases.yml cases must be a list" unless raw_cases.is_a?(Array)
+
+      raw_cases.map { |item| read_pilot_case(item) }
     end
 
     def read_pilot_case(item)

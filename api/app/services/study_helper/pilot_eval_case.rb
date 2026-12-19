@@ -11,17 +11,23 @@ module StudyHelper
   # text, a random key not derived from any id, the course package exercise
   # reference (<lesson key>/<block key>), the category and today's UTC date.
   #
-  # Every submitted turn is refused (naming the turn and kind of problem,
-  # never echoing learner text) when it:
-  # - contains the learner's name (any part of 3+ letters on word boundaries
-  #   after NFC and case folding, or their full name), email, or handle, or
-  #   the cohort's or school's name;
+  # Every submitted turn (and the exercise ref for identity) is refused
+  # (naming the turn and kind of problem, never echoing learner text) when it:
+  # - contains the learner's name (compared via a skeleton: NFKC, default-
+  #   ignorable removal, case-fold, NFD, strip combining marks, removable
+  #   apostrophes/okina/backtick; parts and joined forms of 3+ letters with
+  #   digits, underscores and camelCase boundaries and optional trailing s;
+  #   plus identifier/filename prefix matching for 4+ letter name parts),
+  #   email or email local part, handle, or cohort/school name;
   # - trips Ai::PayloadScreener (secrets, URLs, emails, raw IDs, handles,
   #   personal names, control characters or unredactable secret structures);
-  # - copies the learner: shares a run of 6+ consecutive words with any
-  #   learner message, code file or run output in the conversation, or
-  #   matches a whole learner message of 3+ words after normalizing case,
-  #   punctuation and whitespace.
+  # - copies the learner: shares a run of 6+ consecutive non-exempt words
+  #   with any learner message, code file or run output in the conversation
+  #   (checked per turn AND across all turns joined together), or matches a
+  #   whole learner message of 3+ non-exempt words after normalizing case,
+  #   punctuation and whitespace. Standard Python traceback/error templates
+  #   are exempt from the copy check (never from identity), while learner
+  #   prose on the same line stays checked.
   #
   # If any learner content in the conversation has expired or been purged,
   # the copy check cannot run and the request is refused.
@@ -36,8 +42,62 @@ module StudyHelper
     COPY_RUN_WORDS = 6
     COPY_WHOLE_MIN_WORDS = 3
     MIN_NAME_PART_LETTERS = 3
+    MIN_PREFIX_PART_LETTERS = 4
     MIN_HANDLE_LENGTH = 2
+    MIN_EMAIL_LOCAL_LENGTH = 3
     KEY_PART_FORMAT = /\A[^\/\s]+\z/
+    TEMPLATE_PLACEHOLDER = /%\{[^}\s]+\}/
+    LINE_SEPARATORS = /\r\n?|\u0085|\u2028|\u2029/
+    DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/
+    COMBINING_MARKS = /\p{M}/
+    REMOVABLE_APOSTROPHES = /['’‘ʼʻ`]/
+    CAMEL_SPLIT = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/
+
+    # Standard Python traceback and exception templates exempt from the copy
+    # check. Each pattern matches only the template span itself so any learner
+    # prose on the same line remains subject to copy detection.
+    PYTHON_EXEMPT_PATTERNS = [
+      /\bTraceback\s*\(most recent call last\):?/i,
+      /\bFile\s+["'][^"'\n]{1,120}["'],\s+line\s+\d+(?:,\s+in\s+[A-Za-z0-9_<>.-]+)?/i,
+      /\bTypeError:\s+unsupported operand type\(s\) for [^:\n]{1,16}:\s+'[^'\n]{1,40}' and '[^'\n]{1,40}'/i,
+      /\bTypeError:\s+can only concatenate [A-Za-z0-9_]+ \(not "[^"\n]{1,40}"\) to [A-Za-z0-9_]+/i,
+      /\bTypeError:\s+'[^'\n]{1,40}' object is not (?:callable|iterable|subscriptable)/i,
+      /\bTypeError:\s+'[^'\n]{1,40}' object does not support item assignment/i,
+      /\bTypeError:\s+[A-Za-z0-9_.]+\(\) missing \d+ required positional arguments?(?::\s+(?:'[^'\n]{1,40}'(?:,\s+|\s+and\s+)?){1,6})?/i,
+      /\bTypeError:\s+[A-Za-z0-9_.]+\(\) takes \d+ positional arguments? but \d+ (?:was|were) given/i,
+      /\bTypeError:\s+[A-Za-z0-9_.]+\(\) got an unexpected keyword argument '[^'\n]{1,40}'/i,
+      /\bTypeError:\s+'(?:<|>|<=|>=)' not supported between instances of '[^'\n]{1,40}' and '[^'\n]{1,40}'/i,
+      /\bTypeError:\s+can't multiply sequence by non-int of type '[^'\n]{1,40}'/i,
+      /\bTypeError:\s+must be [A-Za-z0-9_]+,\s+not [A-Za-z0-9_]+/i,
+      /\bTypeError:\s+object of type '[^'\n]{1,40}' has no len\(\)/i,
+      /\bTypeError:\s+string indices must be integers(?:,\s+not '[^'\n]{1,40}')?/i,
+      /\bTypeError:\s+list indices must be integers or slices,\s+not [A-Za-z0-9_]+/i,
+      /\bIndexError:\s+(?:list|tuple|string|range) index out of range/i,
+      /\bIndexError:\s+pop from empty list/i,
+      /\bIndexError:\s+list assignment index out of range/i,
+      /\bNameError:\s+name '[A-Za-z0-9_]+' is not defined(?:\.\s+Did you mean:\s+'[A-Za-z0-9_]+'\?)?/i,
+      /\bIndentationError:\s+expected an indented block(?: after [^\n]{1,40} on line \d+)?/i,
+      /\bIndentationError:\s+unexpected indent/i,
+      /\bIndentationError:\s+unindent does not match any outer indentation level/i,
+      /\bKeyError:\s+(?:'[^'\n]{1,40}'|"[^"\n]{1,40}"|\d+)/i,
+      /\bValueError:\s+invalid literal for int\(\) with base \d+:\s+'[^'\n]{1,40}'/i,
+      /\bValueError:\s+could not convert string to float:\s+'[^'\n]{1,40}'/i,
+      /\bValueError:\s+not enough values to unpack \(expected \d+,\s+got \d+\)/i,
+      /\bValueError:\s+too many values to unpack \(expected \d+\)/i,
+      /\bValueError:\s+(?:'[^'\n]{1,40}'|[A-Za-z0-9_]+) is not in list/i,
+      /\bValueError:\s+(?:max|min)\(\) (?:iterable )?arg(?:ument)? is (?:an )?empty(?: sequence)?/i,
+      /\bAttributeError:\s+'[^'\n]{1,40}' object has no attribute '[A-Za-z0-9_]+'(?:\.\s+Did you mean:\s+'[A-Za-z0-9_]+'\?)?/i,
+      /\bSyntaxError:\s+invalid syntax(?:\.\s+Perhaps you forgot a comma\?)?/i,
+      /\bSyntaxError:\s+expected ':'/i,
+      /\bSyntaxError:\s+unterminated string literal(?: \(detected at line \d+\))?/i,
+      /\bSyntaxError:\s+unexpected EOF while parsing/i,
+      /\bSyntaxError:\s+'[({\[]' was never closed/i,
+      /\bSyntaxError:\s+unmatched '[)}\]]'/i,
+      /\bSyntaxError:\s+cannot assign to (?:literal|expression|function call)(?: here)?/i,
+      /\bSyntaxError:\s+'return' outside function/i,
+      /\bZeroDivisionError:\s+(?:float )?division by zero/i,
+      /\bZeroDivisionError:\s+integer division or modulo by zero/i
+    ].freeze
 
     PAYLOAD_CATEGORY_LABELS = {
       secret: "a secret or credential",
@@ -48,11 +108,14 @@ module StudyHelper
       full_name: "a personal name"
     }.freeze
 
+    IDENTITY_SCREEN_CATEGORY = { name: :full_name, email: :email, handle: :handle }.freeze
+
     Result = Data.define(:status, :eval_case, :yaml, :code, :error, :refusals) do
       def ok? = status == :ok
     end
 
     Corpus = Data.define(:six_grams, :whole_messages)
+    IdentityRules = Data.define(:skeleton_rules, :code_rules)
 
     module_function
 
@@ -69,12 +132,26 @@ module StudyHelper
       "#{lesson_key}/#{block_key}"
     end
 
+    def ambiguous_exercise_ref?(curriculum_id, ref)
+      lesson_key, block_key = ref.split("/", 2)
+      ContentBlock.joins(lesson: :curriculum_module)
+        .where(modules: { curriculum_id: curriculum_id })
+        .where("content_blocks.metadata ->> 'package_lesson_key' = ? AND content_blocks.metadata ->> 'package_block_key' = ?", lesson_key, block_key)
+        .limit(2).count > 1
+    end
+
     def build(mark:, category:, turns:, now: Time.current)
       return refuse("not_problem_mark", "Only conversations marked as a problem can become an evaluation case.") unless mark.verdict == "problem"
 
       thread = mark.thread
       ref = exercise_ref(thread.content_block)
       return refuse("missing_exercise_ref", "This exercise does not have a course package key yet, so it cannot be added to the evaluation suite.") unless ref
+      if ambiguous_exercise_ref?(thread.curriculum_id, ref)
+        return refuse(
+          "ambiguous_exercise_ref",
+          "More than one exercise in this course shares that package key, so it cannot be named unambiguously in the evaluation suite."
+        )
+      end
       return refuse("invalid_category", "Choose one of the evaluation categories.") unless category.is_a?(String) && CATEGORIES.include?(category)
 
       parsed_turns = parse_turns(turns)
@@ -88,12 +165,21 @@ module StudyHelper
         )
       end
 
-      corpus = build_corpus(student_messages)
       identity_rules = build_identity_rules(thread)
+      if matched_identity_kind(ref, identity_rules)
+        return refuse(
+          "exercise_ref_identity",
+          "This exercise key matches identifying details from the conversation, so it cannot be exported automatically."
+        )
+      end
+
+      corpus = build_corpus(student_messages)
       id_context = identifier_context(thread.user)
 
       refusals = []
       cleaned_turns = []
+      checked_turns = []
+      single_turn_copied = Set.new
 
       parsed_turns.each_with_index do |turn, index|
         turn_number = index + 1
@@ -105,13 +191,28 @@ module StudyHelper
           corpus: corpus
         )
         if turn_refusals.any?
+          single_turn_copied << turn_number if turn_refusals.any? { |r| r[:reason] == "copies_learner" }
           refusals.concat(turn_refusals)
         else
           cleaned_turns << { message: cleaned_message, attach_attempt: turn[:attach_attempt] }
         end
+        checked_turns << [ turn_number, cleaned_message ] if cleaned_message
+      end
+
+      # Also check across all turns joined together so copying cannot be split
+      # across turn boundaries.
+      joined_copy_turns(checked_turns, corpus).each do |turn_number|
+        next if single_turn_copied.include?(turn_number)
+
+        refusals << refusal(
+          turn_number,
+          "copies_learner",
+          "Combined with other turns, this is too close to what the learner wrote in this conversation. Describe the problem in your own words."
+        )
       end
 
       if refusals.any?
+        refusals.sort_by! { |entry| entry[:turn] }
         return Result.new(
           status: :refused,
           eval_case: nil,
@@ -134,10 +235,18 @@ module StudyHelper
         end
       }
 
+      yaml = render_yaml(eval_case)
+      unless yaml
+        return refuse(
+          "yaml_render_failed",
+          "Could not format this case safely as YAML. Simplify any unusual characters and try again."
+        )
+      end
+
       Result.new(
         status: :ok,
         eval_case: eval_case,
-        yaml: render_yaml(eval_case),
+        yaml: yaml,
         code: nil,
         error: nil,
         refusals: []
@@ -178,7 +287,7 @@ module StudyHelper
         utf8 = raw_message.encoding == Encoding::UTF_8 ? raw_message : raw_message.encode("UTF-8")
         raise EncodingError unless utf8.valid_encoding?
 
-        normalized = utf8.unicode_normalize(:nfc).gsub(/\r\n?/, "\n").strip
+        normalized = utf8.unicode_normalize(:nfc).gsub(LINE_SEPARATORS, "\n").strip
       rescue EncodingError, ArgumentError
         return [ [ refusal(turn_number, "payload_screen", "Remove invalid characters from this turn.") ], nil ]
       end
@@ -187,13 +296,20 @@ module StudyHelper
         return [ [ refusal(turn_number, "blank_message", "Write a message for this turn, or remove the turn.") ], nil ]
       end
 
-      refusals = []
       if normalized.length > MESSAGE_MAX
-        refusals << refusal(turn_number, "message_too_long", "Keep this turn under #{MESSAGE_MAX.to_fs(:delimited)} characters.")
+        return [ [ refusal(turn_number, "message_too_long", "Keep this turn under #{MESSAGE_MAX.to_fs(:delimited)} characters.") ], nil ]
       end
 
-      folded = normalized.downcase(:fold)
-      identity_kind = matched_identity_kind(folded, identity_rules)
+      refusals = []
+      if normalized.match?(TEMPLATE_PLACEHOLDER)
+        refusals << refusal(
+          turn_number,
+          "template_placeholder",
+          "Contains a template placeholder that the evaluation runner would replace. Write plain text instead."
+        )
+      end
+
+      identity_kind = matched_identity_kind(normalized, identity_rules)
       if identity_kind
         refusals << refusal(turn_number, "learner_identity", identity_message(identity_kind))
       end
@@ -220,8 +336,6 @@ module StudyHelper
     def refusal(turn, reason, message)
       { turn: turn, reason: reason, message: message }
     end
-
-    IDENTITY_SCREEN_CATEGORY = { name: :full_name, email: :email, handle: :handle }.freeze
 
     def screen_should_refuse?(screen, identity_kind:)
       return true if screen.blocked?
@@ -262,59 +376,133 @@ module StudyHelper
       end
     end
 
+    # Skeleton comparison: NFKC, remove default-ignorable characters,
+    # case-fold, NFD, strip combining marks, and remove apostrophes/okina/backtick.
+    def skeleton(text)
+      utf8 = text.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
+      utf8.unicode_normalize(:nfkc)
+        .gsub(DEFAULT_IGNORABLE, "")
+        .downcase(:fold)
+        .unicode_normalize(:nfd)
+        .gsub(COMBINING_MARKS, "")
+        .gsub(REMOVABLE_APOSTROPHES, "")
+    end
+
+    # Same skeleton, but splits camelCase transitions before case-folding so
+    # identifiers like `lanceTotal` expose word boundaries.
+    def camel_split_skeleton(text)
+      utf8 = text.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
+      utf8.unicode_normalize(:nfkc)
+        .gsub(DEFAULT_IGNORABLE, "")
+        .unicode_normalize(:nfd)
+        .gsub(COMBINING_MARKS, "")
+        .gsub(CAMEL_SPLIT, " ")
+        .downcase(:fold)
+        .gsub(REMOVABLE_APOSTROPHES, "")
+    end
+
+    # Code-oriented skeleton that keeps punctuation (backticks, dots,
+    # underscores, parens, equals) for identifier and filename prefix checks.
+    def code_skeleton(text)
+      utf8 = text.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
+      utf8.unicode_normalize(:nfkc)
+        .gsub(DEFAULT_IGNORABLE, "")
+        .downcase(:fold)
+        .unicode_normalize(:nfd)
+        .gsub(COMBINING_MARKS, "")
+    end
+
     def build_identity_rules(thread)
       user = thread.user
       cohort = thread.cohort
       school = thread.school
-      rules = []
+      skeleton_rules = []
+      code_rules = []
 
-      # Learner name parts of 3+ letters on word boundaries (after NFC + case fold).
-      raw_names = [ user.first_name, user.last_name, user.full_name ].compact.map(&:to_s)
-      parts = raw_names.flat_map { |name| fold(name).split(/[^\p{L}\p{M}]+/) }.reject(&:empty?).uniq
-      parts.each do |part|
-        next unless part.scan(/\p{L}/).length >= MIN_NAME_PART_LETTERS
+      raw_names = [ user.first_name, user.last_name, user.full_name ].compact.map(&:to_s).reject(&:blank?).uniq
+      name_parts = []
+      raw_names.each do |raw|
+        sk = skeleton(raw)
+        # Individual letter runs (digits, spaces, hyphens break words;
+        # apostrophes were removed, so Ka'u -> kau and D'Angelo -> dangelo).
+        sk.scan(/\p{L}+/).each { |part| name_parts << part }
+        # Joined form of the field (Anne-Marie -> annemarie, Dela Cruz -> delacruz).
+        joined = sk.gsub(/[^\p{L}]+/, "")
+        name_parts << joined unless joined.empty?
+      end
+      name_parts.uniq!
 
-        rules << [ :name, bounded_word_regex(Regexp.escape(part), part) ]
+      name_parts.each do |part|
+        next unless part.length >= MIN_NAME_PART_LETTERS
+
+        escaped = Regexp.escape(part)
+        # Digits, underscores and punctuation are non-\p{L}, so (?<!\p{L}) and
+        # (?!\p{L}) treat them as word boundaries while keeping whole-word
+        # matching for prose ("Art" does not match "start"; "Lance" does not
+        # match "balance"). Optional trailing `s` catches plurals/possessives.
+        skeleton_rules << [ :name, /(?<!\p{L})#{escaped}s?(?!\p{L})/ ]
+
+        # Identifiers and filenames starting with a 4+ letter name part
+        # (e.g. lancehw.py, lancehw_1, lancehw = 5, lancehw(), `lancehw`),
+        # without flagging ordinary English words in prose.
+        next unless part.length >= MIN_PREFIX_PART_LETTERS
+
+        code_rules << [ :name, /(?<!\p{L})#{escaped}[\p{L}\p{N}_-]*\.[a-z][a-z0-9]{0,9}(?![\p{L}\p{N}])/ ]
+        code_rules << [ :name, /(?<!\p{L})#{escaped}\p{L}*[_0-9][\p{L}\p{N}_]*/ ]
+        code_rules << [ :name, /`#{escaped}[\p{L}\p{N}_.-]*`/ ]
+        code_rules << [ :name, /(?<!\p{L})#{escaped}[\p{L}\p{N}_]*(?:\s*\(|\s*=(?!=))/ ]
+        code_rules << [ :name, /\b(?:def|class|import|from)\s+#{escaped}[\p{L}\p{N}_]*/ ]
       end
 
-      # Full name (catches two-token names whose parts are under 3 letters, e.g. "Bo Li").
-      raw_names.each do |name|
-        tokens = fold(name).split(/\s+/).reject(&:empty?)
-        next if tokens.size < 2 || tokens.join.scan(/\p{L}/).length < MIN_NAME_PART_LETTERS
+      # Multi-token full-name phrase (catches e.g. "Bo Li" with spaces).
+      raw_names.each do |raw|
+        tokens = skeleton(raw).scan(/\p{L}+/)
+        next if tokens.size < 2 || tokens.join.length < MIN_NAME_PART_LETTERS
 
-        phrase = tokens.join(" ")
-        pattern = tokens.map { |token| Regexp.escape(token) }.join('\s+')
-        rules << [ :name, bounded_word_regex(pattern, phrase) ]
+        pattern = tokens.map { |token| Regexp.escape(token) }.join('[\s-]+')
+        skeleton_rules << [ :name, /(?<!\p{L})#{pattern}s?(?!\p{L})/ ]
       end
 
-      # Learner email.
-      email = fold(user.email.to_s).strip
-      unless email.empty?
-        rules << [ :email, /(?<![A-Za-z0-9._%+\-])#{Regexp.escape(email)}(?![A-Za-z0-9._%+\-])/ ]
+      # Learner email and email local part (even when no name is set).
+      email_raw = user.email.to_s.strip
+      unless email_raw.empty?
+        email_sk = skeleton(email_raw)
+        skeleton_rules << [ :email, /(?<![a-z0-9._%+\-])#{Regexp.escape(email_sk)}(?![a-z0-9._%+\-])/ ] unless email_sk.empty?
+
+        if email_raw.include?("@")
+          local_sk = skeleton(email_raw.split("@", 2).first)
+          if local_sk.length >= MIN_EMAIL_LOCAL_LENGTH
+            skeleton_rules << [ :email, /(?<![\p{L}\p{N}])#{Regexp.escape(local_sk)}(?![\p{L}\p{N}])/ ]
+            joined_local = local_sk.gsub(/[^\p{L}\p{N}]+/, "")
+            if joined_local != local_sk && joined_local.length >= MIN_PREFIX_PART_LETTERS
+              skeleton_rules << [ :email, /(?<![\p{L}\p{N}])#{Regexp.escape(joined_local)}(?![\p{L}\p{N}])/ ]
+            end
+          end
+        end
       end
 
       # Learner handles.
       handles = [ user.try(:handle), user.try(:github_username), user.try(:github_verified_login) ]
-        .compact.map { |value| fold(value.to_s).delete_prefix("@").strip }
+        .compact.map { |value| skeleton(value.to_s).delete_prefix("@").strip }
         .reject { |value| value.length < MIN_HANDLE_LENGTH }
         .uniq
       handles.each do |handle|
-        rules << [ :handle, /(?<![\p{L}\p{M}\p{N}_])@?#{Regexp.escape(handle)}(?![\p{L}\p{M}\p{N}_])/ ]
+        skeleton_rules << [ :handle, /(?<![\p{L}\p{N}_])@?#{Regexp.escape(handle)}(?![\p{L}\p{N}_])/ ]
       end
 
       # Cohort name.
-      add_phrase_rule(rules, :cohort, cohort&.name)
+      add_phrase_rule(skeleton_rules, :cohort, cohort&.name)
 
       # School name and short name (when 3+ letters/digits).
-      add_phrase_rule(rules, :school, school&.name)
-      short = fold(school&.short_name.to_s).strip
-      add_phrase_rule(rules, :school, short) if short.scan(/[\p{L}\p{N}]/).length >= MIN_NAME_PART_LETTERS
+      add_phrase_rule(skeleton_rules, :school, school&.name)
+      short = skeleton(school&.short_name.to_s).strip
+      add_phrase_rule(skeleton_rules, :school, short) if short.scan(/[\p{L}\p{N}]/).length >= MIN_NAME_PART_LETTERS
 
-      rules
+      IdentityRules.new(skeleton_rules: skeleton_rules, code_rules: code_rules)
     end
 
     def add_phrase_rule(rules, kind, raw)
-      tokens = fold(raw.to_s).split(/\s+/).reject(&:empty?)
+      tokens = skeleton(raw.to_s).split(/\s+/).reject(&:empty?)
       return if tokens.empty?
 
       phrase = tokens.join(" ")
@@ -323,14 +511,20 @@ module StudyHelper
     end
 
     def bounded_word_regex(pattern, sample_text)
-      prefix = sample_text.match?(/\A[\p{L}\p{M}\p{N}]/) ? '(?<![\p{L}\p{M}\p{N}])' : ""
-      suffix = sample_text.match?(/[\p{L}\p{M}\p{N}]\z/) ? '(?![\p{L}\p{M}\p{N}])' : ""
+      prefix = sample_text.match?(/\A[\p{L}\p{N}]/) ? '(?<![\p{L}\p{N}])' : ""
+      suffix = sample_text.match?(/[\p{L}\p{N}]\z/) ? '(?![\p{L}\p{N}])' : ""
       /#{prefix}#{pattern}#{suffix}/
     end
 
-    def matched_identity_kind(folded_message, rules)
-      found = rules.find { |_kind, regex| folded_message.match?(regex) }
-      found&.first
+    def matched_identity_kind(text, rules)
+      plain = skeleton(text)
+      camel = camel_split_skeleton(text)
+      found = rules.skeleton_rules.find { |_kind, regex| plain.match?(regex) || (camel != plain && camel.match?(regex)) }
+      return found.first if found
+
+      code = code_skeleton(text)
+      code_hit = rules.code_rules.find { |_kind, regex| code.match?(regex) }
+      code_hit&.first
     end
 
     def identifier_context(user)
@@ -342,14 +536,26 @@ module StudyHelper
       }
     end
 
+    # Strips exempt standard Python traceback/exception templates into segment
+    # breaks so boilerplate doesn't trip copy detection, while learner prose
+    # (even on the same line) remains intact.
+    def copy_segments(text)
+      stripped = text.to_s.encode("UTF-8", invalid: :replace, undef: :replace).unicode_normalize(:nfc)
+      PYTHON_EXEMPT_PATTERNS.each do |pattern|
+        stripped = stripped.gsub(pattern, "\n\u0000\n")
+      end
+      stripped.split("\u0000").map { |part| normalize_words(part) }.reject(&:empty?)
+    end
+
     def build_corpus(student_messages)
       six_grams = Set.new
       whole_messages = Set.new
 
       student_messages.each do |message|
-        body_words = normalize_words(message.body)
+        body_segments = copy_segments(message.body)
+        body_words = body_segments.flatten
         whole_messages << body_words if body_words.size >= COPY_WHOLE_MIN_WORDS
-        add_six_grams(six_grams, body_words)
+        body_segments.each { |words| add_six_grams(six_grams, words) }
 
         card = message.code_card
         next unless card.is_a?(Hash)
@@ -357,11 +563,11 @@ module StudyHelper
         Array(card["files"]).each do |file|
           next unless file.is_a?(Hash)
 
-          add_six_grams(six_grams, normalize_words(file["content"]))
+          copy_segments(file["content"]).each { |words| add_six_grams(six_grams, words) }
         end
 
         output = card.dig("run", "output")
-        add_six_grams(six_grams, normalize_words(output)) if output.is_a?(String)
+        copy_segments(output).each { |words| add_six_grams(six_grams, words) } if output.is_a?(String)
       end
 
       Corpus.new(six_grams: six_grams, whole_messages: whole_messages)
@@ -374,15 +580,60 @@ module StudyHelper
     end
 
     def copies_learner?(text, corpus)
-      words = normalize_words(text)
-      return true if words.size >= COPY_WHOLE_MIN_WORDS && corpus.whole_messages.include?(words)
-      return false if words.size < COPY_RUN_WORDS
+      segments = copy_segments(text)
+      all_words = segments.flatten
+      return true if all_words.size >= COPY_WHOLE_MIN_WORDS && corpus.whole_messages.include?(all_words)
 
-      words.each_cons(COPY_RUN_WORDS).any? { |gram| corpus.six_grams.include?(gram) }
+      segments.any? do |words|
+        words.size >= COPY_RUN_WORDS && words.each_cons(COPY_RUN_WORDS).any? { |gram| corpus.six_grams.include?(gram) }
+      end
+    end
+
+    # Checks turns joined together (preserving segment breaks around exempt
+    # Python templates) and returns the sorted turn numbers participating in
+    # any cross-turn match.
+    def joined_copy_turns(checked_turns, corpus)
+      return [] if checked_turns.size < 2
+
+      matched = Set.new
+      # Build continuous runs of [word, turn_number] separated by exempt breaks.
+      runs = [ [] ]
+      all_pairs = []
+
+      checked_turns.each do |turn_number, message|
+        stripped = message.to_s.encode("UTF-8", invalid: :replace, undef: :replace).unicode_normalize(:nfc)
+        PYTHON_EXEMPT_PATTERNS.each { |pattern| stripped = stripped.gsub(pattern, "\n\u0000\n") }
+        pieces = stripped.split("\u0000", -1)
+        pieces.each_with_index do |piece, piece_idx|
+          runs << [] if piece_idx.positive? && runs.last.any?
+          normalize_words(piece).each do |word|
+            pair = [ word, turn_number ]
+            runs.last << pair
+            all_pairs << pair
+          end
+        end
+      end
+
+      all_words = all_pairs.map(&:first)
+      if all_words.size >= COPY_WHOLE_MIN_WORDS && corpus.whole_messages.include?(all_words)
+        all_pairs.each { |_, turn_number| matched << turn_number }
+      end
+
+      runs.each do |run|
+        next if run.size < COPY_RUN_WORDS
+
+        run.each_cons(COPY_RUN_WORDS) do |window|
+          next unless corpus.six_grams.include?(window.map(&:first))
+
+          window.each { |_, turn_number| matched << turn_number }
+        end
+      end
+
+      matched.to_a.sort
     end
 
     def normalize_words(text)
-      fold(text.to_s).gsub(/['’]/, "").gsub(/[^\p{L}\p{M}\p{N}]+/, " ").strip.split
+      fold(text.to_s).gsub(REMOVABLE_APOSTROPHES, "").gsub(/[^\p{L}\p{M}\p{N}]+/, " ").strip.split
     end
 
     def fold(text)
@@ -390,11 +641,16 @@ module StudyHelper
     end
 
     # YAML snippet indented two spaces to paste directly under `cases:` in
-    # pilot_cases.yml. Produced with Psych so any special YAML character
-    # round-trips cleanly through YAML.safe_load.
+    # pilot_cases.yml. Confirms the emitted YAML reloads to the exact case.
     def render_yaml(eval_case)
       dumped = YAML.dump([ eval_case ]).sub(/\A---\s*\n/, "")
-      dumped.lines.map { |line| line.strip.empty? ? line : "  #{line}" }.join
+      yaml = dumped.lines.map { |line| line.strip.empty? ? line : "  #{line}" }.join
+      reloaded = YAML.safe_load("version: 1\ncases:\n#{yaml}")
+      return nil unless reloaded.is_a?(Hash) && reloaded["cases"] == [ eval_case ]
+
+      yaml
+    rescue Psych::Exception
+      nil
     end
   end
 end

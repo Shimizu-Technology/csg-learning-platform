@@ -1,5 +1,8 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ClipboardCopy, FilePlus2, Plus, Trash2 } from 'lucide-react'
+import { CodeBlock } from '../../../components/shared/CodeBlock'
+import { Modal } from '../../../components/shared/Modal'
 import { useUnsavedChangesGuard } from '../../../components/shared/UnsavedChangesGuard'
 import { Badge } from '../../../components/ui/Badge'
 import { Button } from '../../../components/ui/Button'
@@ -29,6 +32,12 @@ function emptyTurns(count: number) {
   return Array.from({ length: safeCount }, () => '')
 }
 
+function formatTurnList(turnNumbers: number[]) {
+  if (turnNumbers.length === 1) return `learner turn ${turnNumbers[0]}`
+  if (turnNumbers.length === 2) return `learner turns ${turnNumbers[0]} and ${turnNumbers[1]}`
+  return `learner turns ${turnNumbers.slice(0, -1).join(', ')}, and ${turnNumbers[turnNumbers.length - 1]}`
+}
+
 /**
  * Turns a Problem review mark into a synthetic evaluation case YAML snippet
  * without prefilling any learner wording or saving anything on the server.
@@ -37,10 +46,11 @@ function emptyTurns(count: number) {
  * open, add/remove turn, validation refusal, result generation and close, and
  * registers unsaved drafts with the app's leave guard.
  */
-export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: {
+export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, onDirtyChange }: {
   markId: number
   exerciseRef: string | null
   learnerTurnCount: number
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const [open, setOpen] = useState(false)
   const [category, setCategory] = useState<EvalCaseCategory | ''>('')
@@ -52,11 +62,15 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
   const [formError, setFormError] = useState<string | null>(null)
   const [built, setBuilt] = useState<EvalCaseResponse | null>(null)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const [confirmingClose, setConfirmingClose] = useState(false)
 
   const openButtonRef = useRef<HTMLButtonElement>(null)
   const categoryRef = useRef<HTMLSelectElement>(null)
   const turnRefs = useRef<Array<HTMLTextAreaElement | null>>([])
   const copyButtonRef = useRef<HTMLButtonElement>(null)
+  const draftRevisionRef = useRef(0)
+  const onDirtyChangeRef = useRef(onDirtyChange)
+  onDirtyChangeRef.current = onDirtyChange
 
   const formId = useId()
   const categoryId = useId()
@@ -66,7 +80,21 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
   const hasDraft = turns.some((message) => message.trim().length > 0) || category !== '' || attachAttempt
   const dirty = open && hasDraft && copyState !== 'copied'
 
+  useEffect(() => {
+    onDirtyChangeRef.current?.(dirty)
+  }, [dirty])
+
+  useEffect(() => () => {
+    onDirtyChangeRef.current?.(false)
+  }, [])
+
+  function bumpRevision() {
+    draftRevisionRef.current += 1
+  }
+
   function resetDraft() {
+    bumpRevision()
+    setConfirmingClose(false)
     setOpen(false)
     setCategory('')
     setTurns(emptyTurns(learnerTurnCount))
@@ -85,6 +113,8 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
   })
 
   function openForm() {
+    bumpRevision()
+    setConfirmingClose(false)
     setTurns(emptyTurns(learnerTurnCount))
     setCategory('')
     setAttachAttempt(false)
@@ -97,12 +127,30 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
     requestAnimationFrame(() => categoryRef.current?.focus({ preventScroll: true }))
   }
 
-  function closeForm() {
+  function closeFormImmediately() {
     resetDraft()
     requestAnimationFrame(() => openButtonRef.current?.focus({ preventScroll: true }))
   }
 
+  function requestClose() {
+    if (dirty) {
+      setConfirmingClose(true)
+      return
+    }
+    closeFormImmediately()
+  }
+
+  function scrollAndFocusTurn(index: number) {
+    requestAnimationFrame(() => {
+      const target = turnRefs.current[index]
+      if (!target) return
+      target.scrollIntoView?.({ block: 'center', behavior: 'auto' })
+      target.focus({ preventScroll: true })
+    })
+  }
+
   function updateTurn(index: number, value: string) {
+    bumpRevision()
     setTurns((current) => current.map((item, idx) => (idx === index ? value : item)))
     setTurnErrors((current) => {
       if (!current[index]) return current
@@ -117,6 +165,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
 
   function addTurn() {
     if (turns.length >= MAX_TURNS) return
+    bumpRevision()
     const nextIndex = turns.length
     setTurns((current) => [...current, ''])
     setBuilt(null)
@@ -126,6 +175,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
 
   function removeTurn(index: number) {
     if (turns.length <= 1) return
+    bumpRevision()
     setTurns((current) => current.filter((_, idx) => idx !== index))
     setTurnErrors((current) => {
       const next: Record<number, string[]> = {}
@@ -153,6 +203,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
 
     if (!category) {
       setCategoryError('Choose a category for this evaluation case.')
+      categoryRef.current?.scrollIntoView?.({ block: 'center', behavior: 'auto' })
       categoryRef.current?.focus({ preventScroll: true })
       return
     }
@@ -165,8 +216,10 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
     })
     if (Object.keys(localTurnErrors).length > 0) {
       setTurnErrors(localTurnErrors)
-      const firstIndex = Number(Object.keys(localTurnErrors).sort((a, b) => Number(a) - Number(b))[0])
-      turnRefs.current[firstIndex]?.focus({ preventScroll: true })
+      const indices = Object.keys(localTurnErrors).map(Number).sort((a, b) => a - b)
+      const turnNumbers = indices.map((idx) => idx + 1)
+      setFormError(`Write a message for ${formatTurnList(turnNumbers)}, or remove ${turnNumbers.length === 1 ? 'it' : 'them'}.`)
+      scrollAndFocusTurn(indices[0])
       return
     }
 
@@ -195,17 +248,25 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
         }
       }
       setTurnErrors(grouped)
-      setFormError(response.error || 'Rewrite the flagged turns in your own words without learner details.')
-      const firstIndex = Object.keys(grouped).map(Number).sort((a, b) => a - b)[0]
-      if (firstIndex !== undefined) {
-        requestAnimationFrame(() => turnRefs.current[firstIndex]?.focus({ preventScroll: true }))
+      const indices = Object.keys(grouped).map(Number).sort((a, b) => a - b)
+      const turnNumbers = indices.map((idx) => idx + 1)
+      setFormError(
+        turnNumbers.length > 0
+          ? `Rewrite ${formatTurnList(turnNumbers)} in your own words without learner details.`
+          : response.error || 'Rewrite the flagged turns in your own words without learner details.',
+      )
+      if (indices.length > 0) {
+        scrollAndFocusTurn(indices[0])
       }
       return
     }
 
     if (response.errorCode === 'invalid_category') {
       setCategoryError(response.error || 'Choose one of the evaluation categories.')
-      requestAnimationFrame(() => categoryRef.current?.focus({ preventScroll: true }))
+      requestAnimationFrame(() => {
+        categoryRef.current?.scrollIntoView?.({ block: 'center', behavior: 'auto' })
+        categoryRef.current?.focus({ preventScroll: true })
+      })
       return
     }
 
@@ -214,7 +275,9 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
 
   async function handleCopy() {
     if (!built) return
+    const revision = draftRevisionRef.current
     const copied = await copyText(built.yaml)
+    if (draftRevisionRef.current !== revision) return
     setCopyState(copied ? 'copied' : 'failed')
   }
 
@@ -228,23 +291,38 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
   return (
     <div className="mt-4 border-t border-line pt-4" data-eval-case-builder={markId}>
       {leave.dialog}
+      {confirmingClose && createPortal(
+        <Modal
+          open
+          onClose={() => setConfirmingClose(false)}
+          title="Discard evaluation case draft?"
+          subtitle="Your uncopied draft turns will be lost."
+          footer={
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={() => setConfirmingClose(false)}>Keep editing</Button>
+              <Button variant="danger" onClick={closeFormImmediately}>Discard draft</Button>
+            </div>
+          }
+        />,
+        document.body,
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-ink">Evaluation suite case</h3>
           <p className="text-xs text-ink-muted">Turn this problem mark into a synthetic case for the hint helper evaluation suite.</p>
         </div>
-        {!open && (
-          <Button
-            ref={openButtonRef}
-            variant="secondary"
-            onClick={openForm}
-            aria-expanded={open}
-            aria-controls={formId}
-          >
-            <FilePlus2 className="h-4 w-4" aria-hidden="true" />
-            Make an evaluation case
-          </Button>
-        )}
+        <Button
+          ref={openButtonRef}
+          variant="secondary"
+          type="button"
+          onClick={() => (open ? requestClose() : openForm())}
+          aria-expanded={open}
+          aria-controls={open ? formId : undefined}
+          disabled={submitting}
+        >
+          <FilePlus2 className="h-4 w-4" aria-hidden="true" />
+          {open ? 'Hide form' : 'Make an evaluation case'}
+        </Button>
       </div>
 
       {open && (
@@ -272,6 +350,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
                 id={categoryId}
                 value={category}
                 onChange={(event) => {
+                  bumpRevision()
                   setCategory(event.target.value as EvalCaseCategory | '')
                   setCategoryError(null)
                   setFormError(null)
@@ -332,7 +411,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
                       rows={3}
                       maxLength={MESSAGE_MAX}
                       disabled={submitting}
-                      placeholder="Describe the problem in your own words"
+                      placeholder="Write what a learner might say, in your own words"
                       aria-invalid={errors.length > 0}
                       aria-describedby={errors.length > 0 ? errorId : undefined}
                       className="app-control w-full font-normal leading-6"
@@ -367,6 +446,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
                 aria-describedby={attemptNoteId}
                 disabled={submitting}
                 onClick={() => {
+                  bumpRevision()
                   setAttachAttempt((value) => !value)
                   setBuilt(null)
                   setCopyState('idle')
@@ -385,7 +465,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
                 <span>Attach the exercise&apos;s sample attempt</span>
               </button>
               <p id={attemptNoteId} className="text-xs text-ink-muted">
-                Optional: sends the exercise&apos;s fixture attempt on turn 1 if the export includes one.
+                Optional: attaches the exercise&apos;s sample attempt on turn 1. The evaluation run is refused if this exercise has no sample attempt.
               </p>
             </div>
 
@@ -397,7 +477,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
               <Button type="submit" disabled={submitting || !exerciseRef}>
                 {submitting ? 'Building…' : 'Build evaluation case'}
               </Button>
-              <Button variant="quiet" type="button" onClick={closeForm} disabled={submitting}>
+              <Button variant="quiet" type="button" onClick={requestClose} disabled={submitting}>
                 Close
               </Button>
             </div>
@@ -419,14 +499,12 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
               <p className="text-xs text-ink-muted">
                 Nothing was saved. Paste this YAML under <code className="font-mono">cases:</code> in <code className="font-mono">pilot_cases.yml</code> and open a pull request.
               </p>
-              <textarea
-                readOnly
-                wrap="off"
-                aria-label="Evaluation case YAML"
-                value={built.yaml}
-                rows={Math.min(16, Math.max(6, built.yaml.split('\n').length + 1))}
-                onFocus={(event) => event.currentTarget.select()}
-                className="w-full overflow-x-auto whitespace-pre rounded-xl border border-line bg-surface-sunken p-3 font-mono text-xs leading-5 text-ink"
+              <CodeBlock
+                code={built.yaml}
+                language="yaml"
+                label="pilot_cases.yml"
+                showCopy={false}
+                className="my-0"
               />
               <p role="status" className="min-h-5 text-sm text-ink-muted" data-eval-case-copy-status="">{copyStatus}</p>
             </div>
