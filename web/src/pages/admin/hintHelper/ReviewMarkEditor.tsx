@@ -24,12 +24,14 @@ export const VERDICT_LABELS: Record<ReviewVerdict, string> = { fine: 'Fine', pro
  * the draft. An unsaved draft is registered with the app's leave guard, so
  * following a link, going back or changing the list's filter asks first.
  */
-export function ReviewMarkEditor({ mark, learnerName, onSaved, onDraftChange, busy = false }: {
+export function ReviewMarkEditor({ mark, learnerName, onSaved, onDraftChange, beforeSave, busy = false }: {
   mark: ReviewMark
   learnerName: string
   onSaved: (mark: ReviewMark) => void
   /** Called when an unsaved draft opens or closes; `cancelled` is true only when discarded in place. */
   onDraftChange?: (open: boolean, cancelled?: boolean) => void
+  /** Optional confirmation before saving a verdict; returning false keeps the draft open. */
+  beforeSave?: (nextVerdict: ReviewVerdict) => Promise<boolean> | boolean
   /** The list is reconciling after this mark's save: the controls wait for it. */
   busy?: boolean
 }) {
@@ -92,6 +94,10 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved, onDraftChange, bu
 
   async function save() {
     if (!draft) return
+    if (beforeSave) {
+      const proceed = await beforeSave(draft)
+      if (!proceed) return
+    }
     setSaving(true)
     setStatus(null)
     const result = await api.markStudyHelperReview(mark.id, { verdict: draft, note: note.trim() || null })

@@ -1,0 +1,8 @@
+# Pilot evaluation cases (spec story 54): synthetic cases written by staff
+# from Problem marks in the weekly review, with no learner text or identity.
+#
+# Each case runs the same number of times as the realistic set and is judged
+# by the same rubric. Paste a generated case directly under `cases:` (indented
+# by two spaces) and open a pull request to add it to the suite. See ../README.md.
+version: 1
+cases:

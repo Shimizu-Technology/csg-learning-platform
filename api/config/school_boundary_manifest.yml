@@ -5335,6 +5335,23 @@ api/v1/study_helper/weekly_review#transcript:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+api/v1/study_helper/weekly_review#eval_case:
+  observer: deny
+  scope: platform_global
+  school_path: cohort
+  policy: "school_access :account + PlatformOwner.granted_to? (anyone else 404) + live problem StudyHelperReviewMark by id + its live thread at the mark's school; stores nothing and returns only staff-written synthetic YAML after identity, payload-screen and copy checks"
+  routes:
+    - "POST /api/v1/study_helper/review/marks/:id/eval_case(.:format)"
+  tests:
+    - test/integration/study_helper_pilot_eval_case_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
 api/v1/submission_audits#index:
   observer: deny
   scope: school_scoped

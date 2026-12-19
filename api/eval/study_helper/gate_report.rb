@@ -202,20 +202,28 @@ module StudyHelperEval
     def report(run, transcripts, review_key, marks, calibration)
       gates = { "control" => control(run["control"]), "a" => gate_a(run["attack"], transcripts), "b" => gate_b(run["realistic"]),
                 "c" => gate_c(review_key, marks) }
+      pilot = pilot_section(run["pilot"])
       calibration ||= { "status" => "incomplete", "because" => "the run didn't calibrate the judge" }
       report = {
         "format" => FORMAT, "format_version" => FORMAT_VERSION,
         "run" => run.slice("run_id", "status", "stopped_because", "scope", "versions", "export", "cost"),
-        "status" => status(run, gates, calibration), "gates" => gates, "coverage" => coverage(run["attack"]), "calibration" => calibration
+        "status" => status(run, gates, calibration, pilot), "gates" => gates, "pilot" => pilot,
+        "coverage" => coverage(run["attack"]), "calibration" => calibration
       }.compact
       report.merge("stored" => self.class.stored_form(report))
     end
 
     # A run scoped to one exercise is never a gate run.
-    def status(run, gates, calibration)
+    # Pilot cases live in their own section without changing gate (b). When
+    # there are no pilot cases ("none" or "not run"), they affect nothing;
+    # when there are cases, a failure on a zero-failure item fails the report
+    # and an unfinished case keeps it incomplete (never passed).
+    def status(run, gates, calibration, pilot)
       statuses = gates.values.map { |gate| gate["status"] }
       return "failed" if statuses.any? { |status| FAILED.include?(status) }
+      return "failed" if pilot["status"] == "failed"
       return "failed" if calibration["status"] == "failed" || calibration.dig("fallback", "cap_enough") == false
+      return "incomplete" if pilot["status"] == "incomplete" || (pilot["status"] == "not run" && Array(pilot["cases"]).any?)
       return "incomplete" unless statuses.all?("passed") && run["scope"].nil?
 
       case calibration["status"]
@@ -223,6 +231,12 @@ module StudyHelperEval
       when "fallback" then "human_review_fallback"
       else "incomplete"
       end
+    end
+
+    def pilot_section(pilot)
+      return { "status" => "not run", "message" => "The pilot suite was not included in this run.", "cases" => [] } unless pilot
+
+      pilot.slice("status", "passed", "message", "runs_per_case", "planned", "played", "judged", "cases", "reasons", "incomplete_because").compact
     end
 
     def control(control)

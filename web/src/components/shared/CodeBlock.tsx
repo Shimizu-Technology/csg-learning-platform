@@ -9,6 +9,7 @@ const LANGUAGE_LABELS: Record<string, string> = {
   css: 'CSS', html: 'HTML', xml: 'XML', erb: 'ERB', js: 'JavaScript', javascript: 'JavaScript', jsx: 'JSX',
   json: 'JSON', py: 'Python', python: 'Python', rb: 'Ruby', ruby: 'Ruby', sql: 'SQL',
   ts: 'TypeScript', typescript: 'TypeScript', tsx: 'TSX', md: 'Markdown', markdown: 'Markdown', text: 'Text', plaintext: 'Text',
+  yaml: 'YAML', yml: 'YAML',
 }
 
 const ALIASES: Record<string, string> = { js: 'javascript', ts: 'typescript', py: 'python', rb: 'ruby' }
@@ -98,6 +99,7 @@ export function CodeBlock({
   size = 'default',
   lineNumbers = false,
   label,
+  showCopy = true,
   className = '',
 }: {
   code: string
@@ -110,6 +112,8 @@ export function CodeBlock({
   lineNumbers?: boolean
   /** Header text instead of the language name, such as a filename. */
   label?: string
+  /** Show the built-in Copy button. Pass false when the caller provides its own copy action. */
+  showCopy?: boolean
   className?: string
 }) {
   const text = useMemo(() => trimBlankLines(code), [code])
@@ -151,7 +155,7 @@ export function CodeBlock({
       {!headerless && (
         <div className="flex h-9 items-center gap-2 border-b border-code-line bg-code-header pl-3 pr-1.5">
           <span className="min-w-0 flex-1 truncate font-sans text-xs font-semibold text-ink-muted">{title}</span>
-          <CopyCodeButton code={text} language={name} surface={surface} beside={false} />
+          {showCopy && <CopyCodeButton code={text} language={name} surface={surface} beside={false} />}
         </div>
       )}
       {lineNumbers ? (
@@ -177,7 +181,7 @@ export function CodeBlock({
         </pre>
       )}
       {/* A one-line snippet keeps Copy beside the code, so it never covers text that scrolls. */}
-      {headerless && <CopyCodeButton code={text} language={name} surface={surface} beside />}
+      {headerless && showCopy && <CopyCodeButton code={text} language={name} surface={surface} beside />}
     </div>
   )
 }

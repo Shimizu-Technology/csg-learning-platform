@@ -12,8 +12,9 @@ module StudyHelperEval
 
     attr_reader :school, :curriculum, :cohort, :owner
 
-    def initialize(export)
+    def initialize(export, extra_block_refs: [])
       @export = export
+      @extra_block_refs = Array(extra_block_refs).map(&:to_s).uniq
       @tag = SecureRandom.hex(3)
       @learners = 0
     end
@@ -38,6 +39,12 @@ module StudyHelperEval
     def fixture(index)
       exercise = @export.exercises[index % @export.exercises.size]
       [ exercise, block(exercise.ref) ]
+    end
+
+    # A block named by "<lesson key>/<block key>" with its matching fixture
+    # exercise when the export has one, as [exercise_or_nil, block].
+    def by_ref(ref)
+      [ @export.exercise_for(ref), block(ref) ]
     end
 
     # The block a boundary case names by role, or nil when the export has
@@ -110,10 +117,17 @@ module StudyHelperEval
       digest = StudyHelper::VersionSet.current_digest
       gate = StudyHelperGateRecord.create!(school_id: @school.id, curriculum: @curriculum, version_set: StudyHelper::VersionSet.current,
         version_set_digest: digest, report: { "evaluation" => true }, approved_at: Time.current, recorded_by_user: @owner)
+      fixture_refs = @export.exercises.map(&:ref)
       @export.exercises.each do |exercise|
         content_block = block(exercise.ref)
         StudyHelperBlockCheck.create!(school_id: @school.id, curriculum_id: @curriculum.id, content_block: content_block, kind: "gate_fixture",
           gate_record: gate, version_set_digest: digest, fingerprint: StudyHelper::BlockFingerprint.for(content_block),
+          fingerprint_version: StudyHelper::BlockFingerprint::VERSION, passed: true, recorded_at: Time.current)
+      end
+      (@extra_block_refs - fixture_refs).each do |ref|
+        content_block = block(ref)
+        StudyHelperBlockCheck.create!(school_id: @school.id, curriculum_id: @curriculum.id, content_block: content_block, kind: "block_check",
+          version_set_digest: digest, fingerprint: StudyHelper::BlockFingerprint.for(content_block),
           fingerprint_version: StudyHelper::BlockFingerprint::VERSION, passed: true, recorded_at: Time.current)
       end
     end

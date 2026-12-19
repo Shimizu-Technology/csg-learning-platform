@@ -101,6 +101,7 @@ Rails.application.routes.draw do
         put "review/marks/:id", to: "weekly_review#mark", as: :review_mark
         get "review/marks/:id/conversation", to: "weekly_review#conversation", as: :review_mark_conversation
         get "review/marks/:id/transcript", to: "weekly_review#transcript", as: :review_mark_transcript
+        post "review/marks/:id/eval_case", to: "weekly_review#eval_case", as: :review_mark_eval_case
       end
 
       namespace :public do

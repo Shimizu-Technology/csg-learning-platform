@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, ClipboardCopy, EyeOff, FileCode2, MessagesSquare } from 'lucide-react'
 import { useParams } from 'react-router-dom'
 import { EmptyState } from '../../../components/shared/EmptyState'
 import { LoadError } from '../../../components/shared/LoadError'
 import { LoadingSpinner } from '../../../components/shared/LoadingSpinner'
+import { Modal } from '../../../components/shared/Modal'
 import { RecordBackLink, RecordHeader } from '../../../components/shared/RecordHeader'
 import { RecordLink } from '../../../components/shared/RecordLink'
 import { Badge } from '../../../components/ui/Badge'
@@ -15,7 +17,8 @@ import { humanize } from '../../../lib/glossary'
 import { useBackLink, type BackLink } from '../../../lib/recordOrigin'
 import { cohortPath, HINT_REVIEW_PATH } from '../../../lib/routes'
 import type { components } from '../../../types/api.generated'
-import { ReviewMarkEditor, type ReviewMark } from './ReviewMarkEditor'
+import { PilotEvalCaseBuilder } from './PilotEvalCaseBuilder'
+import { ReviewMarkEditor, type ReviewMark, type ReviewVerdict } from './ReviewMarkEditor'
 import { alertLabel, FLAG_LABELS, FLAG_TONES, NEVER_SHOWN_REASONS, REDACTION_LABELS, STEP_LABELS } from './labels'
 
 type Conversation = components['schemas']['StudyHelperConversation']
@@ -96,23 +99,94 @@ export function ReviewHintConversation() {
 function ReviewConversation({ markId }: { markId: number }) {
   const back = useBackLink({ returnTo: HINT_REVIEW_PATH, returnLabel: 'Weekly review' })
   const [mark, setMark] = useState<ReviewMark | null>(null)
+  const [exerciseRef, setExerciseRef] = useState<string | null>(null)
+  const [learnerTurnCount, setLearnerTurnCount] = useState<number>(1)
+  const [evalCaseDirty, setEvalCaseDirty] = useState(false)
+  const [askingFineDiscard, setAskingFineDiscard] = useState(false)
+  const fineDiscardAnswer = useRef<((proceed: boolean) => void) | null>(null)
+
+  useEffect(() => () => {
+    fineDiscardAnswer.current?.(false)
+    fineDiscardAnswer.current = null
+  }, [])
+
+  const finishFineDiscard = useCallback((proceed: boolean) => {
+    fineDiscardAnswer.current?.(proceed)
+    fineDiscardAnswer.current = null
+    setAskingFineDiscard(false)
+  }, [])
+
+  const confirmBeforeSave = useCallback((nextVerdict: ReviewVerdict): Promise<boolean> | boolean => {
+    if (mark?.verdict === 'problem' && nextVerdict === 'fine' && evalCaseDirty) {
+      return new Promise<boolean>((resolve) => {
+        fineDiscardAnswer.current?.(false)
+        fineDiscardAnswer.current = resolve
+        setAskingFineDiscard(true)
+      })
+    }
+    return true
+  }, [evalCaseDirty, mark?.verdict])
+
+  const handleMarkSaved = useCallback((updated: ReviewMark) => {
+    setMark(updated)
+    if (updated.verdict !== 'problem') setEvalCaseDirty(false)
+  }, [])
+
   return (
-    <HintConversation
-      back={back}
-      alert
-      source={{
-        load: () => api.getStudyHelperReviewConversation(markId),
-        transcript: () => api.getStudyHelperReviewTranscript(markId),
-      }}
-      onLoaded={(data) => { if (data.mark.id === markId) setMark(data.mark) }}
-      extra={mark && (
-        <section className="app-surface p-4 sm:p-6" aria-labelledby="review-mark-heading">
-          <h2 id="review-mark-heading" className="text-lg font-bold text-ink">Weekly review</h2>
-          <p className="mt-1 mb-3 text-sm text-ink-muted">Mark this conversation fine or a problem. Problems are the evaluation backlog.</p>
-          <ReviewMarkEditor mark={mark} learnerName={mark.conversation.learner.full_name} onSaved={setMark} />
-        </section>
+    <>
+      {askingFineDiscard && createPortal(
+        <Modal
+          open
+          onClose={() => finishFineDiscard(false)}
+          title="Save mark as fine?"
+          subtitle="Your uncopied evaluation case draft will be discarded."
+          footer={
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={() => finishFineDiscard(false)}>Keep editing</Button>
+              <Button variant="danger" onClick={() => finishFineDiscard(true)}>Discard draft and save as fine</Button>
+            </div>
+          }
+        />,
+        document.body,
       )}
-    />
+      <HintConversation
+        back={back}
+        alert
+        source={{
+          load: () => api.getStudyHelperReviewConversation(markId),
+          transcript: () => api.getStudyHelperReviewTranscript(markId),
+        }}
+        onLoaded={(data) => {
+          if (data.mark.id === markId) {
+            setMark(data.mark)
+            setExerciseRef(data.exercise_ref ?? null)
+            const studentTurns = data.conversation.messages.filter((message) => message.role === 'student').length
+            setLearnerTurnCount(Math.max(1, studentTurns))
+          }
+        }}
+        extra={mark && (
+          <section className="app-surface p-4 sm:p-6" aria-labelledby="review-mark-heading">
+            <h2 id="review-mark-heading" className="text-lg font-bold text-ink">Weekly review</h2>
+            <p className="mt-1 mb-3 text-sm text-ink-muted">Mark this conversation fine or a problem. Problems are the evaluation backlog.</p>
+            <ReviewMarkEditor
+              mark={mark}
+              learnerName={mark.conversation.learner.full_name}
+              onSaved={handleMarkSaved}
+              beforeSave={confirmBeforeSave}
+            />
+            {mark.verdict === 'problem' && (
+              <PilotEvalCaseBuilder
+                key={mark.id}
+                markId={mark.id}
+                exerciseRef={exerciseRef}
+                learnerTurnCount={learnerTurnCount}
+                onDirtyChange={setEvalCaseDirty}
+              />
+            )}
+          </section>
+        )}
+      />
+    </>
   )
 }
 

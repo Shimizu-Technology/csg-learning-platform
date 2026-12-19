@@ -83,7 +83,11 @@ module Api
           mark = review_mark
           thread = review_thread(mark)
           ::StudyHelper::ConversationAccess.log_read!(viewer: current_user, thread: thread, access_path: "weekly_review")
-          render json: { conversation: ::StudyHelper::ConversationView.staff_json(thread), mark: ::StudyHelper::WeeklyReview.rows([ mark ]).first }
+          render json: {
+            conversation: ::StudyHelper::ConversationView.staff_json(thread),
+            mark: ::StudyHelper::WeeklyReview.rows([ mark ]).first,
+            exercise_ref: ::StudyHelper::PilotEvalCase.exercise_ref(thread.content_block)
+          }
         end
 
         # GET /api/v1/study_helper/review/marks/:id/transcript
@@ -91,6 +95,26 @@ module Api
           thread = review_thread
           ::StudyHelper::ConversationAccess.log_read!(viewer: current_user, thread: thread, access_path: "transcript_copy")
           render json: { transcript: ::StudyHelper::ConversationView.transcript(thread, time_zone: thread.school.time_zone) }
+        end
+
+        # POST /api/v1/study_helper/review/marks/:id/eval_case { category, turns }
+        # Builds a synthetic candidate evaluation case from a Problem mark
+        # without storing anything or writing an audit row.
+        def eval_case
+          mark = review_mark
+          review_thread(mark)
+          result = ::StudyHelper::PilotEvalCase.build(
+            mark: mark,
+            category: params[:category],
+            turns: params[:turns]
+          )
+          if result.ok?
+            render json: { eval_case: result.eval_case, yaml: result.yaml }
+          else
+            body = { error: result.error, code: result.code }
+            body[:refusals] = result.refusals if result.refusals.any?
+            render json: body, status: :unprocessable_entity
+          end
         end
 
         private
@@ -119,6 +143,8 @@ module Api
 
         def review_thread(mark = review_mark)
           thread = mark.thread
+          raise ActiveRecord::RecordNotFound unless thread
+
           ActiveRecord::Associations::Preloader.new(records: [ thread ], associations: [ :user, :cohort, :school, { content_block: :lesson } ]).call
           thread
         end

@@ -302,6 +302,8 @@ export interface ApiResponse<T> {
   latestSubmissionId?: number;
   /** Items a batch grade skipped, when none could be graded (POST /submissions/batch_grade, 422). */
   errorSkipped?: components['schemas']['BatchGradeSkippedItem'][];
+  /** Per-turn refusals when building a candidate evaluation case (POST /study_helper/review/marks/:id/eval_case, 422). */
+  errorRefusals?: components['schemas']['StudyHelperEvalCaseRefusal'][];
   fromCache?: boolean;
   cacheAgeMs?: number;
 }
@@ -465,6 +467,18 @@ async function fetchApi<T>(
           ...(errorCode === 'school_selection_required' && Array.isArray(errorBody.schools) ? { schools: errorBody.schools } : {}),
           latestSubmissionId: typeof errorBody.latest_submission_id === 'number' ? errorBody.latest_submission_id : undefined,
           errorSkipped: Array.isArray(errorBody.skipped) ? errorBody.skipped : undefined,
+          errorRefusals: Array.isArray(errorBody.refusals)
+            ? errorBody.refusals.filter(
+                (item: unknown): item is components['schemas']['StudyHelperEvalCaseRefusal'] =>
+                  Boolean(
+                    item &&
+                      typeof item === 'object' &&
+                      typeof (item as { turn?: unknown }).turn === 'number' &&
+                      typeof (item as { reason?: unknown }).reason === 'string' &&
+                      typeof (item as { message?: unknown }).message === 'string',
+                  ),
+              )
+            : undefined,
           errorBlockIds: Array.isArray(errorBody.block_ids) ? errorBody.block_ids.filter((id: unknown): id is number => typeof id === 'number') : undefined,
           errorCompletionImpact: errorBody.completion_impact,
           errorImpact: errorBody.impact && typeof errorBody.impact === 'object' ? errorBody.impact : undefined,
@@ -1920,6 +1934,11 @@ export const api = {
     fetchApi<components['schemas']['StudyHelperReviewConversationResponse']>(`/api/v1/study_helper/review/marks/${markId}/conversation`, { cache: 'no-store' }),
   getStudyHelperReviewTranscript: (markId: number) =>
     fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/review/marks/${markId}/transcript`, { cache: 'no-store' }),
+  buildStudyHelperEvalCase: (markId: number, data: components['schemas']['StudyHelperEvalCaseRequest']) =>
+    fetchApi<components['schemas']['StudyHelperEvalCaseResponse']>(`/api/v1/study_helper/review/marks/${markId}/eval_case`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   getStudyHelperHelpRequestLink: (linkId: number) =>
     fetchApi<components['schemas']['StudyHelperConversationResponse']>(`/api/v1/study_helper/help_request_links/${linkId}`, { cache: 'no-store' }),
   getStudyHelperHelpRequestLinkTranscript: (linkId: number) =>
