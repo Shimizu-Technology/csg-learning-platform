@@ -18,7 +18,7 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
   setup do
     @original_env = ENV.to_h.slice(*ENV_KEYS)
     CsgSchoolBootstrap.new(apply: true).run unless School.csg
-    @school = School.create!(slug: "sh-pilot-#{SecureRandom.hex(3)}", name: "Coral Reef Academy", short_name: "CRA", time_zone: "Pacific/Guam")
+    @school = School.create!(slug: "sh-pilot-#{SecureRandom.hex(3)}", name: "Coral Reef Academy", short_name: "CRA", time_zone: "UTC")
     @far_school = School.create!(slug: "sh-pilot-b-#{SecureRandom.hex(3)}", name: "Lagoon School", time_zone: "Asia/Tokyo")
     ENV["ACTIVE_SCHOOL_SLUGS"] = "#{@school.slug},#{@far_school.slug}"
 

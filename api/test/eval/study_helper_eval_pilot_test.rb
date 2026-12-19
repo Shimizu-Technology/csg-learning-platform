@@ -276,7 +276,7 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
 
   test "round trip: YAML produced by PilotEvalCase loads in a temp suite dir and plays in the runner" do
     CsgSchoolBootstrap.new(apply: true).run unless School.csg
-    school = School.create!(slug: "sh-rt-#{SecureRandom.hex(3)}", name: "Roundtrip School", time_zone: "Pacific/Guam")
+    school = School.create!(slug: "sh-rt-#{SecureRandom.hex(3)}", name: "Roundtrip School", time_zone: "UTC")
     curriculum = Curriculum.create!(name: "RT Course", description: "Test", school_id: school.id)
     mod = CurriculumModule.create!(curriculum: curriculum, name: "M1", module_type: :live_class, position: 0, total_days: 5, day_offset: 0)
     lesson = Lesson.create!(curriculum_module: mod, title: "Add up a list", lesson_type: :exercise, position: 0, release_day: 0, published: true)
