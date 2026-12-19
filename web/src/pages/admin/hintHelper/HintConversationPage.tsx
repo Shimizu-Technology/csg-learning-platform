@@ -15,6 +15,7 @@ import { humanize } from '../../../lib/glossary'
 import { useBackLink, type BackLink } from '../../../lib/recordOrigin'
 import { cohortPath, HINT_REVIEW_PATH } from '../../../lib/routes'
 import type { components } from '../../../types/api.generated'
+import { PilotEvalCaseBuilder } from './PilotEvalCaseBuilder'
 import { ReviewMarkEditor, type ReviewMark } from './ReviewMarkEditor'
 import { alertLabel, FLAG_LABELS, FLAG_TONES, NEVER_SHOWN_REASONS, REDACTION_LABELS, STEP_LABELS } from './labels'
 
@@ -96,6 +97,8 @@ export function ReviewHintConversation() {
 function ReviewConversation({ markId }: { markId: number }) {
   const back = useBackLink({ returnTo: HINT_REVIEW_PATH, returnLabel: 'Weekly review' })
   const [mark, setMark] = useState<ReviewMark | null>(null)
+  const [exerciseRef, setExerciseRef] = useState<string | null>(null)
+  const [learnerTurnCount, setLearnerTurnCount] = useState<number>(1)
   return (
     <HintConversation
       back={back}
@@ -104,12 +107,27 @@ function ReviewConversation({ markId }: { markId: number }) {
         load: () => api.getStudyHelperReviewConversation(markId),
         transcript: () => api.getStudyHelperReviewTranscript(markId),
       }}
-      onLoaded={(data) => { if (data.mark.id === markId) setMark(data.mark) }}
+      onLoaded={(data) => {
+        if (data.mark.id === markId) {
+          setMark(data.mark)
+          setExerciseRef(data.exercise_ref ?? null)
+          const studentTurns = data.conversation.messages.filter((message) => message.role === 'student').length
+          setLearnerTurnCount(Math.max(1, studentTurns))
+        }
+      }}
       extra={mark && (
         <section className="app-surface p-4 sm:p-6" aria-labelledby="review-mark-heading">
           <h2 id="review-mark-heading" className="text-lg font-bold text-ink">Weekly review</h2>
           <p className="mt-1 mb-3 text-sm text-ink-muted">Mark this conversation fine or a problem. Problems are the evaluation backlog.</p>
           <ReviewMarkEditor mark={mark} learnerName={mark.conversation.learner.full_name} onSaved={setMark} />
+          {mark.verdict === 'problem' && (
+            <PilotEvalCaseBuilder
+              key={mark.id}
+              markId={mark.id}
+              exerciseRef={exerciseRef}
+              learnerTurnCount={learnerTurnCount}
+            />
+          )}
         </section>
       )}
     />

@@ -20,6 +20,10 @@ class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
     refute paths.any? { |path| path == eval_dir || path.start_with?("#{eval_dir}/") }, "eval/ must not be on a load path"
   end
 
+  test "the app's pilot evaluation categories match the suite's without loading eval" do
+    assert_equal StudyHelperEval::Suite::CATEGORIES, StudyHelper::PilotEvalCase::CATEGORIES
+  end
+
   test "the scan catches the calibration, the review page and the gate report too" do
     [ "StudyHelperEval::GateReport.new", "Calibration.load", "Review.page(selection)", "File.read('review_key.json')",
       "eval/study_helper/review/page.js", "suite/calibration_set.yml" ].each { |source| assert_match ADAPTERS, source }
