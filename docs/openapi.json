@@ -9122,6 +9122,27 @@
         }
       }
     },
+    "/api/v1/study_helper/review/usage": {
+      "get": {
+        "summary": "Hint helper monthly spend and daily message counts",
+        "description": "For the platform owner only, at every school without a membership there: current school-local billing month spend (settled, held, committed, remaining, budget_reached) against the study_helper budget and learner-sent messages per day over the last 14 school-local days (today included, test cohorts included, helper replies excluded). Turns with no model reply store no message, so messages refused at a limit, blocked by the screen, or lost to a provider failure aren't counted. Covers every school with a study_helper budget, spend this month, or learner messages in the 14-day window. Read-only; returns no learner identity or message text. Anyone else gets 404 (403 for observers).",
+        "responses": {
+          "200": {
+            "description": "Per-school monthly spend and 14-day message counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperReviewUsageResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the platform owner"
+          }
+        }
+      }
+    },
     "/api/v1/study_helper/review/sample": {
       "post": {
         "summary": "Sample conversations for this week's review",
@@ -42670,6 +42691,153 @@
         },
         "required": [
           "review"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewUsageDay": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "School-local calendar date."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Learner-sent messages saved on turns the helper answered or recorded for staff on that school-local day (test cohorts included; turns with no model reply store no message)."
+          }
+        },
+        "required": [
+          "date",
+          "count"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewUsageSchool": {
+        "type": "object",
+        "description": "Current-month hint helper spend and 14-day learner message counts for one school.",
+        "properties": {
+          "school": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "billing_month": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+            "description": "School-local YYYY-MM billing month."
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "School IANA time zone."
+          },
+          "reset_date": {
+            "type": "string",
+            "format": "date",
+            "description": "First day of the school's next billing month."
+          },
+          "reset_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp of the next billing month reset in the school's time zone."
+          },
+          "monthly_limit_microdollars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Monthly study_helper budget cap in microdollars, or null when no budget is set."
+          },
+          "warning_threshold_bps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Budget warning threshold in basis points (e.g. 8000 for 80%), or null when no budget is set."
+          },
+          "settled_microdollars": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "held_microdollars": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "committed_microdollars": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Settled plus held spend in microdollars."
+          },
+          "remaining_microdollars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Remaining monthly budget in microdollars, or null when no budget is set."
+          },
+          "budget_reached": {
+            "type": "boolean",
+            "description": "Whether the school's month has no room left for a whole hint helper turn envelope (same rule as StudyHelper::Limits.budget_reached?; false when no budget is set or pricing is unavailable)."
+          },
+          "dispatch_paused": {
+            "type": "boolean"
+          },
+          "messages_per_day": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperReviewUsageDay"
+            },
+            "minItems": 14,
+            "maxItems": 14,
+            "description": "Learner-sent messages saved on turns the helper answered or recorded for staff over the last 14 school-local days, oldest first, today included, with zeros for empty days (turns with no model reply store no message)."
+          }
+        },
+        "required": [
+          "school",
+          "billing_month",
+          "time_zone",
+          "reset_date",
+          "reset_at",
+          "monthly_limit_microdollars",
+          "warning_threshold_bps",
+          "settled_microdollars",
+          "held_microdollars",
+          "committed_microdollars",
+          "remaining_microdollars",
+          "budget_reached",
+          "dispatch_paused",
+          "messages_per_day"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewUsageResponse": {
+        "type": "object",
+        "properties": {
+          "schools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperReviewUsageSchool"
+            }
+          }
+        },
+        "required": [
+          "schools"
         ],
         "additionalProperties": false
       },

@@ -6,10 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { withLeaveGuard } from '../../../test/TestRouter'
 import { WeeklyReview } from './WeeklyReview'
 
-const mocks = vi.hoisted(() => ({ review: vi.fn(), sample: vi.fn(), problems: vi.fn(), mark: vi.fn() }))
+const mocks = vi.hoisted(() => ({ review: vi.fn(), usage: vi.fn(), sample: vi.fn(), problems: vi.fn(), mark: vi.fn() }))
 vi.mock('../../../lib/api', () => ({
   api: {
     getStudyHelperReview: mocks.review,
+    getStudyHelperReviewUsage: mocks.usage,
     sampleStudyHelperReview: mocks.sample,
     getStudyHelperReviewProblems: mocks.problems,
     markStudyHelperReview: mocks.mark,
@@ -40,6 +41,7 @@ function Where() {
 
 beforeEach(() => {
   Object.values(mocks).forEach((mock) => mock.mockReset())
+  mocks.usage.mockResolvedValue({ data: { schools: [] }, error: null, status: 200 })
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -571,4 +573,70 @@ it('protects a draft opened while Retry is already in flight if the response wou
   await act(async () => button('Cancel', row)!.click())
   expect(host.querySelector('[data-review-mark="3"]')).toBeNull()
   expect(host.querySelector('[data-sample-status]')!.textContent).toBe('')
+})
+
+it('keeps the weekly review usable while monthly usage is loading or errored, and retries independently', async () => {
+  mocks.review.mockResolvedValue(review())
+  let finishUsage: (value: unknown) => void = () => {}
+  mocks.usage.mockReturnValueOnce(new Promise((resolve) => { finishUsage = resolve }))
+
+  await render()
+  expect(host.textContent).toContain("This week's sample")
+  expect(host.textContent).toContain('Learner 1')
+  expect(host.textContent).toContain("Loading this month's hint helper usage")
+
+  await act(async () => finishUsage({ data: null, error: 'Usage failed', status: 500 }))
+  expect(host.textContent).toContain('Usage failed')
+  expect(host.textContent).toContain('Learner 1')
+
+  mocks.usage.mockResolvedValueOnce({
+    data: {
+      schools: [{
+        school: { id: 1, name: 'Review School' },
+        billing_month: '2026-12',
+        time_zone: 'America/Chicago',
+        reset_date: '2027-01-01',
+        reset_at: '2027-01-01T00:00:00-06:00',
+        monthly_limit_microdollars: 25_000_000,
+        warning_threshold_bps: 8000,
+        settled_microdollars: 4_000_000,
+        held_microdollars: 500_000,
+        committed_microdollars: 4_500_000,
+        remaining_microdollars: 20_500_000,
+        budget_reached: false,
+        dispatch_paused: false,
+        messages_per_day: Array.from({ length: 14 }, (_, idx) => ({
+          date: `2026-12-${String(7 + idx).padStart(2, '0')}`,
+          count: idx === 13 ? 3 : 0,
+        })),
+      }],
+    },
+    error: null,
+    status: 200,
+  })
+  await act(async () => button('Try again')!.click())
+  expect(host.textContent).toContain('$4.50 of $25.00 (18%)')
+  expect(host.textContent).toContain('3 messages')
+})
+
+it('shows the normal usage error state with Retry if the review loads but usage returns 404', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.usage.mockResolvedValueOnce({ data: null, error: 'Not found', status: 404 })
+  await render()
+  expect(host.textContent).toContain("This week's sample")
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Not found')
+  expect(button('Try again')).toBeDefined()
+
+  mocks.usage.mockResolvedValueOnce({ data: { schools: [] }, error: null, status: 200 })
+  await act(async () => button('Try again')!.click())
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(host.textContent).toContain('No hint helper budgets, spend, or learner messages yet this month.')
+})
+
+it('does not show the usage section when the weekly review is unavailable to non-owners', async () => {
+  mocks.review.mockResolvedValue({ data: null, error: 'Not found', status: 404 })
+  mocks.usage.mockResolvedValue({ data: null, error: 'Not found', status: 404 })
+  await render()
+  expect(host.textContent).toContain('Weekly review unavailable')
+  expect(host.textContent).not.toContain('This month')
 })

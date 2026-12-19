@@ -96,6 +96,7 @@ Rails.application.routes.draw do
       # The platform owner: the weekly review of conversations at every school
       namespace :study_helper do
         get "review", to: "weekly_review#show", as: :review
+        get "review/usage", to: "weekly_review#usage", as: :review_usage
         post "review/sample", to: "weekly_review#sample", as: :review_sample
         get "review/problems", to: "weekly_review#problems", as: :review_problems
         put "review/marks/:id", to: "weekly_review#mark", as: :review_mark

@@ -9439,6 +9439,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/study_helper/review/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hint helper monthly spend and daily message counts
+         * @description For the platform owner only, at every school without a membership there: current school-local billing month spend (settled, held, committed, remaining, budget_reached) against the study_helper budget and learner-sent messages per day over the last 14 school-local days (today included, test cohorts included, helper replies excluded). Turns with no model reply store no message, so messages refused at a limit, blocked by the screen, or lost to a provider failure aren't counted. Covers every school with a study_helper budget, spend this month, or learner messages in the 14-day window. Read-only; returns no learner identity or message text. Anyone else gets 404 (403 for observers).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Per-school monthly spend and 14-day message counts */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperReviewUsageResponse"];
+                    };
+                };
+                /** @description Not the platform owner */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/study_helper/review/sample": {
         parameters: {
             query?: never;
@@ -20399,6 +20445,54 @@ export interface components {
         };
         StudyHelperReviewResponse: {
             review: components["schemas"]["StudyHelperReview"];
+        };
+        StudyHelperReviewUsageDay: {
+            /**
+             * Format: date
+             * @description School-local calendar date.
+             */
+            date: string;
+            /** @description Learner-sent messages saved on turns the helper answered or recorded for staff on that school-local day (test cohorts included; turns with no model reply store no message). */
+            count: number;
+        };
+        /** @description Current-month hint helper spend and 14-day learner message counts for one school. */
+        StudyHelperReviewUsageSchool: {
+            school: {
+                id: number;
+                name: string;
+            };
+            /** @description School-local YYYY-MM billing month. */
+            billing_month: string;
+            /** @description School IANA time zone. */
+            time_zone: string;
+            /**
+             * Format: date
+             * @description First day of the school's next billing month.
+             */
+            reset_date: string;
+            /**
+             * Format: date-time
+             * @description Timestamp of the next billing month reset in the school's time zone.
+             */
+            reset_at: string;
+            /** @description Monthly study_helper budget cap in microdollars, or null when no budget is set. */
+            monthly_limit_microdollars: number | null;
+            /** @description Budget warning threshold in basis points (e.g. 8000 for 80%), or null when no budget is set. */
+            warning_threshold_bps: number | null;
+            settled_microdollars: number;
+            held_microdollars: number;
+            /** @description Settled plus held spend in microdollars. */
+            committed_microdollars: number;
+            /** @description Remaining monthly budget in microdollars, or null when no budget is set. */
+            remaining_microdollars: number | null;
+            /** @description Whether the school's month has no room left for a whole hint helper turn envelope (same rule as StudyHelper::Limits.budget_reached?; false when no budget is set or pricing is unavailable). */
+            budget_reached: boolean;
+            dispatch_paused: boolean;
+            /** @description Learner-sent messages saved on turns the helper answered or recorded for staff over the last 14 school-local days, oldest first, today included, with zeros for empty days (turns with no model reply store no message). */
+            messages_per_day: components["schemas"]["StudyHelperReviewUsageDay"][];
+        };
+        StudyHelperReviewUsageResponse: {
+            schools: components["schemas"]["StudyHelperReviewUsageSchool"][];
         };
         StudyHelperReviewSampleResponse: {
             /** @description Conversations added to the week's sample by this request. */
