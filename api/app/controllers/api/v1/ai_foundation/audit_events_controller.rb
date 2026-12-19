@@ -53,6 +53,15 @@ module Api
         }.freeze
 
         GRADING_CONFIG_UPDATED_EXTRA_KEYS = %w[action before after].freeze
+        STUDY_HELPER_OWNER_ONLY_META_KEYS = %w[
+          warning_threshold_bps
+          before_warning_threshold_bps
+          after_warning_threshold_bps
+          ledger_held_before
+          ledger_held_after
+          ledger_settled_before
+          ledger_settled_after
+        ].freeze
 
         self.school_access = :required
 
@@ -97,7 +106,15 @@ module Api
               payload_meta["action"] == "grading_exercise_config_updated"
             allowed_keys = allowed_keys + GRADING_CONFIG_UPDATED_EXTRA_KEYS
           end
-          payload_meta.slice(*allowed_keys)
+          sanitized = payload_meta.slice(*allowed_keys)
+          if row.feature_key == "study_helper" && !PlatformOwner.granted_to?(current_user)
+            sanitized = sanitized.reject { |key, _| study_helper_money_meta_key?(key) }
+          end
+          sanitized
+        end
+
+        def study_helper_money_meta_key?(key)
+          key.end_with?("_microdollars") || STUDY_HELPER_OWNER_ONLY_META_KEYS.include?(key)
         end
 
         def audit_event_json(row)

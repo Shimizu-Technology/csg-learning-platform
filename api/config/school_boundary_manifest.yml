@@ -142,21 +142,23 @@ api/v1/ai_foundation/audit_events#index:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + current_school_context.scope(AiAuditEvent) minimized metadata"
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + current_school_context.scope(AiAuditEvent) minimized metadata (drops study_helper money/threshold keys for non-owners)"
   routes:
     - "GET /api/v1/ai_foundation/audit_events(.:format)"
   tests:
     - test/integration/ai_foundation_api_test.rb
+    - test/integration/study_helper_owner_usage_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/ai_foundation/budgets#index:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + current_school_context.scope(AiFeatureBudget)"
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + current_school_context.scope(AiFeatureBudget) (omits study_helper for non-owners)"
   routes:
     - "GET /api/v1/ai_foundation/budgets(.:format)"
   tests:
     - test/integration/ai_foundation_api_test.rb
+    - test/integration/study_helper_owner_usage_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/ai_foundation/budgets#update:
   observer: deny
@@ -310,11 +312,12 @@ api/v1/ai_foundation/usage_summary#show:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + school-scoped approvals, budgets, ledgers, and ambiguous hold counts"
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + school-scoped approvals, budgets, ledgers, and ambiguous hold counts (omits/refuses study_helper for non-owners)"
   routes:
     - "GET /api/v1/ai_foundation/usage_summary(.:format)"
   tests:
     - test/integration/ai_foundation_api_test.rb
+    - test/integration/study_helper_owner_usage_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/ai_grading/suggestions#create:
   observer: deny
@@ -5242,6 +5245,23 @@ api/v1/study_helper/weekly_review#show:
     - "GET /api/v1/study_helper/review(.:format)"
   tests:
     - test/integration/study_helper_weekly_review_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/study_helper/weekly_review#usage:
+  observer: deny
+  scope: platform_global
+  school_path: cohort
+  policy: "school_access :account + PlatformOwner.granted_to? (anyone else 404) + read-only monthly study_helper spend and 14-day school-local learner message counts across schools with a budget, spend, or messages; no learner identity or message text"
+  routes:
+    - "GET /api/v1/study_helper/review/usage(.:format)"
+  tests:
+    - test/integration/study_helper_owner_usage_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject

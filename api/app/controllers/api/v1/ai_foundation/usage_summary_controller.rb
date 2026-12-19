@@ -12,10 +12,18 @@ module Api
 
         # GET /api/v1/ai_foundation/usage_summary
         def show
+          owner = PlatformOwner.granted_to?(current_user)
           feature_keys = if scalar_param(:feature_key)
-            [ parse_feature_key!(scalar_param(:feature_key)) ]
-          else
+            requested = parse_feature_key!(scalar_param(:feature_key))
+            if requested == "study_helper" && !owner
+              return require_ai_platform_owner!
+            end
+
+            [ requested ]
+          elsif owner
             Ai::Features::KEYS
+          else
+            Ai::Features::KEYS - [ "study_helper" ]
           end
 
           school = current_school

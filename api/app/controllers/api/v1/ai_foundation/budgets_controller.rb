@@ -13,7 +13,9 @@ module Api
 
         # GET /api/v1/ai_foundation/budgets
         def index
-          rows = current_school_context.scope(AiFeatureBudget).order(:feature_key).to_a
+          scope = current_school_context.scope(AiFeatureBudget)
+          scope = scope.where.not(feature_key: "study_helper") unless PlatformOwner.granted_to?(current_user)
+          rows = scope.order(:feature_key).to_a
           render json: { budgets: rows.map { |row| budget_json(row) } }
         end
 

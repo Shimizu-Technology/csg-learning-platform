@@ -1918,6 +1918,8 @@ export const api = {
   // sample changes with each mark, and opening a conversation is a logged read.
   getStudyHelperReview: () =>
     fetchApi<components['schemas']['StudyHelperReviewResponse']>('/api/v1/study_helper/review', { cache: 'no-store' }),
+  getStudyHelperReviewUsage: () =>
+    fetchApi<components['schemas']['StudyHelperReviewUsageResponse']>('/api/v1/study_helper/review/usage', { cache: 'no-store' }),
   sampleStudyHelperReview: () =>
     fetchApi<components['schemas']['StudyHelperReviewSampleResponse']>('/api/v1/study_helper/review/sample', { method: 'POST' }),
   getStudyHelperReviewProblems: (page = 1) =>

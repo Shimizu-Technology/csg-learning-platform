@@ -533,7 +533,18 @@ class AiFoundationApiTest < ActionDispatch::IntegrationTest
       assert_equal 1, grading["ambiguous_hold_count"]
       assert_nil grading["warning_emitted_at"]
 
-      helper = body["features"].find { |f| f["feature_key"] == "study_helper" }
+      assert_nil body["features"].find { |f| f["feature_key"] == "study_helper" }
+
+      get "/api/v1/ai_foundation/usage_summary", headers: @headers, params: { feature_key: "study_helper" }
+      assert_response :forbidden
+      assert_equal "platform_owner_required", response.parsed_body["code"]
+    end
+
+    # Platform owner still sees study_helper in usage_summary.
+    as_user(@owner, school: @csg) do
+      get "/api/v1/ai_foundation/usage_summary", headers: @headers
+      assert_response :success
+      helper = response.parsed_body["features"].find { |f| f["feature_key"] == "study_helper" }
       assert_nil helper["active_approval"]
       assert_nil helper["monthly_limit_microdollars"]
       assert_equal 0, helper["settled_microdollars"]

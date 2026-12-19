@@ -36,6 +36,11 @@ module Api
           render json: { review: review_json }
         end
 
+        # GET /api/v1/study_helper/review/usage
+        def usage
+          render json: { schools: ::StudyHelper::OwnerUsage.schools }
+        end
+
         # POST /api/v1/study_helper/review/sample
         def sample
           added = ::StudyHelper::WeeklyReview.sample!(reviewer: current_user)

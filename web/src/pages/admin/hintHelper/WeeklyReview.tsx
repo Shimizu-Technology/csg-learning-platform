@@ -15,6 +15,7 @@ import { hintReviewConversationPath } from '../../../lib/routes'
 import type { components } from '../../../types/api.generated'
 import { FLAG_LABELS, FLAG_TONES } from './labels'
 import { ReviewMarkEditor, type ReviewMark } from './ReviewMarkEditor'
+import { UsageSummarySection, type UsageSchool } from './UsageSummarySection'
 
 type Review = components['schemas']['StudyHelperReview']
 type Problems = components['schemas']['StudyHelperReviewProblemsResponse']
@@ -36,6 +37,10 @@ export function WeeklyReview() {
   const [problems, setProblems] = useState<Problems | null>(null)
   const [error, setError] = useState<{ message: string; missing: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [usage, setUsage] = useState<UsageSchool[] | null>(null)
+  const [usageLoading, setUsageLoading] = useState(true)
+  const [usageError, setUsageError] = useState<string | null>(null)
+  const [usageAttempt, setUsageAttempt] = useState(0)
   const [sampling, setSampling] = useState(false)
   const [sampleStatus, setSampleStatus] = useState('')
   // The backlog refresh after a save: every saved mark whose editor waits for
@@ -121,6 +126,27 @@ export function WeeklyReview() {
     void load(signal)
     return () => { signal.cancelled = true }
   }, [load, attempt])
+
+  useEffect(() => {
+    let cancelled = false
+    setUsageLoading(true)
+    setUsageError(null)
+    void api.getStudyHelperReviewUsage().then((result) => {
+      if (cancelled) return
+      setUsageLoading(false)
+      if (!result.data) {
+        if (result.status === 404 || result.status === 403) {
+          setUsage(null)
+          setUsageError(null)
+          return
+        }
+        setUsageError(result.error || "Couldn't load this month's hint helper usage.")
+        return
+      }
+      setUsage(result.data.schools)
+    })
+    return () => { cancelled = true }
+  }, [usageAttempt])
 
   function choose(next: { view?: View; page?: number }) {
     const nextView = next.view ?? shown.current.view
@@ -321,6 +347,13 @@ export function WeeklyReview() {
           <Pages page={page} total={problems.total_count} perPage={problems.per_page} onPage={(next) => choose({ page: next })} />
         </section>
       )}
+
+      <UsageSummarySection
+        schools={usage}
+        loading={usageLoading}
+        error={usageError}
+        onRetry={() => setUsageAttempt((value) => value + 1)}
+      />
 
       {!error && review && <WeekCounts weeks={review.weeks} />}
     </div>
