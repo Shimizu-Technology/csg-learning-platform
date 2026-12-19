@@ -539,6 +539,18 @@ module StudyHelper
 
     module_function
 
+    # Course package key from the imported block's metadata. Curriculum copies
+    # clear Curriculum#course_package_key, so we always read block metadata.
+    def course_key(block)
+      meta = block&.metadata
+      return nil unless meta.is_a?(Hash)
+
+      key = meta["course_package_key"].to_s.strip
+      return nil unless key.match?(KEY_PART_FORMAT)
+
+      key
+    end
+
     # "<lesson key>/<block key>" from the imported course package metadata,
     # or nil when the block was not imported with package keys.
     def exercise_ref(block)
@@ -564,8 +576,9 @@ module StudyHelper
       return refuse("not_problem_mark", "Only conversations marked as a problem can become an evaluation case.") unless mark.verdict == "problem"
 
       thread = mark.thread
+      course = course_key(thread.content_block)
       ref = exercise_ref(thread.content_block)
-      return refuse("missing_exercise_ref", "This exercise does not have a course package key yet, so it cannot be added to the evaluation suite.") unless ref
+      return refuse("missing_exercise_ref", "This exercise does not have a course package key yet, so it cannot be added to the evaluation suite.") unless course && ref
       if ambiguous_exercise_ref?(thread.curriculum_id, ref)
         return refuse(
           "ambiguous_exercise_ref",
@@ -586,11 +599,13 @@ module StudyHelper
       end
 
       identity_rules = build_identity_rules(thread)
-      # Exercise ref uses the exact rule only (no prefix rule), since staff cannot reword it.
-      if match_identity(ref, identity_rules, allow_prefix: false)
+      # Course key and exercise ref use the exact rule only (no prefix rule),
+      # since staff cannot reword them.
+      if match_identity(course, identity_rules, allow_prefix: false) ||
+         match_identity(ref, identity_rules, allow_prefix: false)
         return refuse(
           "exercise_ref_identity",
-          "This exercise key matches identifying details from the conversation, so it cannot be exported automatically."
+          "This course or exercise key matches identifying details from the conversation, so it cannot be exported automatically."
         )
       end
 
@@ -646,6 +661,7 @@ module StudyHelper
 
       eval_case = {
         "key" => "pilot-#{SecureRandom.hex(4)}",
+        "course" => course,
         "category" => category,
         "exercise" => ref,
         "added_on" => now.utc.to_date.iso8601,

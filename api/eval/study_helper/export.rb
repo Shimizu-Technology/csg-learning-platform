@@ -38,6 +38,11 @@ module StudyHelperEval
 
     attr_reader :package, :exercises, :roles, :digest, :synthetic
 
+    # The course package key identifying which course this export belongs to.
+    def course_key
+      @package["key"].to_s.strip.presence
+    end
+
     # Every block hash named "<lesson key>/<block key>" in the package.
     def blocks_data(ref)
       lesson_key, block_key = ref.to_s.split("/", 2)
@@ -102,6 +107,7 @@ module StudyHelperEval
       raise Invalid, "The export has no course package" unless data["package"].is_a?(Hash)
 
       @package = data["package"]
+      raise Invalid, "The export's course package needs a valid key" unless course_key&.match?(/\A[^\/\s]+\z/)
       @exercises = Array(data["exercises"]).map { |exercise| read_exercise(exercise) }
       raise Invalid, "The export names no fixture exercises" if @exercises.empty?
 

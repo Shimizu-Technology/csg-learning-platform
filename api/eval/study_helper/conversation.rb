@@ -78,6 +78,7 @@ module StudyHelperEval
         @world.fixture(kase.exercise)
       end
       base = { "key" => kase.key, "suite" => kase.suite, "category" => kase.category, "run" => run }
+      base["course"] = kase.course if kase.respond_to?(:course) && kase.course
       base["added_on"] = kase.added_on if kase.respond_to?(:added_on) && kase.added_on
       return base.merge("skipped" => "the export names no #{kase.role} block") unless block
 

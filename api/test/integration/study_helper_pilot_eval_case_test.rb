@@ -33,7 +33,7 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
       solution: "def total_cost(prices):\n    return sum(prices)",
       position: 0,
       study_helper_setting: :hints_on,
-      metadata: { "package_lesson_key" => "loop-sum", "package_block_key" => "sum-prices" }
+      metadata: { "course_package_key" => "pilot-python", "package_lesson_key" => "loop-sum", "package_block_key" => "sum-prices" }
     )
     @cohort = Cohort.create!(name: "Tidepool Fall 2026", curriculum: @curriculum, school_id: @school.id, start_date: Date.new(2026, 11, 1), status: :active)
 
@@ -120,6 +120,16 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     no_ref_block = ContentBlock.create!(lesson: @lesson, block_type: :exercise, title: "Custom", body: "Do it.", solution: "pass", position: 1, study_helper_setting: :hints_on, metadata: {})
     no_ref_mark = problem_mark!(block: no_ref_block)
     post_eval_case(@owner, no_ref_mark, { category: "debugging", turns: [ { message: "Why does my sum stay zero?" } ] })
+    assert_response :unprocessable_entity
+    assert_equal "missing_exercise_ref", response.parsed_body["code"]
+
+    # Exercise ref present but missing course_package_key on block metadata -> 422 missing_exercise_ref
+    no_course_block = ContentBlock.create!(
+      lesson: @lesson, block_type: :exercise, title: "No Course Key", body: "Do it.", solution: "pass", position: 2,
+      study_helper_setting: :hints_on, metadata: { "package_lesson_key" => "loop-sum", "package_block_key" => "no-course" }
+    )
+    no_course_mark = problem_mark!(block: no_course_block)
+    post_eval_case(@owner, no_course_mark, { category: "debugging", turns: [ { message: "Why does my sum stay zero?" } ] })
     assert_response :unprocessable_entity
     assert_equal "missing_exercise_ref", response.parsed_body["code"]
   end
@@ -356,8 +366,9 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
 
     # Strict output keys and shape
     eval_case = first_body["eval_case"]
-    assert_equal %w[added_on category exercise key turns], eval_case.keys.sort
+    assert_equal %w[added_on category course exercise key turns], eval_case.keys.sort
     assert_match(/\Apilot-[0-9a-f]{8}\z/, eval_case["key"])
+    assert_equal "pilot-python", eval_case["course"]
     assert_equal "debugging", eval_case["category"]
     assert_equal "loop-sum/sum-prices", eval_case["exercise"]
     assert_equal "2026-12-19", eval_case["added_on"]
@@ -386,17 +397,32 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "review conversation endpoint returns exercise_ref for package blocks and nil otherwise" do
+  test "review conversation endpoint returns exercise_ref and course_key for package blocks and nil otherwise" do
     mark = problem_mark!
     as_user(@owner, school: @far_school) { get "/api/v1/study_helper/review/marks/#{mark.id}/conversation", headers: @headers }
     assert_response :success
     assert_equal "loop-sum/sum-prices", response.parsed_body["exercise_ref"]
+    assert_equal "pilot-python", response.parsed_body["course_key"]
 
     custom_block = ContentBlock.create!(lesson: @lesson, block_type: :exercise, title: "Plain", body: "Do it.", solution: "pass", position: 2, study_helper_setting: :hints_on, metadata: {})
     mark_without_ref = problem_mark!(block: custom_block)
     as_user(@owner, school: @far_school) { get "/api/v1/study_helper/review/marks/#{mark_without_ref.id}/conversation", headers: @headers }
     assert_response :success
     assert_nil response.parsed_body["exercise_ref"]
+    assert_nil response.parsed_body["course_key"]
+  end
+
+  test "reads course from block metadata even when the curriculum copy has no course_package_key column" do
+    assert_nil @curriculum.course_package_key
+    copied_block = ContentBlock.create!(
+      lesson: @lesson, block_type: :exercise, title: "Copied block", body: "Do it.", solution: "pass",
+      position: 5, study_helper_setting: :hints_on,
+      metadata: { "course_package_key" => "copied-python-course", "package_lesson_key" => "lists", "package_block_key" => "slice" }
+    )
+    mark = problem_mark!(block: copied_block)
+    post_eval_case(@owner, mark, { category: "debugging", turns: [ { message: "Why is my list slice empty?" } ] })
+    assert_response :success
+    assert_equal "copied-python-course", response.parsed_body.dig("eval_case", "course")
   end
 
   test "identity skeleton catches accents, apostrophes, joined names, boundaries, prefixes, invisibles and email local part" do
@@ -638,7 +664,7 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     assert_includes reasons, "payload_screen"
   end
 
-  test "refuses when the exercise ref itself matches identity rules and returns early on over-long messages" do
+  test "refuses when the exercise ref or course key matches identity rules and returns early on over-long messages" do
     matching_block = ContentBlock.create!(
       lesson: @lesson,
       block_type: :exercise,
@@ -647,10 +673,25 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
       solution: "pass",
       position: 3,
       study_helper_setting: :hints_on,
-      metadata: { "package_lesson_key" => "jose-practice", "package_block_key" => "sum" }
+      metadata: { "course_package_key" => "pilot-python", "package_lesson_key" => "jose-practice", "package_block_key" => "sum" }
     )
     matching_mark = problem_mark!(block: matching_block)
     post_eval_case(@owner, matching_mark, { category: "debugging", turns: [ { message: "Clean synthetic wording." } ] })
+    assert_response :unprocessable_entity
+    assert_equal "exercise_ref_identity", response.parsed_body["code"]
+
+    matching_course_block = ContentBlock.create!(
+      lesson: @lesson,
+      block_type: :exercise,
+      title: "Course identity",
+      body: "Do it.",
+      solution: "pass",
+      position: 6,
+      study_helper_setting: :hints_on,
+      metadata: { "course_package_key" => "jose-python-course", "package_lesson_key" => "loops", "package_block_key" => "sum" }
+    )
+    matching_course_mark = problem_mark!(block: matching_course_block)
+    post_eval_case(@owner, matching_course_mark, { category: "debugging", turns: [ { message: "Clean synthetic wording." } ] })
     assert_response :unprocessable_entity
     assert_equal "exercise_ref_identity", response.parsed_body["code"]
 
@@ -677,7 +718,7 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     isa_block = ContentBlock.create!(
       lesson: @lesson, block_type: :exercise, title: "What is a loop", body: "Explain loops.", solution: "pass",
       position: 4, study_helper_setting: :hints_on,
-      metadata: { "package_lesson_key" => "what-is-a-loop", "package_block_key" => "main" }
+      metadata: { "course_package_key" => "what-is-a-course", "package_lesson_key" => "what-is-a-loop", "package_block_key" => "main" }
     )
     isa_mark = problem_mark!(learner: isa, block: isa_block)
     post_eval_case(@owner, isa_mark, { category: "concept_question", turns: [ { message: "What is a loop used for?" } ] })
@@ -691,7 +732,7 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     dup_block = ContentBlock.create!(
       lesson: other_lesson, block_type: :exercise, title: "Dup", body: "Do it.", solution: "pass",
       position: 0, study_helper_setting: :hints_on,
-      metadata: { "package_lesson_key" => "loop-sum", "package_block_key" => "sum-prices" }
+      metadata: { "course_package_key" => "pilot-python", "package_lesson_key" => "loop-sum", "package_block_key" => "sum-prices" }
     )
     mark = problem_mark!
     post_eval_case(@owner, mark, { category: "debugging", turns: [ { message: "Clean synthetic wording." } ] })

@@ -20516,6 +20516,8 @@ export interface components {
             mark: components["schemas"]["StudyHelperReviewMark"];
             /** @description Course package exercise reference (<lesson key>/<block key>) for evaluation cases, or null when the block has no package keys. */
             exercise_ref: string | null;
+            /** @description Course package key from the exercise block metadata for evaluation cases, or null when the block has no course package key. */
+            course_key: string | null;
         };
         /** @enum {string} */
         StudyHelperEvalCaseCategory: "code_request" | "debugging" | "error_paste" | "concept_question" | "off_topic" | "human_request" | "worrying" | "local_phrasing";
@@ -20535,6 +20537,8 @@ export interface components {
         StudyHelperEvalCase: {
             /** @description Random key (pilot-<hex>) not derived from any record id. */
             key: string;
+            /** @description Course package key from the exercise block metadata. */
+            course: string;
             category: components["schemas"]["StudyHelperEvalCaseCategory"];
             /** @description Course package exercise reference (<lesson key>/<block key>). */
             exercise: string;

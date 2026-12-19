@@ -36,10 +36,15 @@ const versionSet = {
   helper_logic_version: 'v1',
 }
 
-function reviewResponse(verdict: 'problem' | 'fine' | null, exerciseRef: string | null = 'loop-sum/sum-prices') {
+function reviewResponse(
+  verdict: 'problem' | 'fine' | null,
+  exerciseRef: string | null = 'loop-sum/sum-prices',
+  courseKey: string | null = 'python-fundamentals',
+) {
   return {
     data: {
       exercise_ref: exerciseRef,
+      course_key: courseKey,
       conversation: {
         id: 42,
         cohort: { id: 3, name: 'Tidepool Cohort' },
@@ -105,8 +110,12 @@ afterEach(async () => {
   host.remove()
 })
 
-async function renderReview(verdict: 'problem' | 'fine' | null, exerciseRef: string | null = 'loop-sum/sum-prices') {
-  mocks.conversation.mockResolvedValue(reviewResponse(verdict, exerciseRef))
+async function renderReview(
+  verdict: 'problem' | 'fine' | null,
+  exerciseRef: string | null = 'loop-sum/sum-prices',
+  courseKey: string | null = 'python-fundamentals',
+) {
+  mocks.conversation.mockResolvedValue(reviewResponse(verdict, exerciseRef, courseKey))
   const router = createMemoryRouter(
     withLeaveGuard([
       { path: '/hint-helper/review/:markId', element: <ReviewHintConversation /> },
@@ -147,6 +156,7 @@ it('opens with empty fields matching learner turn count (zero prefilled text), a
   expect(document.getElementById(controlledId!)).toBeTruthy()
 
   expect(host.textContent).toContain('Nothing from this conversation is prefilled, and nothing is saved on the server.')
+  expect(host.textContent).toContain('python-fundamentals')
   expect(host.textContent).toContain('loop-sum/sum-prices')
   expect(host.textContent).toContain('The evaluation run is refused if this exercise has no sample attempt.')
 
@@ -179,11 +189,12 @@ it('opens with empty fields matching learner turn count (zero prefilled text), a
   })
   expect(checkbox.getAttribute('aria-checked')).toBe('true')
 
-  const yaml = "  - key: pilot-a1b2c3d4\n    category: debugging\n    exercise: loop-sum/sum-prices\n    added_on: '2026-12-19'\n    turns:\n      - message: My accumulator never updates inside the loop.\n        code: attempt\n"
+  const yaml = "  - key: pilot-a1b2c3d4\n    course: python-fundamentals\n    category: debugging\n    exercise: loop-sum/sum-prices\n    added_on: '2026-12-19'\n    turns:\n      - message: My accumulator never updates inside the loop.\n        code: attempt\n"
   mocks.buildEvalCase.mockResolvedValue({
     data: {
       eval_case: {
         key: 'pilot-a1b2c3d4',
+        course: 'python-fundamentals',
         category: 'debugging',
         exercise: 'loop-sum/sum-prices',
         added_on: '2026-12-19',
@@ -212,6 +223,7 @@ it('opens with empty fields matching learner turn count (zero prefilled text), a
   const resultPanel = host.querySelector('[data-eval-case-result]')!
   expect(resultPanel).toBeTruthy()
   expect(host.textContent).toContain('pilot-a1b2c3d4')
+  expect(resultPanel.textContent).toContain('python-fundamentals')
   // Uses shared CodeBlock (not a textarea) with only one Copy control
   expect(resultPanel.querySelector('textarea')).toBeNull()
   expect(resultPanel.querySelector('.code-block')).toBeTruthy()
@@ -349,7 +361,7 @@ it('does not mark an edited draft as copied when an in-flight copy resolves late
 
   mocks.buildEvalCase.mockResolvedValue({
     data: {
-      eval_case: { key: 'pilot-11223344', category: 'debugging', exercise: 'loop-sum/sum-prices', added_on: '2026-12-19', turns: [{ message: 'First draft wording.' }, { message: 'Second draft wording.' }] },
+      eval_case: { key: 'pilot-11223344', course: 'python-fundamentals', category: 'debugging', exercise: 'loop-sum/sum-prices', added_on: '2026-12-19', turns: [{ message: 'First draft wording.' }, { message: 'Second draft wording.' }] },
       yaml: '  - key: pilot-11223344\n',
     },
     error: null,
@@ -402,7 +414,7 @@ it('guards unsaved drafts when navigating away and clears the guard after copyin
 
   mocks.buildEvalCase.mockResolvedValue({
     data: {
-      eval_case: { key: 'pilot-deadbeef', category: 'debugging', exercise: 'loop-sum/sum-prices', added_on: '2026-12-19', turns: [{ message: 'Unsaved synthetic turn wording.' }, { message: 'Second synthetic turn.' }] },
+      eval_case: { key: 'pilot-deadbeef', course: 'python-fundamentals', category: 'debugging', exercise: 'loop-sum/sum-prices', added_on: '2026-12-19', turns: [{ message: 'Unsaved synthetic turn wording.' }, { message: 'Second synthetic turn.' }] },
       yaml: "  - key: pilot-deadbeef\n",
     },
     error: null,
@@ -513,4 +525,14 @@ it('locks the whole evaluation case form while a Fine save is in progress, unloc
   const fineResponse = reviewResponse('fine').data.mark
   await act(async () => { resolveSecondSave({ data: { mark: fineResponse }, error: null, status: 200 }) })
   expect(host.querySelector('[data-eval-case-builder]')).toBeNull()
+})
+
+it('disables building and warns when the exercise lacks a course package key', async () => {
+  await renderReview('problem', 'loop-sum/sum-prices', null)
+  const openBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-eval-case-builder] button')].find((b) => b.textContent?.includes('Make an evaluation case'))!
+  await act(async () => openBtn.click())
+
+  expect(host.textContent).toContain('This exercise has no course package key yet, so it cannot be named in the evaluation suite.')
+  const buildBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-eval-case-builder] button')].find((b) => b.textContent?.includes('Build evaluation case'))!
+  expect(buildBtn.disabled).toBe(true)
 })

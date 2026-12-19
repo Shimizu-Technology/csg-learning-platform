@@ -46,8 +46,9 @@ function formatTurnList(turnNumbers: number[]) {
  * open, add/remove turn, validation refusal, result generation and close, and
  * registers unsaved drafts with the app's leave guard.
  */
-export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, locked = false, onDirtyChange }: {
+export function PilotEvalCaseBuilder({ markId, courseKey, exerciseRef, learnerTurnCount, locked = false, onDirtyChange }: {
   markId: number
+  courseKey: string | null
   exerciseRef: string | null
   learnerTurnCount: number
   locked?: boolean
@@ -81,6 +82,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, lo
   const hasDraft = turns.some((message) => message.trim().length > 0) || category !== '' || attachAttempt
   const dirty = open && hasDraft && copyState !== 'copied'
   const controlsDisabled = submitting || locked
+  const hasPackageKeys = Boolean(courseKey && exerciseRef)
 
   useEffect(() => {
     onDirtyChangeRef.current?.(dirty)
@@ -337,8 +339,10 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, lo
             <p className="text-sm text-ink">
               Write each learner message in your own words. Nothing from this conversation is prefilled, and nothing is saved on the server.
             </p>
-            {exerciseRef ? (
+            {hasPackageKeys ? (
               <p className="text-xs text-ink-muted">
+                Course key: <code className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-ink">{courseKey}</code>
+                {' · '}
                 Exercise key: <code className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-ink">{exerciseRef}</code>
               </p>
             ) : (
@@ -482,7 +486,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, lo
             )}
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={controlsDisabled || !exerciseRef}>
+              <Button type="submit" disabled={controlsDisabled || !hasPackageKeys}>
                 {submitting ? 'Building…' : 'Build evaluation case'}
               </Button>
               <Button variant="quiet" type="button" onClick={requestClose} disabled={controlsDisabled}>
@@ -497,6 +501,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, lo
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="text-sm font-bold text-ink">Candidate evaluation case</h4>
                   <Badge>{built.eval_case.key}</Badge>
+                  <Badge>{built.eval_case.course}</Badge>
                   <Badge>{built.eval_case.added_on}</Badge>
                 </div>
                 <Button ref={copyButtonRef} variant="secondary" type="button" onClick={() => void handleCopy()} disabled={controlsDisabled}>

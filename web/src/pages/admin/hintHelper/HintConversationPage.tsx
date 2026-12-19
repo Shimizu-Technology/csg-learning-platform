@@ -100,6 +100,7 @@ function ReviewConversation({ markId }: { markId: number }) {
   const back = useBackLink({ returnTo: HINT_REVIEW_PATH, returnLabel: 'Weekly review' })
   const [mark, setMark] = useState<ReviewMark | null>(null)
   const [exerciseRef, setExerciseRef] = useState<string | null>(null)
+  const [courseKey, setCourseKey] = useState<string | null>(null)
   const [learnerTurnCount, setLearnerTurnCount] = useState<number>(1)
   const [evalCaseDirty, setEvalCaseDirty] = useState(false)
   const [markSaving, setMarkSaving] = useState(false)
@@ -161,6 +162,7 @@ function ReviewConversation({ markId }: { markId: number }) {
           if (data.mark.id === markId) {
             setMark(data.mark)
             setExerciseRef(data.exercise_ref ?? null)
+            setCourseKey(data.course_key ?? null)
             const studentTurns = data.conversation.messages.filter((message) => message.role === 'student').length
             setLearnerTurnCount(Math.max(1, studentTurns))
           }
@@ -180,6 +182,7 @@ function ReviewConversation({ markId }: { markId: number }) {
               <PilotEvalCaseBuilder
                 key={mark.id}
                 markId={mark.id}
+                courseKey={courseKey}
                 exerciseRef={exerciseRef}
                 learnerTurnCount={learnerTurnCount}
                 locked={markSaving}

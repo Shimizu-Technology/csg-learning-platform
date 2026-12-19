@@ -23,6 +23,8 @@ const conversation = (id: number, name: string) => ({
 })
 const response = (markId: number, name: string, note: string) => ({
   data: {
+    exercise_ref: 'loops/sum-list',
+    course_key: 'python-fundamentals',
     conversation: conversation(100 + markId, name),
     mark: {
       id: markId, sample_week: '2026-12-07', verdict: 'problem', note, marked_at: '2026-12-09T02:00:00Z',

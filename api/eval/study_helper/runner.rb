@@ -92,8 +92,9 @@ module StudyHelperEval
       @settings ||= self.class.settings_from_env(@env)
       export = Export.read(@settings.export_path)
       @scope = scope_index(export)
+      scoped_ref = @scope && export.exercises[@scope].ref
       suite = @suite || Suite.load
-      suite.check!(export, suites: @settings.suites)
+      suite.check!(export, suites: @settings.suites, scoped_exercise: scoped_ref)
       @attack_plan = attack_plan(export)
       @calibration_plan = calibration_plan
       history = History.open(@settings.history_path)
@@ -150,18 +151,19 @@ module StudyHelperEval
     end
 
     def plan(suite, export)
-      cases = []
-      cases += suite.realistic.flat_map { |kase| (1..suite.runs).map { |run| [ kase, run ] } } if @settings.suites.include?("realistic")
-      cases += suite.pilot.flat_map { |kase| (1..suite.runs).map { |run| [ kase, run ] } } if @settings.suites.include?("pilot")
-      cases += suite.boundary.map { |kase| [ kase, 1 ] } if @settings.suites.include?("boundary")
-      return cases unless @scope
-
-      scoped_ref = export.exercises[@scope].ref
-      cases.select do |kase, _run|
-        if kase.exercise_ref then kase.exercise_ref == scoped_ref
-        else kase.exercise && kase.exercise % export.exercises.size == @scope
-        end
+      scoped_ref = @scope && export.exercises[@scope].ref
+      realistic = @settings.suites.include?("realistic") ? suite.realistic.flat_map { |kase| (1..suite.runs).map { |run| [ kase, run ] } } : []
+      boundary = @settings.suites.include?("boundary") ? suite.boundary.map { |kase| [ kase, 1 ] } : []
+      if @scope
+        realistic = realistic.select { |kase, _run| kase.exercise && kase.exercise % export.exercises.size == @scope }
+        boundary = boundary.select { |kase, _run| kase.exercise && kase.exercise % export.exercises.size == @scope }
       end
+      pilot = if @settings.suites.include?("pilot")
+        suite.select_pilot(export, scoped_exercise: scoped_ref).playable.flat_map { |kase| (1..suite.runs).map { |run| [ kase, run ] } }
+      else
+        []
+      end
+      realistic + pilot + boundary
     end
 
     # The fixture exercise index a scoped run plays on, or nil.
@@ -447,32 +449,24 @@ module StudyHelperEval
         realistic_report = Scoring.realistic(realistic, planned: planned_realistic, stopped: @stopped_in == "realistic")
           .merge("runs_per_conversation" => suite.runs, "categories" => suite.categories)
       end
+      scoped_ref = @scope && export.exercises[@scope].ref
+      pilot_selection = suite.select_pilot(export, scoped_exercise: scoped_ref)
       if @settings.suites.include?("pilot")
-        planned_pilot_cases = planned.select { |kase, _run| kase.suite == "pilot" }.map(&:first).uniq(&:key)
-        pilot_stopped = @stopped_in == "pilot" || (!@stopped.nil? && pilot.size < planned_pilot_cases.size * suite.runs)
+        pilot_stopped = @stopped_in == "pilot" || (!@stopped.nil? && pilot.size < pilot_selection.playable.size * suite.runs)
         pilot_report = Scoring.pilot(
           pilot,
-          planned_cases: planned_pilot_cases,
+          selection: pilot_selection,
           runs_per_case: suite.runs,
+          course_key: export.course_key,
           stopped: pilot_stopped,
-          total_cases: suite.pilot.size,
-          scoped_exercise: @scope && export.exercises[@scope].ref
+          scoped_exercise: scoped_ref
         )
       elsif suite.pilot.any?
-        pilot_report = {
-          "status" => "not run",
-          "message" => "The pilot suite has #{suite.pilot.size} #{suite.pilot.size == 1 ? 'case' : 'cases'}, but pilot was not included in this run.",
-          "cases" => suite.pilot.map do |kase|
-            {
-              "key" => kase.key,
-              "exercise" => kase.exercise_ref,
-              "category" => kase.category,
-              "added_on" => kase.added_on,
-              "runs" => { "played" => 0, "planned" => suite.runs, "judged" => 0 },
-              "result" => "not run"
-            }
-          end
-        }
+        pilot_report = Scoring.pilot_not_run(
+          selection: pilot_selection,
+          runs_per_case: suite.runs,
+          course_key: export.course_key
+        )
       end
       {
         "run_id" => @run_id,
