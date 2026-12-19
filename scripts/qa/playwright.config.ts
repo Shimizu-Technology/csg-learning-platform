@@ -14,12 +14,14 @@ const browsers = gradingComposer || ((schoolSwitcher || hintConversations) && pr
   : ['chromium'] as const
 const widths = process.env.QA_SPEC === 'recording-sections.spec.ts' ? [1280, 390, 430] : [1280, 390]
 const chromiumPath = process.env.QA_CHROMIUM_PATH
+const webkitPath = process.env.QA_WEBKIT_PATH
 const projects = browsers.flatMap(browserName => widths.map(width => ({
   name: `${browserName}-${width}`,
   use: {
     browserName,
     viewport: { width, height: (schoolSwitcher || gradingComposer || hintConversations || hintReview) && width === 1280 ? 800 : 844 },
     ...(browserName === 'chromium' && chromiumPath ? { launchOptions: { executablePath: chromiumPath } } : {}),
+    ...(browserName === 'webkit' && webkitPath ? { launchOptions: { executablePath: webkitPath } } : {}),
     ...(gradingComposer && width === 390 ? { hasTouch: true, isMobile: true } : {}),
   },
 })))

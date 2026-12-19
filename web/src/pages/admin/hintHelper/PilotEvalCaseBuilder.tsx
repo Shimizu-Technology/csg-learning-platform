@@ -377,7 +377,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
                   aria-hidden="true"
                   className={
                     'flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ' +
-                    (attachAttempt ? 'border-action-primary bg-action-primary text-white' : 'border-line-strong bg-surface-raised')
+                    (attachAttempt ? 'border-action-primary bg-action-primary text-on-action' : 'border-line-strong bg-surface-raised')
                   }
                 >
                   {attachAttempt && <Check className="h-3.5 w-3.5" />}
