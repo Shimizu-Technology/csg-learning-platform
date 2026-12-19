@@ -421,11 +421,12 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount }: 
               </p>
               <textarea
                 readOnly
+                wrap="off"
                 aria-label="Evaluation case YAML"
                 value={built.yaml}
                 rows={Math.min(16, Math.max(6, built.yaml.split('\n').length + 1))}
                 onFocus={(event) => event.currentTarget.select()}
-                className="w-full rounded-xl border border-line bg-surface-sunken p-3 font-mono text-xs leading-5 text-ink"
+                className="w-full overflow-x-auto whitespace-pre rounded-xl border border-line bg-surface-sunken p-3 font-mono text-xs leading-5 text-ink"
               />
               <p role="status" className="min-h-5 text-sm text-ink-muted" data-eval-case-copy-status="">{copyStatus}</p>
             </div>

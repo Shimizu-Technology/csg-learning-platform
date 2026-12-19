@@ -14,6 +14,9 @@ cohort = Cohort.find_by!(name: 'QA Program')
 curriculum = cohort.curriculum
 lesson = Lesson.joins(:curriculum_module).find_by!(modules: { curriculum_id: curriculum.id }, title: 'QA Lab 1.1.1')
 block = lesson.content_blocks.find_by!(title: 'Reflect')
+unless block.metadata&.dig('package_lesson_key').present? && block.metadata&.dig('package_block_key').present?
+  block.update!(metadata: (block.metadata || {}).merge('package_lesson_key' => 'qa-lab-1-1-1', 'package_block_key' => 'reflect'))
+end
 learners = Enrollment.where(cohort: cohort).includes(:user).map(&:user).select(&:student?)
 abort 'QA Program has no learners' if learners.empty?
 versions = StudyHelper::VersionSet.current.transform_keys(&:to_sym)
