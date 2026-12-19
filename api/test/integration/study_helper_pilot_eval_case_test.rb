@@ -704,8 +704,8 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_equal [ [ 1, "message_too_long" ] ], response.parsed_body["refusals"].map { |r| [ r["turn"], r["reason"] ] }
 
-    # Unicode spaces and invisible-only turns are refused as blank_message
-    [ "\u00A0\u2003", "\u200B\uFEFF\u00AD" ].each do |blank_msg|
+    # Unicode spaces, braille blanks, and invisible-only turns are refused as blank_message
+    [ "\u00A0\u2003", "\u200B\uFEFF\u00AD", "\u2800\u2800" ].each do |blank_msg|
       post_eval_case(@owner, mark, { category: "debugging", turns: [ { message: blank_msg } ] })
       assert_response :unprocessable_entity
       assert_equal [ [ 1, "blank_message" ] ], response.parsed_body["refusals"].map { |r| [ r["turn"], r["reason"] ] }

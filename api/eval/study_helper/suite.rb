@@ -31,7 +31,7 @@ module StudyHelperEval
     PILOT_CASE_KEYS = %w[key course category exercise added_on turns].freeze
     PILOT_TURN_KEYS = %w[message code attempt new_thread].freeze
     PILOT_KEY_FORMAT = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
-    COURSE_FORMAT = /\A[^\/\s]+\z/
+    COURSE_FORMAT = /\A[^\/\s\p{Space}\p{Default_Ignorable_Code_Point}]+\z/
     REF_FORMAT = %r{\A[^/\s]+/[^/\s]+\z}
     ISO_DATE_FORMAT = /\A\d{4}-\d{2}-\d{2}\z/
     EXERCISE_BLOCK_TYPES = %w[exercise code_challenge].freeze

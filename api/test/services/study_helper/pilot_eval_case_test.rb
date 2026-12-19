@@ -83,7 +83,26 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     [ "leading quote 'Don't still refused", { first_name: "Don", last_name: "Vega" }, "print('Don't)", :name, "Don" ],
     [ "prefix matthw still refused for Matt", { first_name: "Matt", last_name: "Vega" }, "matthw fails on an empty list", :name, "matthw" ],
     [ "prefix frankcode still refused for Frank", { first_name: "Frank", last_name: "Vega" }, "frankcode prints None", :name, "frankcode" ],
-    [ "prefix theolist still refused for Theo", { first_name: "Theo", last_name: "Vega" }, "theolist stays empty", :name, "theolist" ]
+    [ "prefix theolist still refused for Theo", { first_name: "Theo", last_name: "Vega" }, "theolist stays empty", :name, "theolist" ],
+
+    # Round 4 (PR #841 review): separated short-word identity values and all-caps names past exempt stem
+    [ "hyphenated short-word name In-A Kim", { first_name: "In-A", last_name: "Kim" }, "In-A is stuck", :name, "In A" ],
+    [ "hyphenated short-word name So-I Cruz", { first_name: "So-I", last_name: "Cruz" }, "So-I cannot see it", :name, "So I" ],
+    [ "spaced short-word name My An Tran", { first_name: "My An", last_name: "Tran" }, "My An cannot run the loop", :name, "My An" ],
+    [ "spaced short-word name Do An Le", { first_name: "Do An", last_name: "Le" }, "Do An asked about return", :name, "Do An" ],
+    [ "short-word full name An Do with hyphen", { first_name: "An", last_name: "Do" }, "An-Do is stuck", :name, "An Do" ],
+    [ "hyphenated short-word email local in-a@gmail.com", { first_name: "Maya", last_name: "Cruz", email: "in-a@gmail.com" }, "ask in-a now", :email, "in a" ],
+    [ "hyphenated short-word name To-Be Santos", { first_name: "To-Be", last_name: "Santos" }, "To-Be tried printing the total", :name, "To Be" ],
+    [ "underscored short-word handle is_a", { first_name: "Nadia", last_name: "Vega", handle: "is_a" }, "ask is-a about line 3", :handle, "is a" ],
+    [ "all-caps surname past exempt stem RANGELhw.py", { first_name: "Nora", last_name: "Rangel" }, "RANGELhw.py fails on line 4", :name, "RANGELhw" ],
+    [ "all-caps surname past exempt stem MARKShw.py", { first_name: "Nora", last_name: "Marks" }, "MARKShw.py fails on line 4", :name, "MARKShw" ],
+    [ "all-caps surname past exempt stem POWERShw.py", { first_name: "Nora", last_name: "Powers" }, "POWERShw.py fails on line 4", :name, "POWERShw" ],
+    [ "all-caps surname past exempt stem GIVENShw.py", { first_name: "Nora", last_name: "Givens" }, "GIVENShw.py fails on line 4", :name, "GIVENShw" ],
+    [ "all-caps first name past exempt stem MARKOhw.py", { first_name: "Marko", last_name: "Vega" }, "MARKOhw.py fails on line 4", :name, "MARKOhw" ],
+    [ "all-caps full name past exempt stem STANDOhw.py", { first_name: "Stan", last_name: "Do" }, "STANDOhw.py fails on line 4", :name, "STANDOhw" ],
+    [ "all-caps full name past exempt stem EARLYUhw.py", { first_name: "Earl", last_name: "Yu" }, "EARLYUhw.py fails on line 4", :name, "EARLYUhw" ],
+    [ "all-caps surname past exempt stem SMALLShw.py", { first_name: "Nora", last_name: "Smalls" }, "SMALLShw.py fails on line 3", :name, "SMALLShw" ],
+    [ "all-caps full name past exempt stem STANDIhw.py", { first_name: "Stan", last_name: "Di" }, "STANDIhw.py returns zero", :name, "STANDIhw" ]
   ].freeze
 
   # [ description, learner_attrs, text ]
@@ -132,7 +151,8 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     [ "frankly for Frank", { first_name: "Frank", last_name: "Vega" }, "Frankly I am not sure where the return goes." ],
     [ "exempt all-caps stem RANDOMList for Rand", { first_name: "Rand", last_name: "Vega" }, "Why does RANDOMList stay empty?" ],
     [ "exempt mixed-caps word CHANge for Chan", { first_name: "Chan", last_name: "Vega" }, "Should I CHANge the loop condition?" ],
-    [ "exempt mixed-caps word MARKed for Mark", { first_name: "Mark", last_name: "Vega" }, "The exercise is MARKed incomplete." ]
+    [ "exempt mixed-caps word MARKed for Mark", { first_name: "Mark", last_name: "Vega" }, "The exercise is MARKed incomplete." ],
+    [ "mightn't for handle might", { first_name: "Nora", last_name: "Vega", handle: "might" }, "I mightn't get a result" ]
   ].freeze
 
   test "identity token rule refuses all refused cases with staff word and accepts all accepted cases" do
@@ -149,6 +169,59 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
       rules = build_rules(attrs)
       match = StudyHelper::PilotEvalCase.match_identity(text, rules, allow_prefix: true)
       assert_nil match, "Expected acceptance for [#{label}]: #{text.inspect}, but matched #{match.inspect}"
+    end
+  end
+
+  test "refuses every plain spelling of each learner's own first name, last name, full name, email local part, and handle" do
+    learners = [
+      { first_name: "Lance", last_name: "Perez", email: "lperez2009@example.test", handle: "lance_dev" },
+      { first_name: "In-A", last_name: "Kim", email: "in-a@example.test", handle: "in_a_py" },
+      { first_name: "My An", last_name: "Tran", email: "my.an@example.test", handle: "my-an" },
+      { first_name: "An", last_name: "Do", email: "an_do@example.test", handle: "an.do" },
+      { first_name: "Marko", last_name: "Rangel", email: "marko.rangel@example.test", handle: "m_rangel" },
+      { first_name: "Stan", last_name: "Do", email: "stando@example.test", handle: "stan_do" },
+      { first_name: "Anne-Marie", last_name: "Dela Cruz", email: "anne_marie@example.test", handle: "am_cruz" },
+      { first_name: "Isa", last_name: "Marks", email: "isa.marks@example.test", handle: "isa_m" }
+    ]
+    separators = [ " ", "-", ".", "_", "'", "" ]
+
+    learners.each do |attrs|
+      rules = build_rules(attrs)
+      full_name = "#{attrs[:first_name]} #{attrs[:last_name]}"
+      email_local = attrs[:email].split("@", 2).first
+      values = {
+        first_name: attrs[:first_name],
+        last_name: attrs[:last_name],
+        full_name: full_name,
+        email_local: email_local,
+        handle: attrs[:handle]
+      }
+
+      values.each do |field, raw|
+        joined = StudyHelper::PilotEvalCase.joined_alnum(raw)
+        min_len = field == :handle ? StudyHelper::PilotEvalCase::MIN_HANDLE_LENGTH : StudyHelper::PilotEvalCase::MIN_NAME_PART_LETTERS
+        next if joined.length < min_len
+
+        parts = raw.split(/[\s._'-]+/)
+        spellings = [ raw, raw.upcase, raw.downcase ]
+        if parts.size >= 2
+          separators.each do |sep|
+            variant = parts.join(sep)
+            spellings << variant << variant.upcase << variant.downcase
+          end
+        end
+        if joined.length >= StudyHelper::PilotEvalCase::MIN_PREFIX_PART_LETTERS
+          spellings << "#{joined}hw.py" << "#{joined.upcase}hw.py" << "#{joined.capitalize}hw.py"
+          if parts.size == 1
+            spellings << "#{raw}hw.py" << "#{raw.upcase}hw.py" << "#{raw.downcase}hw.py"
+          end
+        end
+
+        spellings.uniq.each do |spelling|
+          match = StudyHelper::PilotEvalCase.match_identity("Check #{spelling} please", rules, allow_prefix: true)
+          assert match, "Expected refusal for #{attrs[:first_name]} #{attrs[:last_name]} (#{field}=#{raw.inspect}) spelling #{spelling.inspect}"
+        end
+      end
     end
   end
 
@@ -242,7 +315,9 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
       "TypeError: 'first\u200Bsecond' object is not callable",
       "FileNotFoundError: [Errno 2] No such file or directory: '/Users/lperez/data.csv'",
       "FileNotFoundError: [Errno 2] No such file or directory: 'my private file.txt'",
-      "AttributeError: module 'my secret words' has no attribute 'foo'"
+      "FileNotFoundError: [Errno 2] No such file or directory: '#{'a' * 27}.csv'",
+      "AttributeError: module 'my secret words' has no attribute 'foo'",
+      "AttributeError: module '#{'a' * 31}' has no attribute 'foo'"
     ]
 
     corpus = StudyHelper::PilotEvalCase.build_corpus([
@@ -274,7 +349,10 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
       "\u00A0\u00A0",
       "\u2003\u3000",
       "\u200B\uFEFF\u00AD",
-      " \u00A0 \u200B \u2060 "
+      " \u00A0 \u200B \u2060 ",
+      "\u2800",
+      "\u2800\u2800",
+      " \u2800 \u200B "
     ].each do |blank_text|
       assert StudyHelper::PilotEvalCase.blank_message?(blank_text), "Expected blank_message? true for #{blank_text.inspect}"
       refusals, cleaned = StudyHelper::PilotEvalCase.check_turn(

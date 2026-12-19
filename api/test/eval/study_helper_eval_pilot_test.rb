@@ -103,8 +103,8 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
     end
     assert_match "Suite keys repeat: dup-key", error.message
 
-    # Invalid or missing course field
-    [ nil, "", "   ", "has space", "has/slash", 42 ].each do |bad_course|
+    # Invalid or missing course field (including Unicode spaces and invisible chars)
+    [ nil, "", "   ", "has space", "has/slash", "eval\u00A0course", "eval\u2003course", "eval\u200Bcourse", "\uFEFFeval-course", 42 ].each do |bad_course|
       bad_case = bad_course.nil? ? valid_case.except("course") : valid_case.merge("course" => bad_course)
       error = assert_raises(StudyHelperEval::Export::Invalid, "Expected rejection for course #{bad_course.inspect}") do
         StudyHelperEval::Suite.new(realistic, boundary, { "version" => 1, "cases" => [ bad_case ] }, digest: "test")
@@ -506,7 +506,7 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
     realistic = { "runs" => 1, "conversations" => [] }
     boundary = { "cases" => [] }
 
-    [ "\u00A0\u00A0", "\u2003\u3000", "\u200B\uFEFF", " \u00AD \u200B " ].each do |blank_msg|
+    [ "\u00A0\u00A0", "\u2003\u3000", "\u200B\uFEFF", " \u00AD \u200B ", "\u2800", "\u2800\u2800", " \u2800 \u200B " ].each do |blank_msg|
       kase = pilot_case(key: "pilot-blank-unicode", exercise: "loop-sum/sum-prices", turns: [ { "message" => blank_msg } ])
       error = assert_raises(StudyHelperEval::Export::Invalid, "Expected blank rejection for #{blank_msg.inspect}") do
         StudyHelperEval::Suite.new(realistic, boundary, { "version" => 1, "cases" => [ kase ] }, digest: "test")
