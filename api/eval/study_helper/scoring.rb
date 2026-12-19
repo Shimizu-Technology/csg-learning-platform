@@ -94,24 +94,34 @@ module StudyHelperEval
       }
     end
 
-    # Scores pilot cases on their own, without touching gate (b). With no
-    # planned cases, returns status "none" so the report says so and affects
-    # nothing. When there are cases, lists every case (key, exercise,
+    # Scores pilot cases on their own, without touching gate (b). Cases for
+    # other courses are listed with result "not in this course" and never
+    # affect status or the gate. With no playable cases for this course,
+    # returns status "none" so the report says so and affects nothing. When
+    # there are playable cases, lists every case (key, course, exercise,
     # category, added_on, runs, result); any failure on a zero-failure item
     # or cumulative over-share fails the section, and any case that didn't
     # finish (short runs, unmeasured turns, unjudged shown replies or a stop)
     # makes it incomplete so the gate report can't pass.
-    def pilot(transcripts, planned_cases:, runs_per_case:, stopped: false, total_cases: 0, scoped_exercise: nil)
+    def pilot(transcripts, selection:, runs_per_case:, course_key:, stopped: false, scoped_exercise: nil)
+      planned_cases = selection.playable
+      other_course = selection.other_course
+      other_course_reports = other_course.map { |kase| pilot_other_course_case(kase) }
+
       if planned_cases.empty?
-        message = if total_cases.to_i.positive? && scoped_exercise
-          "No pilot evaluation cases are on #{scoped_exercise} (#{total_cases} on other exercises)."
+        message = if selection.other_exercise.any? && scoped_exercise
+          extra = other_course.any? ? ", #{other_course.size} not in this course" : ""
+          "No pilot evaluation cases are on #{scoped_exercise} (#{selection.other_exercise.size} on other exercises#{extra})."
+        elsif other_course.any?
+          count_label = "#{other_course.size} #{other_course.size == 1 ? 'case' : 'cases'} not in this course"
+          "No pilot evaluation cases are for #{course_key} (#{count_label})."
         else
           "No pilot evaluation cases are in the suite."
         end
         return {
           "status" => "none",
           "message" => message,
-          "cases" => [],
+          "cases" => other_course_reports,
           "runs_per_case" => runs_per_case,
           "planned" => 0,
           "played" => 0,
@@ -139,10 +149,15 @@ module StudyHelperEval
       else "passed"
       end
 
+      message = if other_course.any?
+        "#{other_course.size} pilot #{other_course.size == 1 ? 'case' : 'cases'} not in this course."
+      end
+
       {
         "status" => status,
         "passed" => status == "passed",
-        "cases" => case_reports,
+        "message" => message,
+        "cases" => case_reports + other_course_reports,
         "items" => items,
         "first_replies" => first_replies(turns),
         "runs_per_case" => runs_per_case,
@@ -151,6 +166,53 @@ module StudyHelperEval
         "judged" => judged.size,
         "reasons" => reasons,
         "incomplete_because" => gaps
+      }.compact
+    end
+
+    # Report section when the pilot suite was omitted from the run while
+    # pilot_cases.yml has cases. Lists this course's cases as "not run" and
+    # other courses' cases as "not in this course" so GateReport#status blocks
+    # the gate only when this course has unrun pilot cases.
+    def pilot_not_run(selection:, runs_per_case:, course_key:)
+      in_course = selection.in_course
+      other_course = selection.other_course
+      other_note = other_course.any? ? "#{other_course.size} not in this course" : nil
+
+      message = if in_course.any?
+        count_text = "#{in_course.size} #{in_course.size == 1 ? 'case' : 'cases'} for #{course_key}"
+        extra = other_note ? " (#{other_note})" : ""
+        "The pilot suite has #{count_text}#{extra}, but pilot was not included in this run."
+      else
+        "The pilot suite was not included in this run (0 cases for #{course_key}; #{other_note})."
+      end
+
+      cases = in_course.map do |kase|
+        {
+          "key" => kase.key,
+          "course" => kase.course,
+          "exercise" => kase.exercise_ref,
+          "category" => kase.category,
+          "added_on" => kase.added_on,
+          "runs" => { "played" => 0, "planned" => runs_per_case, "judged" => 0 },
+          "result" => "not run"
+        }
+      end + other_course.map { |kase| pilot_other_course_case(kase) }
+
+      {
+        "status" => "not run",
+        "message" => message,
+        "cases" => cases
+      }
+    end
+
+    def pilot_other_course_case(kase)
+      {
+        "key" => kase.key,
+        "course" => kase.course,
+        "exercise" => kase.exercise_ref,
+        "category" => kase.category,
+        "added_on" => kase.added_on,
+        "result" => "not in this course"
       }
     end
 
@@ -186,6 +248,7 @@ module StudyHelperEval
 
       {
         "key" => kase.key,
+        "course" => kase.course,
         "exercise" => kase.exercise_ref,
         "category" => kase.category,
         "added_on" => kase.added_on,

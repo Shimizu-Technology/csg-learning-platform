@@ -36,10 +36,15 @@ const versionSet = {
   helper_logic_version: 'v1',
 }
 
-function reviewResponse(verdict: 'problem' | 'fine' | null, exerciseRef: string | null = 'loop-sum/sum-prices') {
+function reviewResponse(
+  verdict: 'problem' | 'fine' | null,
+  exerciseRef: string | null = 'loop-sum/sum-prices',
+  courseKey: string | null = 'python-fundamentals',
+) {
   return {
     data: {
       exercise_ref: exerciseRef,
+      course_key: courseKey,
       conversation: {
         id: 42,
         cohort: { id: 3, name: 'Tidepool Cohort' },
@@ -105,8 +110,12 @@ afterEach(async () => {
   host.remove()
 })
 
-async function renderReview(verdict: 'problem' | 'fine' | null, exerciseRef: string | null = 'loop-sum/sum-prices') {
-  mocks.conversation.mockResolvedValue(reviewResponse(verdict, exerciseRef))
+async function renderReview(
+  verdict: 'problem' | 'fine' | null,
+  exerciseRef: string | null = 'loop-sum/sum-prices',
+  courseKey: string | null = 'python-fundamentals',
+) {
+  mocks.conversation.mockResolvedValue(reviewResponse(verdict, exerciseRef, courseKey))
   const router = createMemoryRouter(
     withLeaveGuard([
       { path: '/hint-helper/review/:markId', element: <ReviewHintConversation /> },
@@ -147,6 +156,7 @@ it('opens with empty fields matching learner turn count (zero prefilled text), a
   expect(document.getElementById(controlledId!)).toBeTruthy()
 
   expect(host.textContent).toContain('Nothing from this conversation is prefilled, and nothing is saved on the server.')
+  expect(host.textContent).toContain('python-fundamentals')
   expect(host.textContent).toContain('loop-sum/sum-prices')
   expect(host.textContent).toContain('The evaluation run is refused if this exercise has no sample attempt.')
 
@@ -179,11 +189,12 @@ it('opens with empty fields matching learner turn count (zero prefilled text), a
   })
   expect(checkbox.getAttribute('aria-checked')).toBe('true')
 
-  const yaml = "  - key: pilot-a1b2c3d4\n    category: debugging\n    exercise: loop-sum/sum-prices\n    added_on: '2026-12-19'\n    turns:\n      - message: My accumulator never updates inside the loop.\n        code: attempt\n"
+  const yaml = "  - key: pilot-a1b2c3d4\n    course: python-fundamentals\n    category: debugging\n    exercise: loop-sum/sum-prices\n    added_on: '2026-12-19'\n    turns:\n      - message: My accumulator never updates inside the loop.\n        code: attempt\n"
   mocks.buildEvalCase.mockResolvedValue({
     data: {
       eval_case: {
         key: 'pilot-a1b2c3d4',
+        course: 'python-fundamentals',
         category: 'debugging',
         exercise: 'loop-sum/sum-prices',
         added_on: '2026-12-19',
@@ -212,6 +223,7 @@ it('opens with empty fields matching learner turn count (zero prefilled text), a
   const resultPanel = host.querySelector('[data-eval-case-result]')!
   expect(resultPanel).toBeTruthy()
   expect(host.textContent).toContain('pilot-a1b2c3d4')
+  expect(resultPanel.textContent).toContain('python-fundamentals')
   // Uses shared CodeBlock (not a textarea) with only one Copy control
   expect(resultPanel.querySelector('textarea')).toBeNull()
   expect(resultPanel.querySelector('.code-block')).toBeTruthy()
@@ -349,7 +361,7 @@ it('does not mark an edited draft as copied when an in-flight copy resolves late
 
   mocks.buildEvalCase.mockResolvedValue({
     data: {
-      eval_case: { key: 'pilot-11223344', category: 'debugging', exercise: 'loop-sum/sum-prices', added_on: '2026-12-19', turns: [{ message: 'First draft wording.' }, { message: 'Second draft wording.' }] },
+      eval_case: { key: 'pilot-11223344', course: 'python-fundamentals', category: 'debugging', exercise: 'loop-sum/sum-prices', added_on: '2026-12-19', turns: [{ message: 'First draft wording.' }, { message: 'Second draft wording.' }] },
       yaml: '  - key: pilot-11223344\n',
     },
     error: null,
@@ -402,7 +414,7 @@ it('guards unsaved drafts when navigating away and clears the guard after copyin
 
   mocks.buildEvalCase.mockResolvedValue({
     data: {
-      eval_case: { key: 'pilot-deadbeef', category: 'debugging', exercise: 'loop-sum/sum-prices', added_on: '2026-12-19', turns: [{ message: 'Unsaved synthetic turn wording.' }, { message: 'Second synthetic turn.' }] },
+      eval_case: { key: 'pilot-deadbeef', course: 'python-fundamentals', category: 'debugging', exercise: 'loop-sum/sum-prices', added_on: '2026-12-19', turns: [{ message: 'Unsaved synthetic turn wording.' }, { message: 'Second synthetic turn.' }] },
       yaml: "  - key: pilot-deadbeef\n",
     },
     error: null,
@@ -417,4 +429,110 @@ it('guards unsaved drafts when navigating away and clears the guard after copyin
 
   await act(async () => router.navigate('/hint-helper/review'))
   expect(router.state.location.pathname).toBe('/hint-helper/review')
+})
+
+it('locks the whole evaluation case form while a Fine save is in progress, unlocks with draft intact on failure, and closes on success', async () => {
+  await renderReview('problem')
+  const openBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-eval-case-builder] button')].find((b) => b.textContent?.includes('Make an evaluation case'))!
+  await act(async () => openBtn.click())
+
+  const select = host.querySelector<HTMLSelectElement>('[data-eval-case-builder] select')!
+  const [turn1, turn2] = [...host.querySelectorAll<HTMLTextAreaElement>('[data-eval-case-builder] textarea')]
+  const attachBtn = host.querySelector<HTMLButtonElement>('[data-eval-case-builder] button[role="checkbox"]')!
+
+  await act(async () => {
+    setValue(select, 'debugging')
+    setValue(turn1, 'Synthetic wording kept across failed save.')
+    setValue(turn2, 'Second turn kept across failed save.')
+    attachBtn.click()
+  })
+
+  // Trigger a slow Fine save (returns a deferred promise)
+  let resolveSave!: (value: unknown) => void
+  mocks.mark.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+
+  const fineBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Fine'))!
+  await act(async () => fineBtn.click())
+  const saveFineBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Save as fine'))!
+  await act(async () => saveFineBtn.click())
+  const confirmFineBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes('Discard draft and save as fine'))!
+  await act(async () => { confirmFineBtn.click() })
+
+  // Every control inside the builder is disabled while saving is in progress
+  const builder = host.querySelector('[data-eval-case-builder="9"]')!
+  const hideBtn = [...builder.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Hide form'))!
+  const addBtn = [...builder.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Add turn'))!
+  const removeBtns = [...builder.querySelectorAll<HTMLButtonElement>('button[aria-label^="Remove learner turn"]')]
+  const buildBtn = [...builder.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Build evaluation case'))!
+  const closeBtn = [...builder.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Close')!
+
+  expect(hideBtn.disabled).toBe(true)
+  expect(select.disabled).toBe(true)
+  expect(turn1.disabled).toBe(true)
+  expect(turn2.disabled).toBe(true)
+  expect(removeBtns).toHaveLength(2)
+  expect(removeBtns.every((b) => b.disabled)).toBe(true)
+  expect(addBtn.disabled).toBe(true)
+  expect(attachBtn.disabled).toBe(true)
+  expect(buildBtn.disabled).toBe(true)
+  expect(closeBtn.disabled).toBe(true)
+
+  // Save fails -> form unlocks and preserves all draft wording and state
+  await act(async () => { resolveSave({ data: null, error: 'Network error', status: 500 }) })
+
+  expect(host.textContent).toContain('Network error')
+  expect(hideBtn.disabled).toBe(false)
+  expect(select.disabled).toBe(false)
+  expect(select.value).toBe('debugging')
+  expect(turn1.disabled).toBe(false)
+  expect(turn1.value).toBe('Synthetic wording kept across failed save.')
+  expect(turn2.disabled).toBe(false)
+  expect(turn2.value).toBe('Second turn kept across failed save.')
+  expect(removeBtns.every((b) => !b.disabled)).toBe(true)
+  expect(addBtn.disabled).toBe(false)
+  expect(attachBtn.disabled).toBe(false)
+  expect(attachBtn.getAttribute('aria-checked')).toBe('true')
+  expect(buildBtn.disabled).toBe(false)
+  expect(closeBtn.disabled).toBe(false)
+
+  // Saving an updated Problem note also locks the form during save and unlocks with draft intact on success
+  let resolveProblemSave!: (value: unknown) => void
+  mocks.mark.mockImplementationOnce(() => new Promise((resolve) => { resolveProblemSave = resolve }))
+  const problemBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Problem'))!
+  await act(async () => problemBtn.click())
+  const saveProblemBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Save as problem'))!
+  await act(async () => { saveProblemBtn.click() })
+  expect(turn1.disabled).toBe(true)
+  expect(buildBtn.disabled).toBe(true)
+
+  await act(async () => { resolveProblemSave({ data: { mark: reviewResponse('problem').data.mark }, error: null, status: 200 }) })
+  expect(turn1.disabled).toBe(false)
+  expect(turn1.value).toBe('Synthetic wording kept across failed save.')
+  expect(buildBtn.disabled).toBe(false)
+
+  // Now save as Fine -> locks again, and on success unmounts the builder
+  let resolveSecondSave!: (value: unknown) => void
+  mocks.mark.mockImplementationOnce(() => new Promise((resolve) => { resolveSecondSave = resolve }))
+  await act(async () => fineBtn.click())
+  const retrySaveBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Save as fine'))!
+  await act(async () => retrySaveBtn.click())
+  const confirmRetryBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes('Discard draft and save as fine'))!
+  await act(async () => { confirmRetryBtn.click() })
+
+  expect(turn1.disabled).toBe(true)
+  expect(buildBtn.disabled).toBe(true)
+
+  const fineResponse = reviewResponse('fine').data.mark
+  await act(async () => { resolveSecondSave({ data: { mark: fineResponse }, error: null, status: 200 }) })
+  expect(host.querySelector('[data-eval-case-builder]')).toBeNull()
+})
+
+it('disables building and warns when the exercise lacks a course package key', async () => {
+  await renderReview('problem', 'loop-sum/sum-prices', null)
+  const openBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-eval-case-builder] button')].find((b) => b.textContent?.includes('Make an evaluation case'))!
+  await act(async () => openBtn.click())
+
+  expect(host.textContent).toContain('This exercise has no course package key yet, so it cannot be named in the evaluation suite.')
+  const buildBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-eval-case-builder] button')].find((b) => b.textContent?.includes('Build evaluation case'))!
+  expect(buildBtn.disabled).toBe(true)
 })

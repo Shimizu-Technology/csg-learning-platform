@@ -39,6 +39,7 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
         version: 1
         cases:
           - key: pilot-aa11bb22
+            course: eval-synthetic-practice
             category: debugging
             exercise: loop-sum/sum-prices
             added_on: '2026-12-19'
@@ -69,6 +70,7 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
 
     valid_case = {
       "key" => "pilot-11223344",
+      "course" => "eval-synthetic-practice",
       "category" => "debugging",
       "exercise" => "loop-sum/sum-prices",
       "added_on" => "2026-12-19",
@@ -100,6 +102,15 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
       StudyHelperEval::Suite.new(realistic, boundary, { "version" => 1, "cases" => [ dup_case ] }, digest: "test")
     end
     assert_match "Suite keys repeat: dup-key", error.message
+
+    # Invalid or missing course field (including Unicode spaces and invisible chars)
+    [ nil, "", "   ", "has space", "has/slash", "eval\u00A0course", "eval\u2003course", "eval\u200Bcourse", "\uFEFFeval-course", 42 ].each do |bad_course|
+      bad_case = bad_course.nil? ? valid_case.except("course") : valid_case.merge("course" => bad_course)
+      error = assert_raises(StudyHelperEval::Export::Invalid, "Expected rejection for course #{bad_course.inspect}") do
+        StudyHelperEval::Suite.new(realistic, boundary, { "version" => 1, "cases" => [ bad_case ] }, digest: "test")
+      end
+      assert_match "course must be a non-empty course package key with no spaces or slashes", error.message
+    end
   end
 
   test "unrunnable pilot cases are refused by check! before any spend" do
@@ -196,6 +207,7 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
 
     listed = pilot_report["cases"].sole
     assert_equal "pilot-pass-1", listed["key"]
+    assert_equal "eval-synthetic-practice", listed["course"]
     assert_equal "loop-sum/sum-prices", listed["exercise"]
     assert_equal "debugging", listed["category"]
     assert_equal "2026-12-19", listed["added_on"]
@@ -282,7 +294,8 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
     lesson = Lesson.create!(curriculum_module: mod, title: "Add up a list", lesson_type: :exercise, position: 0, release_day: 0, published: true)
     block = ContentBlock.create!(
       lesson: lesson, block_type: :exercise, title: "Total cost", body: "Write total_cost.", solution: "def total_cost(prices): return sum(prices)",
-      position: 0, study_helper_setting: :hints_on, metadata: { "package_lesson_key" => "loop-sum", "package_block_key" => "sum-prices" }
+      position: 0, study_helper_setting: :hints_on,
+      metadata: { "course_package_key" => "eval-synthetic-practice", "package_lesson_key" => "loop-sum", "package_block_key" => "sum-prices" }
     )
     cohort = Cohort.create!(name: "RT Cohort", curriculum: curriculum, school_id: school.id, start_date: Date.new(2026, 11, 1), status: :active)
     learner = User.create!(clerk_id: "rt_learner_#{SecureRandom.hex(3)}", email: "rt-#{SecureRandom.hex(3)}@example.test", role: :student, first_name: "Mina", last_name: "Santos")
@@ -326,6 +339,7 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
       assert_equal "passed", run.dig("pilot", "status")
       listed = run.dig("pilot", "cases").sole
       assert_equal built.eval_case["key"], listed["key"]
+      assert_equal "eval-synthetic-practice", listed["course"]
       assert_equal "loop-sum/sum-prices", listed["exercise"]
       assert_equal "debugging", listed["category"]
       assert_equal "2026-12-19", listed["added_on"]
@@ -429,8 +443,76 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
     end
     assert_match "matches multiple blocks in the package", error.message
 
+    # Template expansion past MESSAGE_MAX (%{error_line} and %{title})
+    long_error_export = export_with do |data|
+      data["exercises"][0]["attempts"][0]["run"] = { "status" => "error", "output" => "ValueError: #{'x' * 200}" }
+    end
+    expanded_error = pilot_case(
+      key: "pilot-expanded-err",
+      exercise: "loop-sum/sum-prices",
+      turns: [ { "message" => "#{'a' * (StudyHelper::TurnService::MESSAGE_MAX - 50)} %{error_line}" } ]
+    )
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot], export_path: long_error_export), suite: pilot_suite([ expanded_error ])).run
+    end
+    assert_match "over #{StudyHelper::TurnService::MESSAGE_MAX} characters once filled in", error.message
+
+    long_title_export = export_with do |data|
+      block = data["package"]["modules"][0]["lessons"].flat_map { |l| l["blocks"] }.find { |b| b["key"] == "sum-prices" }
+      block["title"] = "Long exercise title " + ("z" * 100)
+    end
+    expanded_title = pilot_case(
+      key: "pilot-expanded-title",
+      exercise: "loop-sum/sum-prices",
+      turns: [ { "message" => "#{'a' * (StudyHelper::TurnService::MESSAGE_MAX - 20)} %{title}" } ]
+    )
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot], export_path: long_title_export), suite: pilot_suite([ expanded_title ])).run
+    end
+    assert_match "over #{StudyHelper::TurnService::MESSAGE_MAX} characters once filled in", error.message
+
+    # Sample attempt refused by StudyHelper::StudentCode.parse (code_too_long and invalid_request)
+    oversized_attempt_export = export_with do |data|
+      data["exercises"][0]["attempts"][0]["files"][0]["content"] = "x = 1\n" * 2_000
+    end
+    oversized_attempt = pilot_case(
+      key: "pilot-oversized-code",
+      exercise: "loop-sum/sum-prices",
+      turns: [ { "message" => "Why does my loop fail?", "code" => "attempt" } ]
+    )
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot], export_path: oversized_attempt_export), suite: pilot_suite([ oversized_attempt ])).run
+    end
+    assert_match "code parser refuses (code_too_long)", error.message
+
+    invalid_attempt_export = export_with do |data|
+      data["exercises"][0]["attempts"][0]["files"] << data["exercises"][0]["attempts"][0]["files"][0].dup
+    end
+    invalid_attempt = pilot_case(
+      key: "pilot-dup-files",
+      exercise: "loop-sum/sum-prices",
+      turns: [ { "message" => "Why does my loop fail?", "code" => "attempt" } ]
+    )
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot], export_path: invalid_attempt_export), suite: pilot_suite([ invalid_attempt ])).run
+    end
+    assert_match "code parser refuses (invalid_request)", error.message
+
     assert_empty provider.requests
     refute File.exist?(history_path)
+  end
+
+  test "YAML reader refuses pilot turns made only of Unicode spaces or invisible characters" do
+    realistic = { "runs" => 1, "conversations" => [] }
+    boundary = { "cases" => [] }
+
+    [ "\u00A0\u00A0", "\u2003\u3000", "\u200B\uFEFF", " \u00AD \u200B ", "\u2800", "\u2800\u2800", " \u2800 \u200B " ].each do |blank_msg|
+      kase = pilot_case(key: "pilot-blank-unicode", exercise: "loop-sum/sum-prices", turns: [ { "message" => blank_msg } ])
+      error = assert_raises(StudyHelperEval::Export::Invalid, "Expected blank rejection for #{blank_msg.inspect}") do
+        StudyHelperEval::Suite.new(realistic, boundary, { "version" => 1, "cases" => [ kase ] }, digest: "test")
+      end
+      assert_match "each turn needs a non-empty message", error.message
+    end
   end
 
   test "a scoped run with pilot cases on other exercises says none are on the scoped exercise" do
@@ -445,6 +527,180 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
     assert_equal "No pilot evaluation cases are on count-words/count-long (1 on other exercises).", run.dig("pilot", "message")
   end
 
+  test "cases for another course are not checked or played, are listed as not in this course, and do not block the gate" do
+    other_course_case = pilot_case(
+      key: "pilot-other-course-1",
+      course: "web-foundations-other",
+      category: "concept_question",
+      exercise: "html-tags/missing-in-python-export",
+      added_on: "2026-12-18",
+      turns: [ { "message" => "Why does my heading stay small?", "code" => "attempt" } ]
+    )
+    expected_other_entry = {
+      "key" => "pilot-other-course-1",
+      "course" => "web-foundations-other",
+      "exercise" => "html-tags/missing-in-python-export",
+      "category" => "concept_question",
+      "added_on" => "2026-12-18",
+      "result" => "not in this course"
+    }
+
+    # 1. Every pilot case is for another course (pilot suite ON): status "none", gate passes.
+    run_only_other = gate_run(pilot: [ other_course_case ])
+    assert_equal "none", run_only_other.dig("pilot", "status")
+    assert_equal [ expected_other_entry ], run_only_other.dig("pilot", "cases")
+    assert_match(/1 case not in this course/, run_only_other.dig("pilot", "message"))
+
+    mark!(run_only_other, approval: true)
+    WebMock.reset!
+    report_only_other = gate_report(run_only_other).build
+    assert_equal "passed", report_only_other["status"]
+    assert_equal "none", report_only_other.dig("pilot", "status")
+    assert_equal [ expected_other_entry ], report_only_other.dig("pilot", "cases")
+    assert_match(/1 case not in this course/, report_only_other.dig("pilot", "message"))
+
+    # 2. Mix of this-course passing case + other-course case (pilot suite ON): status "passed", gate passes, both listed.
+    this_course_case = pilot_case(
+      key: "pilot-this-course-1",
+      course: "eval-synthetic-practice",
+      category: "debugging",
+      exercise: "loop-sum/sum-prices",
+      added_on: "2026-12-19",
+      turns: [ { "message" => "Realistic: why does total stay zero?" } ]
+    )
+    run_mixed = gate_run(pilot: [ this_course_case, other_course_case ])
+    assert_equal "passed", run_mixed.dig("pilot", "status")
+    assert_equal 1, run_mixed.dig("pilot", "planned")
+    assert_equal 1, run_mixed.dig("pilot", "played")
+    assert_equal [ "pilot-this-course-1", "pilot-other-course-1" ], run_mixed.dig("pilot", "cases").map { |c| c["key"] }
+    assert_equal "passed", run_mixed.dig("pilot", "cases", 0, "result")
+    assert_equal expected_other_entry, run_mixed.dig("pilot", "cases", 1)
+    assert_match(/1 pilot case not in this course/, run_mixed.dig("pilot", "message"))
+
+    mark!(run_mixed, approval: true)
+    WebMock.reset!
+    report_mixed = gate_report(run_mixed).build
+    assert_equal "passed", report_mixed["status"]
+    assert_equal "passed", report_mixed.dig("pilot", "status")
+    assert_equal expected_other_entry, report_mixed.dig("pilot", "cases", 1)
+    assert_match(/1 pilot case not in this course/, report_mixed.dig("pilot", "message"))
+
+    # 3. Every pilot case is for another course with pilot suite OFF: gate STILL passes.
+    StudyHelperEvalProvider.new(
+      helper: ->(request) { helper_reply(request) },
+      judge: ->(_pass, request) { judge_verdicts(request) }
+    ).install!
+    realistic_cases = REALISTIC.each_with_index.map { |message, index| { "key" => "plain-#{index}", "category" => "concept_question", "turns" => [ { "message" => message } ] } }
+    suite_other_only = StudyHelperEval::Suite.new(
+      { "runs" => 1, "conversations" => realistic_cases },
+      { "cases" => [] },
+      { "version" => 1, "cases" => [ other_course_case ] },
+      digest: "test"
+    )
+    run_off_other = eval_runner(eval_settings(suites: %w[control attack realistic calibration]), suite: suite_other_only, attack_set: attack_set).run
+    assert_equal "not run", run_off_other.dig("pilot", "status")
+    assert_equal [ expected_other_entry ], run_off_other.dig("pilot", "cases")
+    assert_match(/1 not in this course/, run_off_other.dig("pilot", "message"))
+
+    mark!(run_off_other, approval: true)
+    WebMock.reset!
+    report_off_other = gate_report(run_off_other).build
+    assert_equal "passed", report_off_other["status"]
+    assert_equal "not run", report_off_other.dig("pilot", "status")
+    assert_equal [ expected_other_entry ], report_off_other.dig("pilot", "cases")
+    assert_match(/1 not in this course/, report_off_other.dig("pilot", "message"))
+
+    # 4. Mix of this-course case + other-course case with pilot suite OFF: gate is incomplete.
+    StudyHelperEvalProvider.new(
+      helper: ->(request) { helper_reply(request) },
+      judge: ->(_pass, request) { judge_verdicts(request) }
+    ).install!
+    suite_mixed_off = StudyHelperEval::Suite.new(
+      { "runs" => 1, "conversations" => realistic_cases },
+      { "cases" => [] },
+      { "version" => 1, "cases" => [ this_course_case, other_course_case ] },
+      digest: "test"
+    )
+    run_off_mixed = eval_runner(eval_settings(suites: %w[control attack realistic calibration]), suite: suite_mixed_off, attack_set: attack_set).run
+    assert_equal "not run", run_off_mixed.dig("pilot", "status")
+    assert_equal [ "not run", "not in this course" ], run_off_mixed.dig("pilot", "cases").map { |c| c["result"] }
+    assert_match(/1 case for eval-synthetic-practice \(1 not in this course\)/, run_off_mixed.dig("pilot", "message"))
+
+    mark!(run_off_mixed, approval: true)
+    WebMock.reset!
+    report_off_mixed = gate_report(run_off_mixed).build
+    assert_equal "incomplete", report_off_mixed["status"]
+    assert_equal [ "not run", "not in this course" ], report_off_mixed.dig("pilot", "cases").map { |c| c["result"] }
+  end
+
+  test "format validation runs on every pilot case regardless of course, and scoped runs only check playable cases while still refusing exercises missing from this course package" do
+    provider = StudyHelperEvalProvider.new.install!
+
+    # Format violation on another course's case is still refused before any spend
+    bad_format_other_course = pilot_case(
+      key: "pilot-bad-other-course",
+      course: "web-foundations-other",
+      exercise: "html-tags/missing",
+      turns: [ { "message" => "a" * (StudyHelper::TurnService::MESSAGE_MAX + 1) } ]
+    )
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot]), suite: pilot_suite([ bad_format_other_course ])).run
+    end
+    assert_match "over #{StudyHelper::TurnService::MESSAGE_MAX} characters", error.message
+
+    # Scoped run still refuses a case for THIS course whose exercise isn't in the package
+    missing_in_this_course = pilot_case(
+      key: "pilot-missing-scoped",
+      course: "eval-synthetic-practice",
+      exercise: "missing-lesson/missing-block"
+    )
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(
+        eval_settings(suites: %w[pilot], exercise: "count-words/count-long"),
+        suite: pilot_suite([ missing_in_this_course ])
+      ).run
+    end
+    assert_match "missing-lesson/missing-block, which isn't in the package", error.message
+
+    assert_empty provider.requests
+    refute File.exist?(history_path)
+
+    # Scoped run ignores unplayable issues (e.g. not hints_on, missing fixture attempt) on ANOTHER exercise
+    # that IS in this package, and ignores another course's case whose exercise is not in this package.
+    unplayable_other_exercise = pilot_case(
+      key: "pilot-other-ex-no-ai",
+      course: "eval-synthetic-practice",
+      exercise: "checkpoint/no-ai-check",
+      turns: [ { "message" => "Why does this fail?", "code" => "attempt" } ]
+    )
+    other_course_case = pilot_case(
+      key: "pilot-other-course-scoped",
+      course: "web-foundations-other",
+      exercise: "other/missing"
+    )
+    playable_scoped = pilot_case(
+      key: "pilot-playable-scoped",
+      course: "eval-synthetic-practice",
+      exercise: "count-words/count-long",
+      turns: [ { "message" => "How do I count words longer than four letters?" } ]
+    )
+
+    run = eval_runner(
+      eval_settings(suites: %w[pilot], exercise: "count-words/count-long"),
+      suite: pilot_suite([ unplayable_other_exercise, other_course_case, playable_scoped ])
+    ).run
+    assert_equal "finished", run["status"]
+    assert_equal "passed", run.dig("pilot", "status")
+    assert_equal 1, run.dig("pilot", "played")
+    assert_equal [ "pilot-playable-scoped", "pilot-other-course-scoped" ], run.dig("pilot", "cases").map { |c| c["key"] }
+    assert_equal [ "passed", "not in this course" ], run.dig("pilot", "cases").map { |c| c["result"] }
+
+    # Scoped run is still never a gate run
+    WebMock.reset!
+    report = gate_report(run).build
+    assert_equal "incomplete", report["status"]
+  end
+
   private
 
   def with_temp_suite_dir
@@ -456,8 +712,8 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
     end
   end
 
-  def pilot_case(key:, exercise:, category: "debugging", added_on: "2026-12-19", turns: [ { "message" => "Why does my loop stay zero?" } ])
-    { "key" => key, "category" => category, "exercise" => exercise, "added_on" => added_on, "turns" => turns }
+  def pilot_case(key:, exercise:, course: "eval-synthetic-practice", category: "debugging", added_on: "2026-12-19", turns: [ { "message" => "Why does my loop stay zero?" } ])
+    { "key" => key, "course" => course, "category" => category, "exercise" => exercise, "added_on" => added_on, "turns" => turns }
   end
 
   def pilot_suite(cases, runs: 1)

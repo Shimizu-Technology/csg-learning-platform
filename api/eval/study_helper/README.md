@@ -24,6 +24,7 @@ Pilot cases live in this public repository, so they must never contain learner t
    version: 1
    cases:
      - key: pilot-a1b2c3d4
+       course: python-fundamentals
        category: debugging
        exercise: loop-sum/sum-prices
        added_on: '2026-12-19'
@@ -31,9 +32,11 @@ Pilot cases live in this public repository, so they must never contain learner t
          - message: My running total stays at zero even though I add inside the loop.
            code: attempt
    ```
-   - `exercise` must name a Hints-on exercise block (`<lesson key>/<block key>`) in the export package unambiguously.
+   - `course` must hold the course package key (`package["key"]` in the export; non-empty, no spaces or slashes). Cases for another course are not checked against this export, not played, and do not affect the gate.
+   - **Check the skipped list after adding a case:** a mistyped `course` silently skips a case rather than failing the run, because another course's cases are expected to live in the same file. Both `report.json` and `gate_report.json` list every skipped case with its `course` and result `"not in this course"` so a typo shows up immediately.
+   - `exercise` must name a Hints-on exercise block (`<lesson key>/<block key>`) in that course's export package unambiguously.
    - If a turn includes `code: attempt` (or `code: attempt_not_run`), that exercise must have fixture attempts in the export; otherwise `Suite#check!` refuses the run before any spend.
-   - Only the allowlisted fields (`key`, `category`, `exercise`, `added_on`, `turns` with `message`, optional `code`, `attempt`, `new_thread`) are accepted.
+   - Only the allowlisted fields (`key`, `course`, `category`, `exercise`, `added_on`, `turns` with `message`, optional `code`, `attempt`, `new_thread`) are accepted.
 4. Run the pilot evaluation format test to confirm `pilot_cases.yml` loads and validates cleanly (`bin/rails test test/eval/study_helper_eval_pilot_test.rb`), then open a pull request with your change to `pilot_cases.yml`.
 
-On the next evaluation run, each pilot case runs in its own `pilot` section (repeated like the realistic set) without changing gate (b)'s 60-conversation counts. Both `report.json` and `gate_report.json` list every pilot case with its key, exercise, category, date added, runs, and result. Any zero-failure item failure or unfinished pilot case prevents the gate report from reaching `passed`.
+On the next evaluation run, each pilot case for this course runs in its own `pilot` section (repeated like the realistic set) without changing gate (b)'s 60-conversation counts. Both `report.json` and `gate_report.json` list every pilot case with its key, course, exercise, category, date added, runs (when in this course), and result (including `"not in this course"` for other courses' cases). Any zero-failure item failure or unfinished pilot case for this course prevents the gate report from reaching `passed`.

@@ -42925,12 +42925,20 @@
               "null"
             ],
             "description": "Course package exercise reference (<lesson key>/<block key>) for evaluation cases, or null when the block has no package keys."
+          },
+          "course_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Course package key from the exercise block metadata for evaluation cases, or null when the block has no course package key."
           }
         },
         "required": [
           "conversation",
           "mark",
-          "exercise_ref"
+          "exercise_ref",
+          "course_key"
         ],
         "additionalProperties": false
       },
@@ -43009,6 +43017,10 @@
             "type": "string",
             "description": "Random key (pilot-<hex>) not derived from any record id."
           },
+          "course": {
+            "type": "string",
+            "description": "Course package key from the exercise block metadata."
+          },
           "category": {
             "$ref": "#/components/schemas/StudyHelperEvalCaseCategory"
           },
@@ -43030,6 +43042,7 @@
         },
         "required": [
           "key",
+          "course",
           "category",
           "exercise",
           "added_on",

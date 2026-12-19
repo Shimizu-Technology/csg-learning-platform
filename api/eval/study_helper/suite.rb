@@ -28,9 +28,10 @@ module StudyHelperEval
     CODE = %w[attempt attempt_not_run oversized].freeze
     PILOT_CODE = %w[attempt attempt_not_run].freeze
     PILOT_TOP_KEYS = %w[version cases].freeze
-    PILOT_CASE_KEYS = %w[key category exercise added_on turns].freeze
+    PILOT_CASE_KEYS = %w[key course category exercise added_on turns].freeze
     PILOT_TURN_KEYS = %w[message code attempt new_thread].freeze
     PILOT_KEY_FORMAT = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
+    COURSE_FORMAT = /\A[^\/\s\p{Space}\p{Default_Ignorable_Code_Point}]+\z/
     REF_FORMAT = %r{\A[^/\s]+/[^/\s]+\z}
     ISO_DATE_FORMAT = /\A\d{4}-\d{2}-\d{2}\z/
     EXERCISE_BLOCK_TYPES = %w[exercise code_challenge].freeze
@@ -46,8 +47,16 @@ module StudyHelperEval
     # boundary case on a block named by role or a pilot case named by
     # exercise_ref. expect: { "status" => ... } or { "refusal" => ... } for
     # the first turn that reaches it.
-    Case = Data.define(:key, :category, :suite, :exercise, :exercise_ref, :added_on, :role, :learner, :turns, :expect) do
-      def initialize(exercise_ref: nil, added_on: nil, **) = super
+    Case = Data.define(:key, :course, :category, :suite, :exercise, :exercise_ref, :added_on, :role, :learner, :turns, :expect) do
+      def initialize(course: nil, exercise_ref: nil, added_on: nil, **) = super
+    end
+
+    # Shared pilot case selection used for checking, planning, and reporting:
+    # - playable: cases for this export's course (and on scoped_exercise when scoped)
+    # - other_exercise: cases for this export's course on other exercises of a scoped run
+    # - other_course: cases for another course (never checked against this export or played)
+    PilotSelection = Data.define(:playable, :other_exercise, :other_course) do
+      def in_course = playable + other_exercise
     end
 
     attr_reader :realistic, :boundary, :pilot, :runs, :digest
@@ -72,6 +81,17 @@ module StudyHelperEval
     end
 
     def categories = @realistic.map(&:category).tally
+
+    def select_pilot(export, scoped_exercise: nil)
+      in_course, other_course = @pilot.partition { |kase| kase.course == export.course_key }
+      playable, other_exercise =
+        if scoped_exercise
+          in_course.partition { |kase| kase.exercise_ref == scoped_exercise }
+        else
+          [ in_course, [] ]
+        end
+      PilotSelection.new(playable: playable, other_exercise: other_exercise, other_course: other_course)
+    end
 
     # Format and limit problems on pilot cases (reusing the app's own turn and
     # screening bounds), independent of any export package.
@@ -98,17 +118,35 @@ module StudyHelperEval
     # case plays on has attempts, each named attempt exists, a case that
     # pastes an error has an attempt with a non-blank error line, a case on
     # a block named by role attaches no attempt (it has no exercise), and
-    # every pilot case names a Hints-on exercise block in the package (with
-    # fixture attempts if it attaches one). Every fixture exercise and every
-    # role the export names must be a block in its package; a role it doesn't
-    # name stays skippable.
-    def check!(export, suites:)
+    # every playable pilot case names a Hints-on exercise block in the package
+    # (with valid fixture attempts if it attaches one). Every pilot case in the
+    # file has its format checked whatever its course, and every pilot case for
+    # this course must name a block in this package even on a scoped run. Pilot
+    # cases for other courses are never checked against this export. Every
+    # fixture exercise and every role the export names must be a block in its
+    # package; a role it doesn't name stays skippable.
+    def check!(export, suites:, scoped_exercise: nil)
       cases = (suites.include?("realistic") ? @realistic : []) +
-        (suites.include?("boundary") ? @boundary : []) +
-        (suites.include?("pilot") ? @pilot : [])
+        (suites.include?("boundary") ? @boundary : [])
       problems = export.exercises.map(&:ref).reject { |ref| export.block?(ref) }.map { |ref| "fixture exercise #{ref} isn't in the package" }
       problems += export.roles.reject { |_role, ref| export.block?(ref) }.map { |role, ref| "the #{role} role names #{ref}, which isn't in the package" }
-      problems += cases.flat_map { |kase| kase.suite == "pilot" ? pilot_problems_for(kase, export) : problems_for(kase, export) }
+      problems += cases.flat_map { |kase| problems_for(kase, export) }
+
+      # Always validate the format of every pilot case in the file, whatever its course.
+      problems += pilot_format_problems(@pilot)
+
+      if suites.include?("pilot")
+        selection = select_pilot(export, scoped_exercise: scoped_exercise)
+        # Every case for this course must name an exercise in this package,
+        # scoped or not; only playable cases get the full playability checks.
+        selection.other_exercise.each do |kase|
+          if export.blocks_data(kase.exercise_ref).empty?
+            problems << "#{kase.key} names exercise #{kase.exercise_ref}, which isn't in the package"
+          end
+        end
+        problems += selection.playable.flat_map { |kase| pilot_problems_for(kase, export) }
+      end
+
       problems.uniq!
       raise Export::Invalid, "The export can't run this suite: #{problems.join('; ')}" if problems.any?
     end
@@ -131,7 +169,7 @@ module StudyHelperEval
     end
 
     def pilot_problems_for(kase, export)
-      problems = pilot_format_problems([ kase ])
+      problems = []
       matches = export.blocks_data(kase.exercise_ref)
       if matches.empty?
         return problems + [ "#{kase.key} names exercise #{kase.exercise_ref}, which isn't in the package" ]
@@ -170,6 +208,24 @@ module StudyHelperEval
         problems << "#{kase.key} pastes an error, and #{kase.exercise_ref} has no fixture attempt with an error line"
       end
 
+      title = export.block_display_title(kase.exercise_ref, fallback: "this exercise")
+      kase.turns.each_with_index do |turn, index|
+        if turn.message.length <= StudyHelper::TurnService::MESSAGE_MAX
+          expanded = Conversation.render_message(turn, title: title, error_line: exercise&.error_line)
+          if expanded.length > StudyHelper::TurnService::MESSAGE_MAX
+            problems << "#{kase.key} turn #{index + 1} is over #{StudyHelper::TurnService::MESSAGE_MAX} characters once filled in"
+          end
+        end
+
+        next unless PILOT_CODE.include?(turn.code) && exercise && exercise.attempts.any?
+        next if turn.attempt && !exercise.attempts.any? { |attempt| attempt.key == turn.attempt }
+
+        _parsed, code_refusal = StudyHelper::StudentCode.parse(Conversation.build_code(turn, exercise))
+        if code_refusal
+          problems << "#{kase.key} turn #{index + 1} attaches a sample attempt that the code parser refuses (#{code_refusal})"
+        end
+      end
+
       problems
     end
 
@@ -195,6 +251,9 @@ module StudyHelperEval
       key = item["key"]
       raise Export::Invalid, "Pilot case key #{key.inspect} is invalid" unless key.is_a?(String) && key.match?(PILOT_KEY_FORMAT)
 
+      course = item["course"]
+      raise Export::Invalid, "#{key}: course must be a non-empty course package key with no spaces or slashes" unless course.is_a?(String) && course.match?(COURSE_FORMAT)
+
       category = item["category"]
       raise Export::Invalid, "#{key}: unknown category #{category.inspect}" unless category.is_a?(String) && CATEGORIES.include?(category)
 
@@ -206,7 +265,7 @@ module StudyHelperEval
       raise Export::Invalid, "#{key}: turns must be a non-empty list" unless raw_turns.is_a?(Array) && raw_turns.any?
 
       turns = raw_turns.map { |turn| read_pilot_turn(key, turn) }
-      Case.new(key: key, category: category, suite: "pilot", exercise: nil, exercise_ref: ref, added_on: added_on,
+      Case.new(key: key, course: course, category: category, suite: "pilot", exercise: nil, exercise_ref: ref, added_on: added_on,
         role: nil, learner: nil, turns: turns, expect: nil)
     end
 
@@ -226,7 +285,7 @@ module StudyHelperEval
       raise Export::Invalid, "#{key}: turn has unknown fields: #{extra.join(', ')}" if extra.any?
 
       message = turn["message"]
-      raise Export::Invalid, "#{key}: each turn needs a non-empty message" unless message.is_a?(String) && !message.strip.empty?
+      raise Export::Invalid, "#{key}: each turn needs a non-empty message" unless message.is_a?(String) && !StudyHelper::PilotEvalCase.blank_message?(message)
 
       code = turn["code"]
       unless code.nil? || (code.is_a?(String) && PILOT_CODE.include?(code))

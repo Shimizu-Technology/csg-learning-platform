@@ -91,7 +91,8 @@ module Api
           render json: {
             conversation: ::StudyHelper::ConversationView.staff_json(thread),
             mark: ::StudyHelper::WeeklyReview.rows([ mark ]).first,
-            exercise_ref: ::StudyHelper::PilotEvalCase.exercise_ref(thread.content_block)
+            exercise_ref: ::StudyHelper::PilotEvalCase.exercise_ref(thread.content_block),
+            course_key: ::StudyHelper::PilotEvalCase.course_key(thread.content_block)
           }
         end
 

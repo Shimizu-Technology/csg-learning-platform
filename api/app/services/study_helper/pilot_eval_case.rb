@@ -51,17 +51,43 @@ module StudyHelper
     TEMPLATE_PLACEHOLDER = /%\{[^}\s]+\}/
     LINE_SEPARATORS = /\r\n?|\u0085|\u2028|\u2029/
     DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/
+    BLANK_ONLY = /\A[\p{Space}\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]*\z/
     COMBINING_MARKS = /\p{M}/
     REMOVABLE_APOSTROPHES = /['’‘ʼʻ`]/
     LITERAL_ESCAPES = /\\[ntr]/
-    CAMEL_SPLIT = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/
+    LOWER_TO_UPPER_SPLIT = /(?<=\p{Ll})(?=\p{Lu})/
+    ACRONYM_LOWER_SPLIT = /(?<=\p{Lu})(?=\p{Lu}\p{Ll})/
+    CAMEL_SPLIT = /#{LOWER_TO_UPPER_SPLIT}|#{ACRONYM_LOWER_SPLIT}/
 
-    # Refuse any home-folder path in a turn, whoever typed it.
+    # Ordinary short English function words that should not be joined across
+    # plain spaces or hyphens into a personal name (e.g. "is a" -> Isa,
+    # "and I" -> Andi, "in a" -> Ina, "what-is-a-loop/main" -> Isa).
+    SHORT_ENGLISH_WORDS = Set.new(%w[
+      a i
+      am an as at be by do go he if in is it me my no of on or so to up us we
+      and are but can did for had has her him his how its not our out she the too was who why you
+    ]).freeze
+    PLAIN_WORD_SEPARATOR = /\A(?:\p{Space}|-)+\z/
+    IDENTITY_SEPARATOR = /[\p{Space}\p{Pd}._'’‘ʼʻ`]/
+
+    # Standard English negative contractions stay whole in apostrophe_mode: :space
+    # so "don't" is not split into "don" + "t" for a learner named Don (while
+    # "Don's", "Don'll", "'Don't", and "don_total" still split and are refused).
+    ENGLISH_NT_CONTRACTION = /(?<![\p{L}\p{N}_'’‘ʼʻ`])(?:don|can|won|aren|shan|ain|isn|wasn|weren|didn|doesn|hasn|hadn|haven|wouldn|couldn|shouldn|mustn|needn|mightn)['’‘ʼʻ`]t(?![\p{L}\p{N}_'’‘ʼʻ`])/i
+
+    # Refuse any home-folder path in a turn, whoever typed it:
+    # - macOS /Users/<name> and Linux /home/<name> (case-sensitive so web routes
+    #   such as /users/42/edit are accepted);
+    # - WSL /mnt/<drive>/Users/<name> (case-insensitive);
+    # - Windows <drive>:\Users\<name>, doubled backslashes, or forward slashes.
+    # No trailing slash is required, which also catches folder names with spaces.
     HOME_FOLDER_PATH = %r{
-      (?:(?<![A-Za-z0-9_])/(?:Users|home)/[^\s/"'<>\\]+/)
+      (?:(?<![A-Za-z0-9_])/(?:Users|home)/[^\s/"'<>\\]+)
       |
-      (?:(?<![A-Za-z0-9_])[A-Za-z]:[/\\]Users[/\\][^\s/"'<>\\]+[/\\])
-    }ix
+      (?:(?<![A-Za-z0-9_])(?i:/mnt/[A-Za-z]/Users)/[^\s/"'<>\\]+)
+      |
+      (?:(?<![A-Za-z0-9_])[A-Za-z]:(?:/|\\{1,2})(?i:Users)(?:/|\\{1,2})[^\s/"'<>\\]+)
+    }x
 
     # Generic email local parts that should not become standalone identity tokens
     # (the full email address is still refused).
@@ -73,9 +99,12 @@ module StudyHelper
     # (exact name matches still take precedence and refuse exact names).
     COMMON_PREFIX_EXEMPTIONS = Set.new(%w[
       algorithm algorithms
+      arent
       balance balanced balances balancing
+      billion billions
       branch branches branching
       calculate calculated calculation calculator
+      cant
       cases
       chain chained chaining
       chance chances change changed changes changing channel channels
@@ -91,6 +120,7 @@ module StudyHelper
       contain contains container content contents context continue control
       copied copies copying
       count counted counter counters counting counts
+      couldnt
       database dataclass dataset datatype
       dates datetime
       debug debugger debugging
@@ -98,8 +128,11 @@ module StudyHelper
       define defined defining definition
       delete deleted deleting
       dictionary dictionaries dicts
+      didnt
       differ difference different
+      doesnt dont
       drawing drawn draws
+      earlier earliest early
       edges edited editing editor edits
       element elements
       empty error errors
@@ -118,17 +151,21 @@ module StudyHelper
       finding finds first
       float floats floating
       format formatted formatting forms formula
+      frankly
       function functions
       games general generally generate generated generates generating generator generators generic
       given gives giving
       grace graceful gracefully
       greater greatest
       group grouped grouping groups
+      hadnt
       handle handled handler handling
       hashed hashes hashing hashmap hashtable
+      hasnt havent
       header headers heading
       helper helpers helpful helping helps
       hinted hinting hints
+      hopeful hopefully
       import imported importing imports important
       indent indented indentation indentationerror index indexed indexes indexerror indexing indices
       infinite infinity information
@@ -137,6 +174,7 @@ module StudyHelper
       insert inserted inserting
       instance instances instead instruction instructions
       integer integers interactive interface internal interpret interpreter
+      isnt
       items
       iterable iterate iterated iterating iteration iterations iterator
       joined joining joins
@@ -170,6 +208,7 @@ module StudyHelper
       mark marked marker markers market markets marking markdown markup
       match matched matches matching
       mathematical maths
+      matter matters
       maximum maximize
       meaning meaningful means meant
       member members membership
@@ -178,6 +217,7 @@ module StudyHelper
       message messages
       method methods
       middle
+      mightnt
       minimal minimize minimum minute minutes
       missed missing
       model models modes
@@ -186,8 +226,10 @@ module StudyHelper
       moreover
       move moved movement moves moving
       multi multiple multiplication multiplied multiply multiplying
+      mustnt
       named nameerror names namespace naming
       needed needing needs
+      neednt
       nested nesting
       nodes nonlocal
       normal normalize normalized normalizing normally
@@ -293,8 +335,10 @@ module StudyHelper
       server service
       setter setting settings
       shape shapes
+      shant
       share shared sharing
       short shortcut shorter shortest
+      shouldnt
       showed showing shown shows
       sides
       signature signed signing signs
@@ -315,6 +359,7 @@ module StudyHelper
       split splits splitting
       square squared squares
       stack stacked stacks
+      stand standard standards standing stands
       start started starter starting starts
       state stated statement statements states static status
       stayed staying stays
@@ -349,12 +394,14 @@ module StudyHelper
       textbook texts
       thanks
       theme themselves
+      theories theory
       therefore there
       thing things think thinking
       thread threads three
       through throughout throw thrown
       timed timer timeout times timestamp timing
       token tokens
+      tonight
       tools
       total totaled totaling totals
       trace traceback track tracked tracking
@@ -387,13 +434,17 @@ module StudyHelper
       walked walking walks
       wanted wanting wants
       warned warning warnings
+      wasnt
       weekly weeks
+      werent
       western
       whatever whenever whereas wherever whichever while whitespace whole
       willing willingly
       within without
+      wont
       wording words
       work worked worker workflow working works workspace
+      wouldnt
       write writer writes writing written
       wrong wrongly
       yearly years
@@ -402,12 +453,14 @@ module StudyHelper
     ]).freeze
 
     # Tight tokens for standard Python error exemptions:
-    # - A quoted value is exempt ONLY when it is one token with no spaces and <=30 chars.
+    # - A quoted value is exempt ONLY when it is one token with no ASCII/Unicode
+    #   whitespace or default-ignorable chars and <=30 chars.
     # - A path in File "..." is exempt ONLY when it is a bare filename (no / or \ or spaces).
-    SINGLE_TOKEN = /'[^\s'\n]{0,30}'/
-    DOUBLE_TOKEN = /"[^\s"\n]{0,30}"/
+    SINGLE_TOKEN = /'[^\s\p{Space}\p{Default_Ignorable_Code_Point}'\n]{0,30}'/
+    DOUBLE_TOKEN = /"[^\s\p{Space}\p{Default_Ignorable_Code_Point}"\n]{0,30}"/
     IDENT_TOKEN = /[A-Za-z0-9_]{1,30}/
     BARE_FILENAME = /(?:"(?:<[A-Za-z0-9_]{1,20}>|[A-Za-z0-9._-]{1,64})"|'(?:<[A-Za-z0-9_]{1,20}>|[A-Za-z0-9._-]{1,64})')/
+    SHORT_BARE_FILENAME = /(?:"(?:<[A-Za-z0-9_]{1,20}>|[A-Za-z0-9._-]{1,30})"|'(?:<[A-Za-z0-9_]{1,20}>|[A-Za-z0-9._-]{1,30})')/
 
     # Fixed standard Python traceback and exception templates exempt from the
     # copy check. Each pattern matches only the fixed template words so learner
@@ -415,7 +468,7 @@ module StudyHelper
     PYTHON_EXEMPT_PATTERNS = [
       /\bTraceback\s*\(most recent call last\):?/i,
       /\bFile\s+#{BARE_FILENAME},\s+line\s+\d+(?:,\s+in\s+(?:<[A-Za-z0-9_]{1,20}>|[A-Za-z0-9_.-]{1,40}))?/i,
-      /\bTypeError:\s+unsupported operand type\(s\) for [^\s:\n]{1,8}:\s+#{SINGLE_TOKEN} and #{SINGLE_TOKEN}/i,
+      /\bTypeError:\s+unsupported operand type\(s\) for [^\s\p{Space}\p{Default_Ignorable_Code_Point}:\n]{1,8}:\s+#{SINGLE_TOKEN} and #{SINGLE_TOKEN}/i,
       /\bTypeError:\s+can only concatenate #{IDENT_TOKEN} \(not #{DOUBLE_TOKEN}\) to #{IDENT_TOKEN}/i,
       /\bTypeError:\s+#{SINGLE_TOKEN} object is not (?:callable|iterable|subscriptable)/i,
       /\bTypeError:\s+#{SINGLE_TOKEN} object does not support item assignment/i,
@@ -446,17 +499,21 @@ module StudyHelper
       /\bValueError:\s+(?:#{SINGLE_TOKEN}|#{IDENT_TOKEN}) is not in list/i,
       /\bValueError:\s+(?:max|min)\(\) (?:iterable )?arg(?:ument)? is (?:an )?empty(?: sequence)?/i,
       /\bAttributeError:\s+#{SINGLE_TOKEN} object has no attribute '#{IDENT_TOKEN}'(?:\.\s+Did you mean:\s+'#{IDENT_TOKEN}'\?)?/i,
+      /\bAttributeError:\s+(?:partially initialized )?module '[A-Za-z0-9_.]{1,30}' has no attribute '#{IDENT_TOKEN}'(?:\.\s+Did you mean:\s+'#{IDENT_TOKEN}'\?|\s+\(most likely due to a circular import\))?/i,
       /\bSyntaxError:\s+invalid syntax(?:\.\s+(?:Perhaps you forgot a comma\?|Maybe you meant '=='(?: or ':=' instead of '=')?\?))?/i,
       /\bSyntaxError:\s+expected ':'/i,
       /\bSyntaxError:\s+unterminated string literal(?: \(detected at line \d+\))?/i,
       /\bSyntaxError:\s+EOL while scanning string literal/i,
       /\bSyntaxError:\s+unexpected EOF while parsing/i,
+      /\bSyntaxError:\s+unexpected character after line continuation character/i,
       /\bSyntaxError:\s+'[({\[]' was never closed/i,
       /\bSyntaxError:\s+unmatched '[)}\]]'/i,
       /\bSyntaxError:\s+cannot assign to (?:literal|expression|function call)(?: here)?(?:\.\s+Maybe you meant '=='(?: instead of '=')?\?)?/i,
       /\bSyntaxError:\s+'return' outside function/i,
       /\bZeroDivisionError:\s+(?:float )?division by zero/i,
       /\bZeroDivisionError:\s+integer division or modulo by zero/i,
+      /\bRecursionError:\s+maximum recursion depth exceeded(?:\s+(?:in comparison|while (?:calling a Python object|getting the repr of an object)))?/i,
+      /\bFileNotFoundError:\s+(?:\[Errno\s+\d+\]\s+)?No such file or directory:\s+#{SHORT_BARE_FILENAME}/i,
       /\bModuleNotFoundError:\s+No module named #{SINGLE_TOKEN}/i,
       /\bEOFError:\s+EOF when reading a line/i
     ].freeze
@@ -477,11 +534,24 @@ module StudyHelper
     end
 
     Corpus = Data.define(:six_grams, :whole_messages)
-    IdentityRules = Data.define(:exact_forms, :prefix_forms, :max_exact_length)
+    IdentityRules = Data.define(:exact_forms, :prefix_forms, :max_exact_length, :separated_forms)
     IdentityMatch = Data.define(:kind, :word)
-    Token = Data.define(:key, :raw, :span_id)
+    Token = Data.define(:key, :raw, :span_id, :start_pos, :end_pos, :prefix_exempt_head)
+    TokenStream = Data.define(:tokens, :text)
 
     module_function
+
+    # Course package key from the imported block's metadata. Curriculum copies
+    # clear Curriculum#course_package_key, so we always read block metadata.
+    def course_key(block)
+      meta = block&.metadata
+      return nil unless meta.is_a?(Hash)
+
+      key = meta["course_package_key"].to_s.strip
+      return nil unless key.match?(KEY_PART_FORMAT)
+
+      key
+    end
 
     # "<lesson key>/<block key>" from the imported course package metadata,
     # or nil when the block was not imported with package keys.
@@ -508,8 +578,9 @@ module StudyHelper
       return refuse("not_problem_mark", "Only conversations marked as a problem can become an evaluation case.") unless mark.verdict == "problem"
 
       thread = mark.thread
+      course = course_key(thread.content_block)
       ref = exercise_ref(thread.content_block)
-      return refuse("missing_exercise_ref", "This exercise does not have a course package key yet, so it cannot be added to the evaluation suite.") unless ref
+      return refuse("missing_exercise_ref", "This exercise does not have a course package key yet, so it cannot be added to the evaluation suite.") unless course && ref
       if ambiguous_exercise_ref?(thread.curriculum_id, ref)
         return refuse(
           "ambiguous_exercise_ref",
@@ -530,11 +601,13 @@ module StudyHelper
       end
 
       identity_rules = build_identity_rules(thread)
-      # Exercise ref uses the exact rule only (no prefix rule), since staff cannot reword it.
-      if match_identity(ref, identity_rules, allow_prefix: false)
+      # Course key and exercise ref use the exact rule only (no prefix rule),
+      # since staff cannot reword them.
+      if match_identity(course, identity_rules, allow_prefix: false) ||
+         match_identity(ref, identity_rules, allow_prefix: false)
         return refuse(
           "exercise_ref_identity",
-          "This exercise key matches identifying details from the conversation, so it cannot be exported automatically."
+          "This course or exercise key matches identifying details from the conversation, so it cannot be exported automatically."
         )
       end
 
@@ -590,6 +663,7 @@ module StudyHelper
 
       eval_case = {
         "key" => "pilot-#{SecureRandom.hex(4)}",
+        "course" => course,
         "category" => category,
         "exercise" => ref,
         "added_on" => now.utc.to_date.iso8601,
@@ -657,7 +731,7 @@ module StudyHelper
         return [ [ refusal(turn_number, "payload_screen", "Remove invalid characters from this turn.") ], nil ]
       end
 
-      if normalized.empty?
+      if blank_message?(normalized)
         return [ [ refusal(turn_number, "blank_message", "Write a message for this turn, or remove the turn.") ], nil ]
       end
 
@@ -759,6 +833,12 @@ module StudyHelper
       "#{cleaned[0, MAX_DISPLAY_MATCH_LENGTH - 1]}…"
     end
 
+    def blank_message?(text)
+      return true unless text.is_a?(String) && text.valid_encoding?
+
+      text.match?(BLANK_ONLY)
+    end
+
     # Base normalization: UTF-8 -> NFKC -> strip default-ignorable characters.
     def normalize_surface(text)
       text.to_s
@@ -775,18 +855,27 @@ module StudyHelper
       fold_stripped(normalize_surface(text)).gsub(REMOVABLE_APOSTROPHES, "").gsub(/[^\p{L}\p{N}]+/, "")
     end
 
+    def has_identity_separator?(text)
+      fold_stripped(normalize_surface(text)).strip.match?(/[\p{L}\p{N}]#{IDENTITY_SEPARATOR}+[\p{L}\p{N}]/)
+    end
+
     def build_identity_rules(thread)
       user = thread.user
       cohort = thread.cohort
       school = thread.school
       exact_forms = {}
       prefix_forms = []
+      separated_forms = Set.new
 
-      add_exact = lambda do |form, kind|
+      add_exact = lambda do |form, kind, separated: false|
         next if form.nil? || form.empty?
 
         exact_forms[form] ||= kind
         exact_forms["#{form}s"] ||= kind
+        if separated
+          separated_forms << form
+          separated_forms << "#{form}s"
+        end
       end
 
       add_prefix = lambda do |form, kind|
@@ -797,8 +886,10 @@ module StudyHelper
 
       # Learner names: parts (3+ letters) and joined forms (3+ letters, so
       # Ka'u -> kau and Anne-Marie -> annemarie are covered).
-      raw_names = [ user.first_name, user.last_name, user.full_name ].compact.map(&:to_s).reject(&:blank?).uniq
+      combined_name = [ user.first_name, user.last_name ].compact.map { |value| value.to_s.strip }.reject(&:empty?).join(" ")
+      raw_names = [ user.first_name, user.last_name, combined_name, user.full_name ].compact.map(&:to_s).reject(&:blank?).uniq
       name_forms = []
+      separated_name_forms = Set.new
       raw_names.each do |raw|
         folded = fold_stripped(normalize_surface(raw))
         no_apos = folded.gsub(REMOVABLE_APOSTROPHES, "")
@@ -807,14 +898,17 @@ module StudyHelper
         no_apos.scan(/\p{L}+/).each { |part| name_forms << part }
         sp_apos.scan(/\p{L}+/).each { |part| name_forms << part }
         joined = no_apos.gsub(/[^\p{L}]+/, "")
-        name_forms << joined unless joined.empty?
+        unless joined.empty?
+          name_forms << joined
+          separated_name_forms << joined if has_identity_separator?(raw)
+        end
       end
       name_forms.uniq!
 
       name_forms.each do |form|
         next unless form.length >= MIN_NAME_PART_LETTERS
 
-        add_exact.call(form, :name)
+        add_exact.call(form, :name, separated: separated_name_forms.include?(form))
         add_prefix.call(form, :name)
       end
 
@@ -822,13 +916,15 @@ module StudyHelper
       email_raw = user.email.to_s.strip
       unless email_raw.empty?
         full_email_form = joined_alnum(email_raw)
-        add_exact.call(full_email_form, :email) if full_email_form.length >= MIN_EMAIL_LOCAL_LENGTH
+        if full_email_form.length >= MIN_EMAIL_LOCAL_LENGTH
+          add_exact.call(full_email_form, :email, separated: has_identity_separator?(email_raw))
+        end
 
         if email_raw.include?("@")
           local_raw = email_raw.split("@", 2).first.to_s
           local_form = joined_alnum(local_raw)
           if local_form.length >= MIN_EMAIL_LOCAL_LENGTH && !GENERIC_EMAIL_LOCALS.include?(local_form)
-            add_exact.call(local_form, :email)
+            add_exact.call(local_form, :email, separated: has_identity_separator?(local_raw))
             add_prefix.call(local_form, :email)
           end
         end
@@ -837,24 +933,35 @@ module StudyHelper
       # Learner handles.
       [ user.try(:handle), user.try(:github_username), user.try(:github_verified_login) ]
         .compact
-        .map { |value| joined_alnum(value.to_s.delete_prefix("@")) }
-        .reject { |value| value.length < MIN_HANDLE_LENGTH }
-        .uniq
-        .each do |handle|
-          add_exact.call(handle, :handle)
+        .map { |value| value.to_s.strip.delete_prefix("@") }
+        .reject(&:empty?)
+        .each do |raw_handle|
+          handle = joined_alnum(raw_handle)
+          next if handle.length < MIN_HANDLE_LENGTH
+
+          add_exact.call(handle, :handle, separated: has_identity_separator?(raw_handle))
           add_prefix.call(handle, :handle) unless GENERIC_EMAIL_LOCALS.include?(handle)
         end
 
       # Cohort name.
-      cohort_form = joined_alnum(cohort&.name)
-      add_exact.call(cohort_form, :cohort) if cohort_form.length >= MIN_NAME_PART_LETTERS
+      cohort_raw = cohort&.name.to_s
+      cohort_form = joined_alnum(cohort_raw)
+      if cohort_form.length >= MIN_NAME_PART_LETTERS
+        add_exact.call(cohort_form, :cohort, separated: has_identity_separator?(cohort_raw))
+      end
 
       # School name and short name (when 3+ letters/digits).
-      school_form = joined_alnum(school&.name)
-      add_exact.call(school_form, :school) if school_form.length >= MIN_NAME_PART_LETTERS
+      school_raw = school&.name.to_s
+      school_form = joined_alnum(school_raw)
+      if school_form.length >= MIN_NAME_PART_LETTERS
+        add_exact.call(school_form, :school, separated: has_identity_separator?(school_raw))
+      end
 
-      short_form = joined_alnum(school&.short_name)
-      add_exact.call(short_form, :school) if short_form.length >= MIN_NAME_PART_LETTERS
+      short_raw = school&.short_name.to_s
+      short_form = joined_alnum(short_raw)
+      if short_form.length >= MIN_NAME_PART_LETTERS
+        add_exact.call(short_form, :school, separated: has_identity_separator?(short_raw))
+      end
 
       prefix_forms.uniq! { |form, _kind| form }
       max_exact = exact_forms.keys.map(&:length).max || 0
@@ -862,58 +969,93 @@ module StudyHelper
       IdentityRules.new(
         exact_forms: exact_forms,
         prefix_forms: prefix_forms,
-        max_exact_length: max_exact
+        max_exact_length: max_exact,
+        separated_forms: separated_forms
       )
     end
 
     # Tokenizes text under a single reading:
-    # - apostrophe_mode: :space turns apostrophe-like characters into spaces,
+    # - apostrophe_mode: :space splits on apostrophe-like characters except
+    #   standalone English negative contractions (don't, can't, won't, ...);
     #   :remove deletes them inside a word while keeping them in the display word.
-    # - split_escapes: treats literal \n, \t, \r escapes as boundaries.
+    # - split_escapes: treats literal \n, \t, \r escapes as non-space boundaries.
     # - mode: :letters splits on digits/underscores/punctuation and camelCase;
     #   :alnum keeps digits attached so alphanumeric tokens like lperez2009 match.
-    def tokenize_reading(surface, apostrophe_mode:, split_escapes:, mode:)
-      text = split_escapes ? surface.gsub(LITERAL_ESCAPES, " ") : surface
-      text = text.gsub(REMOVABLE_APOSTROPHES, " ") if apostrophe_mode == :space
+    # - split_acronym: when false (used alongside true when ALLCAPS+lowercase
+    #   runs appear), splits only on lower-to-upper transitions so LANCEhw and
+    #   LANCElist remain intact for prefix matching.
+    def tokenize_reading(surface, apostrophe_mode:, split_escapes:, mode:, split_acronym: true)
+      text = split_escapes ? surface.gsub(LITERAL_ESCAPES, "\u0001\u0001") : surface
 
       chunk_regex =
         if mode == :alnum
-          apostrophe_mode == :remove ? /[\p{L}\p{M}\p{N}'’‘ʼʻ`]+/ : /[\p{L}\p{M}\p{N}]+/
+          apostrophe_mode == :remove ? /[\p{L}\p{M}\p{N}'’‘ʼʻ`]+/ : /(?:#{ENGLISH_NT_CONTRACTION}|[\p{L}\p{M}\p{N}]+)/
         else
-          apostrophe_mode == :remove ? /[\p{L}\p{M}'’‘ʼʻ`]+/ : /[\p{L}\p{M}]+/
+          apostrophe_mode == :remove ? /[\p{L}\p{M}'’‘ʼʻ`]+/ : /(?:#{ENGLISH_NT_CONTRACTION}|[\p{L}\p{M}]+)/
         end
 
       tokens = []
       span_id = 0
 
       text.scan(chunk_regex) do |chunk|
-        display = chunk.gsub(/\A['’‘ʼʻ`]+|['’‘ʼʻ`]+\z/, "")
-        next if display.empty?
+        match_start, match_end = Regexp.last_match.offset(0)
+        leading = chunk[/\A['’‘ʼʻ`]+/]&.length || 0
+        trailing = chunk[/['’‘ʼʻ`]+\z/]&.length || 0
+        display = chunk[leading...(chunk.length - trailing)]
+        next if display.nil? || display.empty?
 
-        stripped = display.unicode_normalize(:nfd).gsub(COMBINING_MARKS, "")
-        stripped = stripped.gsub(REMOVABLE_APOSTROPHES, "") if apostrophe_mode == :remove
+        tok_start = match_start + leading
+        tok_end = match_end - trailing
+
+        stripped = display.unicode_normalize(:nfd).gsub(COMBINING_MARKS, "").gsub(REMOVABLE_APOSTROPHES, "")
 
         if mode == :alnum
           key = stripped.downcase(:fold).gsub(/[^\p{L}\p{N}]+/, "")
-          tokens << Token.new(key: key, raw: display, span_id: span_id) unless key.empty?
-        else
+          unless key.empty?
+            tokens << Token.new(
+              key: key, raw: display, span_id: span_id,
+              start_pos: tok_start, end_pos: tok_end, prefix_exempt_head: nil
+            )
+          end
+        elsif split_acronym
           parts = stripped.gsub(CAMEL_SPLIT, " ").downcase(:fold).scan(/\p{L}+/)
           parts.each do |part|
-            tokens << Token.new(key: part, raw: display, span_id: span_id)
+            tokens << Token.new(
+              key: part, raw: display, span_id: span_id,
+              start_pos: tok_start, end_pos: tok_end, prefix_exempt_head: nil
+            )
+          end
+        else
+          parts = stripped.gsub(LOWER_TO_UPPER_SPLIT, " ").scan(/\p{L}+/)
+          parts.each do |part|
+            key = part.downcase(:fold)
+            first_camel = part.gsub(CAMEL_SPLIT, " ").downcase(:fold).scan(/\p{L}+/).first
+            exempt_head = first_camel && first_camel != key && COMMON_PREFIX_EXEMPTIONS.include?(first_camel) ? first_camel : nil
+            tokens << Token.new(
+              key: key, raw: display, span_id: span_id,
+              start_pos: tok_start, end_pos: tok_end, prefix_exempt_head: exempt_head
+            )
           end
         end
         span_id += 1
       end
 
-      tokens
+      TokenStream.new(tokens: tokens, text: text)
     end
 
     def token_readings(text)
       surface = normalize_surface(text)
+      has_acronym_lower = surface.match?(ACRONYM_LOWER_SPLIT)
+
       letters = [
         tokenize_reading(surface, apostrophe_mode: :space, split_escapes: true, mode: :letters),
         tokenize_reading(surface, apostrophe_mode: :remove, split_escapes: true, mode: :letters)
       ]
+      if has_acronym_lower
+        letters << tokenize_reading(surface, apostrophe_mode: :space, split_escapes: true, mode: :letters, split_acronym: false)
+        letters << tokenize_reading(surface, apostrophe_mode: :remove, split_escapes: true, mode: :letters, split_acronym: false)
+      end
+
       alnum = [
         tokenize_reading(surface, apostrophe_mode: :space, split_escapes: true, mode: :alnum),
         tokenize_reading(surface, apostrophe_mode: :remove, split_escapes: true, mode: :alnum)
@@ -924,6 +1066,10 @@ module StudyHelper
       if surface.include?("\\")
         letters << tokenize_reading(surface, apostrophe_mode: :space, split_escapes: false, mode: :letters)
         letters << tokenize_reading(surface, apostrophe_mode: :remove, split_escapes: false, mode: :letters)
+        if has_acronym_lower
+          letters << tokenize_reading(surface, apostrophe_mode: :space, split_escapes: false, mode: :letters, split_acronym: false)
+          letters << tokenize_reading(surface, apostrophe_mode: :remove, split_escapes: false, mode: :letters, split_acronym: false)
+        end
         alnum << tokenize_reading(surface, apostrophe_mode: :space, split_escapes: false, mode: :alnum)
         alnum << tokenize_reading(surface, apostrophe_mode: :remove, split_escapes: false, mode: :alnum)
       end
@@ -933,7 +1079,9 @@ module StudyHelper
 
     # Single token rule:
     # 1. Exact single-token match (token equals a form or form + "s")
-    # 2. Exact adjacent-token run match (adjacent tokens joined equal a form or form + "s")
+    # 2. Exact adjacent-token run match (adjacent tokens joined equal a form or
+    #    form + "s", except runs made solely of ordinary short English function
+    #    words separated by plain spaces or hyphens)
     # 3. Prefix match (for 4+ letter forms, unless token is in COMMON_PREFIX_EXEMPTIONS)
     def match_identity(text, rules, allow_prefix: true)
       return nil if rules.exact_forms.empty?
@@ -948,8 +1096,8 @@ module StudyHelper
       # beats "f'Lance").
       best_exact = nil
       best_exact_key_len = 0
-      all_streams.each do |tokens|
-        tokens.each do |token|
+      all_streams.each do |stream|
+        stream.tokens.each do |token|
           kind = exact[token.key]
           next unless kind
 
@@ -964,8 +1112,12 @@ module StudyHelper
       return best_exact if best_exact
 
       # Pass 2: adjacent-token runs joined together (catches Anne-Marie, Bo Li,
-      # Cohort 7Q, f'Ta'itano', L.a.n.c.e, LaNcE, etc.).
-      all_streams.each do |tokens|
+      # Cohort 7Q, f'Ta'itano', L.a.n.c.e, LaNcE, etc.), skipping runs where
+      # every token is an ordinary short English word separated only by plain
+      # spaces or hyphens — unless the joined form belongs to an identity value
+      # that is itself written with a separator.
+      all_streams.each do |stream|
+        tokens = stream.tokens
         count = tokens.length
         next if count < 2
 
@@ -979,7 +1131,7 @@ module StudyHelper
             break if joined.length > max_len
 
             kind = exact[joined]
-            if kind
+            if kind && (rules.separated_forms.include?(joined) || !ordinary_short_word_run?(tokens[i..j], stream.text))
               display = join_display_tokens(tokens[i..j])
               return IdentityMatch.new(kind: kind, word: display)
             end
@@ -997,20 +1149,22 @@ module StudyHelper
       letter_prefixes, alnum_prefixes = rules.prefix_forms.partition { |form, _kind| form.match?(/\A\p{L}+\z/) }
 
       if letter_prefixes.any?
-        letter_streams.each do |tokens|
-          tokens.each do |token|
+        letter_streams.each do |stream|
+          stream.tokens.each do |token|
             next if token.key.length <= MIN_PREFIX_PART_LETTERS
             next if COMMON_PREFIX_EXEMPTIONS.include?(token.key)
 
-            hit = letter_prefixes.find { |form, _kind| token.key.start_with?(form) }
+            hit = letter_prefixes.find do |form, _kind|
+              token.key.start_with?(form) && !token.prefix_exempt_head&.start_with?(form)
+            end
             return IdentityMatch.new(kind: hit.last, word: token.raw) if hit
           end
         end
       end
 
       if alnum_prefixes.any?
-        alnum_streams.each do |tokens|
-          tokens.each do |token|
+        alnum_streams.each do |stream|
+          stream.tokens.each do |token|
             next if token.key.length <= MIN_PREFIX_PART_LETTERS
             next if COMMON_PREFIX_EXEMPTIONS.include?(token.key)
 
@@ -1021,6 +1175,14 @@ module StudyHelper
       end
 
       nil
+    end
+
+    def ordinary_short_word_run?(slice, text)
+      return false unless slice.all? { |tok| SHORT_ENGLISH_WORDS.include?(tok.key) }
+
+      slice.each_cons(2).all? do |left, right|
+        left.span_id != right.span_id && text[left.end_pos...right.start_pos].match?(PLAIN_WORD_SEPARATOR)
+      end
     end
 
     def join_display_tokens(slice)

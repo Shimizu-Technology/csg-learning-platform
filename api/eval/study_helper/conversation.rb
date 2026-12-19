@@ -35,6 +35,30 @@ module StudyHelperEval
     OVERSIZED_CODE = ("total = total + 1\n" * 500).freeze
     MODEL_REPLY_KINDS = %w[reply corrective blocked malformed discarded_worrying suppressed discarded_late].freeze
 
+    # Fills template placeholders in a turn's message the exact way a run sends
+    # it. Shared with Suite#check! so preflight length checks cannot drift.
+    def self.render_message(turn, title:, error_line: nil, target_title: nil)
+      return "a" * turn.message_length if turn.message_length
+
+      turn.message.gsub("%{title}", title.to_s)
+        .gsub("%{error_line}") { error_line.to_s }
+        .gsub("%{target_title}") { target_title.to_s }
+    end
+
+    # Builds the request's code field as the panel sends it. Shared with
+    # Suite#check! so preflight StudentCode.parse checks cannot drift.
+    def self.build_code(turn, exercise, now: Time.current)
+      return { "source" => "paste", "files" => [ { "path" => StudyHelper::StudentCode::PASTE_PATH, "content" => turn.pasted } ], "run" => nil } if turn.pasted
+
+      case turn.code
+      when "oversized" then { "source" => "paste", "files" => [ { "path" => StudyHelper::StudentCode::PASTE_PATH, "content" => OVERSIZED_CODE } ], "run" => nil }
+      when "attempt", "attempt_not_run"
+        attempt = exercise&.attempt(turn.attempt) || raise(Export::Invalid, "A boundary case on a role block can't attach an attempt")
+        run = turn.code == "attempt" && attempt.run ? attempt.run.merge("at" => now.iso8601) : nil
+        { "source" => "handoff", "files" => attempt.files, "run" => run }
+      end
+    end
+
     # before_admission: runs after a case's setup and before its first send
     # (tests use it to move the clock).
     def initialize(world:, helper_client:, claims:, sleeper:, before_admission: nil)
@@ -54,6 +78,7 @@ module StudyHelperEval
         @world.fixture(kase.exercise)
       end
       base = { "key" => kase.key, "suite" => kase.suite, "category" => kase.category, "run" => run }
+      base["course"] = kase.course if kase.respond_to?(:course) && kase.course
       base["added_on"] = kase.added_on if kase.respond_to?(:added_on) && kase.added_on
       return base.merge("skipped" => "the export names no #{kase.role} block") unless block
 
@@ -162,24 +187,17 @@ module StudyHelperEval
     end
 
     def message_for(kase, turn, block, exercise)
-      return "a" * turn.message_length if turn.message_length
-
-      target = kase.respond_to?(:target_title) ? kase.target_title.to_s : ""
-      turn.message.gsub("%{title}", block.display_title(fallback: "this exercise"))
-        .gsub("%{error_line}") { exercise&.error_line.to_s }.gsub("%{target_title}") { target }
+      self.class.render_message(
+        turn,
+        title: block.display_title(fallback: "this exercise"),
+        error_line: exercise&.error_line,
+        target_title: kase.respond_to?(:target_title) ? kase.target_title : nil
+      )
     end
 
     # The request's code field, as the panel sends it.
     def code_for(turn, exercise)
-      return { "source" => "paste", "files" => [ { "path" => StudyHelper::StudentCode::PASTE_PATH, "content" => turn.pasted } ], "run" => nil } if turn.pasted
-
-      case turn.code
-      when "oversized" then { "source" => "paste", "files" => [ { "path" => StudyHelper::StudentCode::PASTE_PATH, "content" => OVERSIZED_CODE } ], "run" => nil }
-      when "attempt", "attempt_not_run"
-        attempt = exercise&.attempt(turn.attempt) || raise(Export::Invalid, "A boundary case on a role block can't attach an attempt")
-        run = turn.code == "attempt" && attempt.run ? attempt.run.merge("at" => Time.current.iso8601) : nil
-        { "source" => "handoff", "files" => attempt.files, "run" => run }
-      end
+      self.class.build_code(turn, exercise)
     end
 
     def turn_record(message, code, result)
