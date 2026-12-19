@@ -102,6 +102,7 @@ function ReviewConversation({ markId }: { markId: number }) {
   const [exerciseRef, setExerciseRef] = useState<string | null>(null)
   const [learnerTurnCount, setLearnerTurnCount] = useState<number>(1)
   const [evalCaseDirty, setEvalCaseDirty] = useState(false)
+  const [markSaving, setMarkSaving] = useState(false)
   const [askingFineDiscard, setAskingFineDiscard] = useState(false)
   const fineDiscardAnswer = useRef<((proceed: boolean) => void) | null>(null)
 
@@ -172,6 +173,7 @@ function ReviewConversation({ markId }: { markId: number }) {
               mark={mark}
               learnerName={mark.conversation.learner.full_name}
               onSaved={handleMarkSaved}
+              onSavingChange={setMarkSaving}
               beforeSave={confirmBeforeSave}
             />
             {mark.verdict === 'problem' && (
@@ -180,6 +182,7 @@ function ReviewConversation({ markId }: { markId: number }) {
                 markId={mark.id}
                 exerciseRef={exerciseRef}
                 learnerTurnCount={learnerTurnCount}
+                locked={markSaving}
                 onDirtyChange={setEvalCaseDirty}
               />
             )}

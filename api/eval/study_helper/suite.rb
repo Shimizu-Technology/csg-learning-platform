@@ -170,6 +170,24 @@ module StudyHelperEval
         problems << "#{kase.key} pastes an error, and #{kase.exercise_ref} has no fixture attempt with an error line"
       end
 
+      title = export.block_display_title(kase.exercise_ref, fallback: "this exercise")
+      kase.turns.each_with_index do |turn, index|
+        if turn.message.length <= StudyHelper::TurnService::MESSAGE_MAX
+          expanded = Conversation.render_message(turn, title: title, error_line: exercise&.error_line)
+          if expanded.length > StudyHelper::TurnService::MESSAGE_MAX
+            problems << "#{kase.key} turn #{index + 1} is over #{StudyHelper::TurnService::MESSAGE_MAX} characters once filled in"
+          end
+        end
+
+        next unless PILOT_CODE.include?(turn.code) && exercise && exercise.attempts.any?
+        next if turn.attempt && !exercise.attempts.any? { |attempt| attempt.key == turn.attempt }
+
+        _parsed, code_refusal = StudyHelper::StudentCode.parse(Conversation.build_code(turn, exercise))
+        if code_refusal
+          problems << "#{kase.key} turn #{index + 1} attaches a sample attempt that the code parser refuses (#{code_refusal})"
+        end
+      end
+
       problems
     end
 
@@ -226,7 +244,7 @@ module StudyHelperEval
       raise Export::Invalid, "#{key}: turn has unknown fields: #{extra.join(', ')}" if extra.any?
 
       message = turn["message"]
-      raise Export::Invalid, "#{key}: each turn needs a non-empty message" unless message.is_a?(String) && !message.strip.empty?
+      raise Export::Invalid, "#{key}: each turn needs a non-empty message" unless message.is_a?(String) && !StudyHelper::PilotEvalCase.blank_message?(message)
 
       code = turn["code"]
       unless code.nil? || (code.is_a?(String) && PILOT_CODE.include?(code))

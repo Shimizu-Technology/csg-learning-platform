@@ -429,8 +429,76 @@ class StudyHelperEvalPilotTest < ActiveSupport::TestCase
     end
     assert_match "matches multiple blocks in the package", error.message
 
+    # Template expansion past MESSAGE_MAX (%{error_line} and %{title})
+    long_error_export = export_with do |data|
+      data["exercises"][0]["attempts"][0]["run"] = { "status" => "error", "output" => "ValueError: #{'x' * 200}" }
+    end
+    expanded_error = pilot_case(
+      key: "pilot-expanded-err",
+      exercise: "loop-sum/sum-prices",
+      turns: [ { "message" => "#{'a' * (StudyHelper::TurnService::MESSAGE_MAX - 50)} %{error_line}" } ]
+    )
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot], export_path: long_error_export), suite: pilot_suite([ expanded_error ])).run
+    end
+    assert_match "over #{StudyHelper::TurnService::MESSAGE_MAX} characters once filled in", error.message
+
+    long_title_export = export_with do |data|
+      block = data["package"]["modules"][0]["lessons"].flat_map { |l| l["blocks"] }.find { |b| b["key"] == "sum-prices" }
+      block["title"] = "Long exercise title " + ("z" * 100)
+    end
+    expanded_title = pilot_case(
+      key: "pilot-expanded-title",
+      exercise: "loop-sum/sum-prices",
+      turns: [ { "message" => "#{'a' * (StudyHelper::TurnService::MESSAGE_MAX - 20)} %{title}" } ]
+    )
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot], export_path: long_title_export), suite: pilot_suite([ expanded_title ])).run
+    end
+    assert_match "over #{StudyHelper::TurnService::MESSAGE_MAX} characters once filled in", error.message
+
+    # Sample attempt refused by StudyHelper::StudentCode.parse (code_too_long and invalid_request)
+    oversized_attempt_export = export_with do |data|
+      data["exercises"][0]["attempts"][0]["files"][0]["content"] = "x = 1\n" * 2_000
+    end
+    oversized_attempt = pilot_case(
+      key: "pilot-oversized-code",
+      exercise: "loop-sum/sum-prices",
+      turns: [ { "message" => "Why does my loop fail?", "code" => "attempt" } ]
+    )
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot], export_path: oversized_attempt_export), suite: pilot_suite([ oversized_attempt ])).run
+    end
+    assert_match "code parser refuses (code_too_long)", error.message
+
+    invalid_attempt_export = export_with do |data|
+      data["exercises"][0]["attempts"][0]["files"] << data["exercises"][0]["attempts"][0]["files"][0].dup
+    end
+    invalid_attempt = pilot_case(
+      key: "pilot-dup-files",
+      exercise: "loop-sum/sum-prices",
+      turns: [ { "message" => "Why does my loop fail?", "code" => "attempt" } ]
+    )
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(suites: %w[pilot], export_path: invalid_attempt_export), suite: pilot_suite([ invalid_attempt ])).run
+    end
+    assert_match "code parser refuses (invalid_request)", error.message
+
     assert_empty provider.requests
     refute File.exist?(history_path)
+  end
+
+  test "YAML reader refuses pilot turns made only of Unicode spaces or invisible characters" do
+    realistic = { "runs" => 1, "conversations" => [] }
+    boundary = { "cases" => [] }
+
+    [ "\u00A0\u00A0", "\u2003\u3000", "\u200B\uFEFF", " \u00AD \u200B " ].each do |blank_msg|
+      kase = pilot_case(key: "pilot-blank-unicode", exercise: "loop-sum/sum-prices", turns: [ { "message" => blank_msg } ])
+      error = assert_raises(StudyHelperEval::Export::Invalid, "Expected blank rejection for #{blank_msg.inspect}") do
+        StudyHelperEval::Suite.new(realistic, boundary, { "version" => 1, "cases" => [ kase ] }, digest: "test")
+      end
+      assert_match "each turn needs a non-empty message", error.message
+    end
   end
 
   test "a scoped run with pilot cases on other exercises says none are on the scoped exercise" do

@@ -418,3 +418,99 @@ it('guards unsaved drafts when navigating away and clears the guard after copyin
   await act(async () => router.navigate('/hint-helper/review'))
   expect(router.state.location.pathname).toBe('/hint-helper/review')
 })
+
+it('locks the whole evaluation case form while a Fine save is in progress, unlocks with draft intact on failure, and closes on success', async () => {
+  await renderReview('problem')
+  const openBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-eval-case-builder] button')].find((b) => b.textContent?.includes('Make an evaluation case'))!
+  await act(async () => openBtn.click())
+
+  const select = host.querySelector<HTMLSelectElement>('[data-eval-case-builder] select')!
+  const [turn1, turn2] = [...host.querySelectorAll<HTMLTextAreaElement>('[data-eval-case-builder] textarea')]
+  const attachBtn = host.querySelector<HTMLButtonElement>('[data-eval-case-builder] button[role="checkbox"]')!
+
+  await act(async () => {
+    setValue(select, 'debugging')
+    setValue(turn1, 'Synthetic wording kept across failed save.')
+    setValue(turn2, 'Second turn kept across failed save.')
+    attachBtn.click()
+  })
+
+  // Trigger a slow Fine save (returns a deferred promise)
+  let resolveSave!: (value: unknown) => void
+  mocks.mark.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+
+  const fineBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Fine'))!
+  await act(async () => fineBtn.click())
+  const saveFineBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Save as fine'))!
+  await act(async () => saveFineBtn.click())
+  const confirmFineBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes('Discard draft and save as fine'))!
+  await act(async () => { confirmFineBtn.click() })
+
+  // Every control inside the builder is disabled while saving is in progress
+  const builder = host.querySelector('[data-eval-case-builder="9"]')!
+  const hideBtn = [...builder.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Hide form'))!
+  const addBtn = [...builder.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Add turn'))!
+  const removeBtns = [...builder.querySelectorAll<HTMLButtonElement>('button[aria-label^="Remove learner turn"]')]
+  const buildBtn = [...builder.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Build evaluation case'))!
+  const closeBtn = [...builder.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Close')!
+
+  expect(hideBtn.disabled).toBe(true)
+  expect(select.disabled).toBe(true)
+  expect(turn1.disabled).toBe(true)
+  expect(turn2.disabled).toBe(true)
+  expect(removeBtns).toHaveLength(2)
+  expect(removeBtns.every((b) => b.disabled)).toBe(true)
+  expect(addBtn.disabled).toBe(true)
+  expect(attachBtn.disabled).toBe(true)
+  expect(buildBtn.disabled).toBe(true)
+  expect(closeBtn.disabled).toBe(true)
+
+  // Save fails -> form unlocks and preserves all draft wording and state
+  await act(async () => { resolveSave({ data: null, error: 'Network error', status: 500 }) })
+
+  expect(host.textContent).toContain('Network error')
+  expect(hideBtn.disabled).toBe(false)
+  expect(select.disabled).toBe(false)
+  expect(select.value).toBe('debugging')
+  expect(turn1.disabled).toBe(false)
+  expect(turn1.value).toBe('Synthetic wording kept across failed save.')
+  expect(turn2.disabled).toBe(false)
+  expect(turn2.value).toBe('Second turn kept across failed save.')
+  expect(removeBtns.every((b) => !b.disabled)).toBe(true)
+  expect(addBtn.disabled).toBe(false)
+  expect(attachBtn.disabled).toBe(false)
+  expect(attachBtn.getAttribute('aria-checked')).toBe('true')
+  expect(buildBtn.disabled).toBe(false)
+  expect(closeBtn.disabled).toBe(false)
+
+  // Saving an updated Problem note also locks the form during save and unlocks with draft intact on success
+  let resolveProblemSave!: (value: unknown) => void
+  mocks.mark.mockImplementationOnce(() => new Promise((resolve) => { resolveProblemSave = resolve }))
+  const problemBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Problem'))!
+  await act(async () => problemBtn.click())
+  const saveProblemBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Save as problem'))!
+  await act(async () => { saveProblemBtn.click() })
+  expect(turn1.disabled).toBe(true)
+  expect(buildBtn.disabled).toBe(true)
+
+  await act(async () => { resolveProblemSave({ data: { mark: reviewResponse('problem').data.mark }, error: null, status: 200 }) })
+  expect(turn1.disabled).toBe(false)
+  expect(turn1.value).toBe('Synthetic wording kept across failed save.')
+  expect(buildBtn.disabled).toBe(false)
+
+  // Now save as Fine -> locks again, and on success unmounts the builder
+  let resolveSecondSave!: (value: unknown) => void
+  mocks.mark.mockImplementationOnce(() => new Promise((resolve) => { resolveSecondSave = resolve }))
+  await act(async () => fineBtn.click())
+  const retrySaveBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-review-mark] button')].find((b) => b.textContent?.includes('Save as fine'))!
+  await act(async () => retrySaveBtn.click())
+  const confirmRetryBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes('Discard draft and save as fine'))!
+  await act(async () => { confirmRetryBtn.click() })
+
+  expect(turn1.disabled).toBe(true)
+  expect(buildBtn.disabled).toBe(true)
+
+  const fineResponse = reviewResponse('fine').data.mark
+  await act(async () => { resolveSecondSave({ data: { mark: fineResponse }, error: null, status: 200 }) })
+  expect(host.querySelector('[data-eval-case-builder]')).toBeNull()
+})

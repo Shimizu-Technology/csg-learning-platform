@@ -61,7 +61,29 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     [ "prefix lancelist in prose", { first_name: "Lance", last_name: "Perez" }, "Why does lancelist stay empty?", :name, "lancelist" ],
     [ "prefix lancetotal in prose", { first_name: "Lance", last_name: "Perez" }, "The lancetotal never changes", :name, "lancetotal" ],
     [ "prefix lancehw in prose", { first_name: "Lance", last_name: "Perez" }, "In lancehw the loop stops early", :name, "lancehw" ],
-    [ "full generic email still refused", { first_name: nil, last_name: nil, email: "student@example.test" }, "Reply to student@example.test", :email, "student example test" ]
+    [ "full generic email still refused", { first_name: nil, last_name: nil, email: "student@example.test" }, "Reply to student@example.test", :email, "student example test" ],
+
+    # Round 3 (#838): ALLCAPS + lowercase suffix, real name spellings beside short-word/contraction fixes
+    [ "all-caps name with lowercase suffix LANCEhw.py", { first_name: "Lance", last_name: "Perez" }, "LANCEhw.py crashes on line 4", :name, "LANCEhw" ],
+    [ "all-caps name with lowercase suffix LANCElist", { first_name: "Lance", last_name: "Perez" }, "Why does LANCElist stay empty?", :name, "LANCElist" ],
+    [ "all-caps name with lowercase suffix MARCOcode.py", { first_name: "Marco", last_name: "Vega" }, "MARCOcode.py prints nothing", :name, "MARCOcode" ],
+    [ "all-caps surname with lowercase suffix PEREZdata", { first_name: "Lance", last_name: "Perez" }, "PEREZdata has zero items", :name, "PEREZdata" ],
+    [ "camelCase prefix before all-caps name getLANCEhw", { first_name: "Lance", last_name: "Perez" }, "Calling getLANCEhw returns None", :name, "getLANCEhw" ],
+    [ "exact name Isa still refused", { first_name: "Isa", last_name: "Reyes" }, "Isa cannot see why the loop stops", :name, "Isa" ],
+    [ "dotted spelling I.s.a still refused", { first_name: "Isa", last_name: "Reyes" }, "I.s.a asked about the loop", :name, "I s a" ],
+    [ "snake_case isa_total still refused", { first_name: "Isa", last_name: "Reyes" }, "Why does isa_total stay zero?", :name, "isa" ],
+    [ "camelCase IsA still refused", { first_name: "Isa", last_name: "Reyes" }, "IsA wrote this function", :name, "IsA" ],
+    [ "underscore is_a still refused", { first_name: "Isa", last_name: "Reyes" }, "Check is_a in the loop", :name, "is a" ],
+    [ "possessive Andi's still refused", { first_name: "Andi", last_name: "Vega" }, "Andi's code skips the first item", :name, "Andi's" ],
+    [ "exact name Ina still refused", { first_name: "Ina", last_name: "Silva" }, "Ina tried printing the list", :name, "Ina" ],
+    [ "hyphenated single-letter I-n-a still refused", { first_name: "Ina", last_name: "Silva" }, "I-n-a got an IndexError", :name, "I n a" ],
+    [ "snake_case don_total still refused", { first_name: "Don", last_name: "Vega" }, "don_total never changes", :name, "don" ],
+    [ "possessive Don's still refused", { first_name: "Don", last_name: "Vega" }, "Don's loop stops too soon", :name, "Don's" ],
+    [ "contraction Don'll still refused", { first_name: "Don", last_name: "Vega" }, "Don'll check the return line", :name, "Don" ],
+    [ "leading quote 'Don't still refused", { first_name: "Don", last_name: "Vega" }, "print('Don't)", :name, "Don" ],
+    [ "prefix matthw still refused for Matt", { first_name: "Matt", last_name: "Vega" }, "matthw fails on an empty list", :name, "matthw" ],
+    [ "prefix frankcode still refused for Frank", { first_name: "Frank", last_name: "Vega" }, "frankcode prints None", :name, "frankcode" ],
+    [ "prefix theolist still refused for Theo", { first_name: "Theo", last_name: "Vega" }, "theolist stays empty", :name, "theolist" ]
   ].freeze
 
   # [ description, learner_attrs, text ]
@@ -82,7 +104,35 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     [ "generic email local part code", { first_name: nil, last_name: nil, email: "code@example.test" }, "My code returns zero on every call." ],
     [ "generic email local part test", { first_name: nil, last_name: nil, email: "test@example.test" }, "The test case fails on an empty list." ],
     [ "generic email local part user", { first_name: nil, last_name: nil, email: "user@example.test" }, "Ask the user for two numbers first." ],
-    [ "generic email local part class", { first_name: nil, last_name: nil, email: "class@example.test" }, "How do I define a class in Python?" ]
+    [ "generic email local part class", { first_name: nil, last_name: nil, email: "class@example.test" }, "How do I define a class in Python?" ],
+
+    # Round 3 (#838): short-word pairs, negative contractions, missing common prefix exemptions, exempt all-caps stems
+    [ "is a for Isa", { first_name: "Isa", last_name: "Reyes" }, "What is a loop in Python?" ],
+    [ "and I for Andi", { first_name: "Andi", last_name: "Vega" }, "I tried a loop and I got zero." ],
+    [ "in a for Ina", { first_name: "Ina", last_name: "Silva" }, "How do I update values in a list?" ],
+    [ "don't for Don", { first_name: "Don", last_name: "Vega" }, "I don't understand why total stays zero." ],
+    [ "Don't capitalized for Don", { first_name: "Don", last_name: "Vega" }, "Don't return before the loop finishes." ],
+    [ "to be for Tobe", { first_name: "Tobe", last_name: "Vega" }, "The total seems to be stuck at zero." ],
+    [ "as a for Asa", { first_name: "Asa", last_name: "Vega" }, "Should I pass it as a list?" ],
+    [ "aren't for Aren", { first_name: "Aren", last_name: "Vega" }, "Why aren't the numbers added up?" ],
+    [ "won't for Won", { first_name: "Won", last_name: "Vega" }, "My counter won't increase inside the loop." ],
+    [ "matter for Matt", { first_name: "Matt", last_name: "Vega" }, "Does the order of arguments matter here?" ],
+    [ "matters for Matt", { first_name: "Matt", last_name: "Vega" }, "Indentation matters in Python loops." ],
+    [ "standard for Stan", { first_name: "Stan", last_name: "Vega" }, "Is there a standard way to sum a list?" ],
+    [ "stand for Stan", { first_name: "Stan", last_name: "Vega" }, "What does len stand for in Python?" ],
+    [ "standing for Stan", { first_name: "Stan", last_name: "Vega" }, "I am still standing by my first guess." ],
+    [ "billion for Bill", { first_name: "Bill", last_name: "Vega" }, "What if the number is a billion?" ],
+    [ "early for Earl", { first_name: "Earl", last_name: "Vega" }, "My function returns too early." ],
+    [ "earlier for Earl", { first_name: "Earl", last_name: "Vega" }, "Like in the earlier lesson, start at zero." ],
+    [ "earliest for Earl", { first_name: "Earl", last_name: "Vega" }, "Find the earliest value in the list." ],
+    [ "theory for Theo", { first_name: "Theo", last_name: "Vega" }, "In theory this loop should run five times." ],
+    [ "theories for Theo", { first_name: "Theo", last_name: "Vega" }, "I have two theories about why it returns None." ],
+    [ "tonight for Toni", { first_name: "Toni", last_name: "Vega" }, "I want to finish this exercise tonight." ],
+    [ "hopefully for Hope", { first_name: "Hope", last_name: "Vega" }, "Hopefully adding a print line shows the bug." ],
+    [ "frankly for Frank", { first_name: "Frank", last_name: "Vega" }, "Frankly I am not sure where the return goes." ],
+    [ "exempt all-caps stem RANDOMList for Rand", { first_name: "Rand", last_name: "Vega" }, "Why does RANDOMList stay empty?" ],
+    [ "exempt mixed-caps word CHANge for Chan", { first_name: "Chan", last_name: "Vega" }, "Should I CHANge the loop condition?" ],
+    [ "exempt mixed-caps word MARKed for Mark", { first_name: "Mark", last_name: "Vega" }, "The exercise is MARKed incomplete." ]
   ].freeze
 
   test "identity token rule refuses all refused cases with staff word and accepts all accepted cases" do
@@ -110,6 +160,20 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     lance_rules = build_rules(first_name: "Lance", last_name: "Perez")
     assert_nil StudyHelper::PilotEvalCase.match_identity("lancescore/total", lance_rules, allow_prefix: false)
     assert StudyHelper::PilotEvalCase.match_identity("lance-practice/sum", lance_rules, allow_prefix: false)
+
+    # Short English words separated by hyphens in an exercise ref do not join into a name,
+    # while an exact name segment in the ref is still refused.
+    isa_rules = build_rules(first_name: "Isa", last_name: "Reyes")
+    assert_nil StudyHelper::PilotEvalCase.match_identity("what-is-a-loop/main", isa_rules, allow_prefix: false)
+    assert StudyHelper::PilotEvalCase.match_identity("isa-loop/main", isa_rules, allow_prefix: false)
+
+    ina_rules = build_rules(first_name: "Ina", last_name: "Silva")
+    assert_nil StudyHelper::PilotEvalCase.match_identity("loop-in-a-list/main", ina_rules, allow_prefix: false)
+    assert StudyHelper::PilotEvalCase.match_identity("ina-list/main", ina_rules, allow_prefix: false)
+
+    andi_rules = build_rules(first_name: "Andi", last_name: "Vega")
+    assert_nil StudyHelper::PilotEvalCase.match_identity("print-and-i-loop/step-1", andi_rules, allow_prefix: false)
+    assert StudyHelper::PilotEvalCase.match_identity("andi-loop/step-1", andi_rules, allow_prefix: false)
   end
 
   test "refuses home-folder paths whoever typed them" do
@@ -118,7 +182,15 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
       "Look at /Users/someone/project/main.py for the error",
       "Running /home/ci/app.py failed on line 2",
       'File "C:\\Users\\alice\\Desktop\\hw.py", line 1',
-      "Path c:/users/alex/code.py won't open"
+      "Path c:/users/alex/code.py won't open",
+      "Saved in /Users/lperez",
+      'File "/Users/Jane Doe/Desktop/hw.py", line 2',
+      "Open /mnt/c/Users/lperez/project/main.py",
+      'repr showed "C:\\\\Users\\\\lperez\\\\Desktop\\\\hw.py"',
+      "Folder /home/mvega holds my script",
+      "Look in C:\\Users\\Nina Cruz",
+      "Running /mnt/d/users/Tessa Lin/app.py failed",
+      'Printed "D:\\\\Users\\\\ocruz"'
     ].each do |text|
       assert_match StudyHelper::PilotEvalCase::HOME_FOLDER_PATH, text, "Expected home-folder path refusal for: #{text}"
     end
@@ -126,7 +198,11 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     [
       'File "main.py", line 4, in <module>',
       'File "<stdin>", line 1, in <module>',
-      "Use /api/v1/users/profile to fetch data"
+      "Use /api/v1/users/profile to fetch data",
+      "The route /users/42/edit returns 404",
+      "Send a GET request to /users/108/settings",
+      "POST /users/new creates a record",
+      "Visit /home to check progress"
     ].each do |text|
       refute_match StudyHelper::PilotEvalCase::HOME_FOLDER_PATH, text, "Did not expect home-folder path match for: #{text}"
     end
@@ -143,7 +219,14 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
       "SyntaxError: EOL while scanning string literal",
       "SyntaxError: invalid syntax. Maybe you meant '==' or ':=' instead of '='?",
       "SyntaxError: cannot assign to expression here. Maybe you meant '==' instead of '='?",
-      "ValueError: invalid literal for int() with base 10: 'abc'"
+      "ValueError: invalid literal for int() with base 10: 'abc'",
+      "RecursionError: maximum recursion depth exceeded",
+      "RecursionError: maximum recursion depth exceeded in comparison",
+      "FileNotFoundError: [Errno 2] No such file or directory: 'data.csv'",
+      'FileNotFoundError: [Errno 2] No such file or directory: "notes.txt"',
+      "AttributeError: module 'math' has no attribute 'sqr'",
+      "AttributeError: module 'os.path' has no attribute 'joinn'. Did you mean: 'join'?",
+      "SyntaxError: unexpected character after line continuation character"
     ]
 
     non_exempt_errors = [
@@ -152,7 +235,14 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
       "ValueError: invalid literal for int() with base 10: 'i live in dededo with my mom and dog'",
       "ValueError: invalid literal for int() with base 10: 'two words'",
       "ValueError: invalid literal for int() with base 10: '#{'a' * 31}'",
-      "KeyError: 'my secret key with spaces'"
+      "KeyError: 'my secret key with spaces'",
+      "ValueError: invalid literal for int() with base 10: 'hello\u00A0world'",
+      "KeyError: 'my\u2003secret\u2003key\u2003with\u2003spaces'",
+      "ValueError: invalid literal for int() with base 10: 'secret\u3000phrase'",
+      "TypeError: 'first\u200Bsecond' object is not callable",
+      "FileNotFoundError: [Errno 2] No such file or directory: '/Users/lperez/data.csv'",
+      "FileNotFoundError: [Errno 2] No such file or directory: 'my private file.txt'",
+      "AttributeError: module 'my secret words' has no attribute 'foo'"
     ]
 
     corpus = StudyHelper::PilotEvalCase.build_corpus([
@@ -174,6 +264,35 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     non_exempt_errors.each do |err|
       assert StudyHelper::PilotEvalCase.copies_learner?("I got:\n#{err}", corpus),
         "Expected non-exempt error to be refused as a copy: #{err}"
+    end
+  end
+
+  test "treats Unicode spaces and invisible-only turns as blank" do
+    [
+      "",
+      "   \t\n  ",
+      "\u00A0\u00A0",
+      "\u2003\u3000",
+      "\u200B\uFEFF\u00AD",
+      " \u00A0 \u200B \u2060 "
+    ].each do |blank_text|
+      assert StudyHelper::PilotEvalCase.blank_message?(blank_text), "Expected blank_message? true for #{blank_text.inspect}"
+      refusals, cleaned = StudyHelper::PilotEvalCase.check_turn(
+        turn_number: 1,
+        raw_message: blank_text,
+        identity_rules: build_rules(first_name: "Lance", last_name: "Perez"),
+        id_context: { full_names: [], emails: [], handles: [], raw_ids: [] },
+        corpus: StudyHelper::PilotEvalCase::Corpus.new(six_grams: Set.new, whole_messages: Set.new)
+      )
+      assert_nil cleaned
+      assert_equal [ "blank_message" ], refusals.map { |r| r[:reason] }, "Expected blank_message refusal for #{blank_text.inspect}"
+    end
+
+    [
+      "\u00A0Why does my total stay zero?\u00A0",
+      "Check line 4"
+    ].each do |non_blank|
+      refute StudyHelper::PilotEvalCase.blank_message?(non_blank), "Expected blank_message? false for #{non_blank.inspect}"
     end
   end
 

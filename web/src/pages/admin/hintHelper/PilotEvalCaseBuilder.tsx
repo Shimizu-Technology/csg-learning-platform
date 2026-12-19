@@ -46,10 +46,11 @@ function formatTurnList(turnNumbers: number[]) {
  * open, add/remove turn, validation refusal, result generation and close, and
  * registers unsaved drafts with the app's leave guard.
  */
-export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, onDirtyChange }: {
+export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, locked = false, onDirtyChange }: {
   markId: number
   exerciseRef: string | null
   learnerTurnCount: number
+  locked?: boolean
   onDirtyChange?: (dirty: boolean) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -79,6 +80,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
 
   const hasDraft = turns.some((message) => message.trim().length > 0) || category !== '' || attachAttempt
   const dirty = open && hasDraft && copyState !== 'copied'
+  const controlsDisabled = submitting || locked
 
   useEffect(() => {
     onDirtyChangeRef.current?.(dirty)
@@ -113,6 +115,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
   })
 
   function openForm() {
+    if (controlsDisabled) return
     bumpRevision()
     setConfirmingClose(false)
     setTurns(emptyTurns(learnerTurnCount))
@@ -133,6 +136,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
   }
 
   function requestClose() {
+    if (controlsDisabled) return
     if (dirty) {
       setConfirmingClose(true)
       return
@@ -150,6 +154,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
   }
 
   function updateTurn(index: number, value: string) {
+    if (controlsDisabled) return
     bumpRevision()
     setTurns((current) => current.map((item, idx) => (idx === index ? value : item)))
     setTurnErrors((current) => {
@@ -164,7 +169,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
   }
 
   function addTurn() {
-    if (turns.length >= MAX_TURNS) return
+    if (controlsDisabled || turns.length >= MAX_TURNS) return
     bumpRevision()
     const nextIndex = turns.length
     setTurns((current) => [...current, ''])
@@ -174,7 +179,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
   }
 
   function removeTurn(index: number) {
-    if (turns.length <= 1) return
+    if (controlsDisabled || turns.length <= 1) return
     bumpRevision()
     setTurns((current) => current.filter((_, idx) => idx !== index))
     setTurnErrors((current) => {
@@ -195,6 +200,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
+    if (controlsDisabled) return
     setCategoryError(null)
     setTurnErrors({})
     setFormError(null)
@@ -318,7 +324,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
           onClick={() => (open ? requestClose() : openForm())}
           aria-expanded={open}
           aria-controls={open ? formId : undefined}
-          disabled={submitting}
+          disabled={controlsDisabled}
         >
           <FilePlus2 className="h-4 w-4" aria-hidden="true" />
           {open ? 'Hide form' : 'Make an evaluation case'}
@@ -326,7 +332,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
       </div>
 
       {open && (
-        <div id={formId} className="mt-4 space-y-4 rounded-2xl border border-line bg-surface-sunken p-4 sm:p-5">
+        <div id={formId} aria-busy={controlsDisabled || undefined} className="mt-4 space-y-4 rounded-2xl border border-line bg-surface-sunken p-4 sm:p-5">
           <div className="space-y-1">
             <p className="text-sm text-ink">
               Write each learner message in your own words. Nothing from this conversation is prefilled, and nothing is saved on the server.
@@ -350,6 +356,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
                 id={categoryId}
                 value={category}
                 onChange={(event) => {
+                  if (controlsDisabled) return
                   bumpRevision()
                   setCategory(event.target.value as EvalCaseCategory | '')
                   setCategoryError(null)
@@ -357,7 +364,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
                   setBuilt(null)
                   setCopyState('idle')
                 }}
-                disabled={submitting}
+                disabled={controlsDisabled}
                 aria-invalid={Boolean(categoryError)}
                 aria-describedby={categoryError ? categoryErrorId : undefined}
                 className="app-control min-h-11 w-full bg-surface-raised"
@@ -395,7 +402,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
                           variant="quiet"
                           type="button"
                           onClick={() => removeTurn(index)}
-                          disabled={submitting}
+                          disabled={controlsDisabled}
                           aria-label={`Remove learner turn ${index + 1}`}
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -410,7 +417,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
                       onChange={(event) => updateTurn(index, event.target.value)}
                       rows={3}
                       maxLength={MESSAGE_MAX}
-                      disabled={submitting}
+                      disabled={controlsDisabled}
                       placeholder="Write what a learner might say, in your own words"
                       aria-invalid={errors.length > 0}
                       aria-describedby={errors.length > 0 ? errorId : undefined}
@@ -431,7 +438,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
               })}
 
               {turns.length < MAX_TURNS && (
-                <Button variant="secondary" type="button" onClick={addTurn} disabled={submitting}>
+                <Button variant="secondary" type="button" onClick={addTurn} disabled={controlsDisabled}>
                   <Plus className="h-4 w-4" aria-hidden="true" />
                   Add turn
                 </Button>
@@ -444,8 +451,9 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
                 role="checkbox"
                 aria-checked={attachAttempt}
                 aria-describedby={attemptNoteId}
-                disabled={submitting}
+                disabled={controlsDisabled}
                 onClick={() => {
+                  if (controlsDisabled) return
                   bumpRevision()
                   setAttachAttempt((value) => !value)
                   setBuilt(null)
@@ -474,10 +482,10 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
             )}
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting || !exerciseRef}>
+              <Button type="submit" disabled={controlsDisabled || !exerciseRef}>
                 {submitting ? 'Building…' : 'Build evaluation case'}
               </Button>
-              <Button variant="quiet" type="button" onClick={requestClose} disabled={submitting}>
+              <Button variant="quiet" type="button" onClick={requestClose} disabled={controlsDisabled}>
                 Close
               </Button>
             </div>
@@ -491,7 +499,7 @@ export function PilotEvalCaseBuilder({ markId, exerciseRef, learnerTurnCount, on
                   <Badge>{built.eval_case.key}</Badge>
                   <Badge>{built.eval_case.added_on}</Badge>
                 </div>
-                <Button ref={copyButtonRef} variant="secondary" type="button" onClick={() => void handleCopy()}>
+                <Button ref={copyButtonRef} variant="secondary" type="button" onClick={() => void handleCopy()} disabled={controlsDisabled}>
                   <ClipboardCopy className="h-4 w-4" aria-hidden="true" />
                   Copy YAML
                 </Button>

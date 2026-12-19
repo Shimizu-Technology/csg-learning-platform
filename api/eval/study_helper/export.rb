@@ -61,6 +61,24 @@ module StudyHelperEval
       blocks_data(ref).first
     end
 
+    # The display title for "<lesson key>/<block key>", matching
+    # ContentBlock#display_title: the block's own title, else its lesson's
+    # title, else the fallback.
+    def block_display_title(ref, fallback: "this exercise")
+      lesson_key, block_key = ref.to_s.split("/", 2)
+      return fallback if lesson_key.to_s.empty? || block_key.to_s.empty?
+
+      Array(@package["modules"]).each do |mod|
+        Array(mod["lessons"]).each do |lesson|
+          next unless lesson["key"] == lesson_key
+
+          block = Array(lesson["blocks"]).find { |item| item["key"] == block_key }
+          return block["title"].presence || lesson["title"].presence || fallback if block
+        end
+      end
+      fallback
+    end
+
     # Whether the package has a block named "<lesson key>/<block key>".
     def block?(ref)
       !block_data(ref).nil?

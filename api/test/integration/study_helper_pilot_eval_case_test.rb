@@ -662,6 +662,26 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     })
     assert_response :unprocessable_entity
     assert_equal [ [ 1, "message_too_long" ] ], response.parsed_body["refusals"].map { |r| [ r["turn"], r["reason"] ] }
+
+    # Unicode spaces and invisible-only turns are refused as blank_message
+    [ "\u00A0\u2003", "\u200B\uFEFF\u00AD" ].each do |blank_msg|
+      post_eval_case(@owner, mark, { category: "debugging", turns: [ { message: blank_msg } ] })
+      assert_response :unprocessable_entity
+      assert_equal [ [ 1, "blank_message" ] ], response.parsed_body["refusals"].map { |r| [ r["turn"], r["reason"] ] }
+    end
+
+    # Exercise ref with hyphenated short English words ("what-is-a-loop/main") is allowed for learner Isa
+    isa = User.create!(clerk_id: "user_isa_#{SecureRandom.hex(4)}", email: "isa.reyes@example.test", role: :student, first_name: "Isa", last_name: "Reyes")
+    @school.school_memberships.create!(user: isa, role: :student, state: :active)
+    Enrollment.create!(user: isa, cohort: @cohort, status: :active)
+    isa_block = ContentBlock.create!(
+      lesson: @lesson, block_type: :exercise, title: "What is a loop", body: "Explain loops.", solution: "pass",
+      position: 4, study_helper_setting: :hints_on,
+      metadata: { "package_lesson_key" => "what-is-a-loop", "package_block_key" => "main" }
+    )
+    isa_mark = problem_mark!(learner: isa, block: isa_block)
+    post_eval_case(@owner, isa_mark, { category: "concept_question", turns: [ { message: "What is a loop used for?" } ] })
+    assert_response :success
   end
 
   test "refuses ambiguous exercise refs, template placeholders, and returns 404 when a thread disappears mid-request" do
