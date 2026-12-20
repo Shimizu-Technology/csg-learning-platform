@@ -7,7 +7,7 @@
 #     writes the ids to .qa-local/course-outline.json.
 #   bundle exec ruby ../scripts/qa/course-outline-fixtures.rb switch on|off
 #     Sets the "New student experience" override on every QA cohort, the way
-#     the migration sets it Off for a running cohort. `off` is Lance's shape:
+#     the migration sets it Off for a running cohort. `off` is the running-program shape:
 #     a running program cohort with the switch off.
 #
 # Synthetic people only; never reads a production database.

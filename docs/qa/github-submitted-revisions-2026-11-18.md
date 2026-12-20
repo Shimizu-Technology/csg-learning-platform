@@ -3,7 +3,7 @@
 CSG Learn serves Code School of Guam students and staff through a Rails API,
 React web app, and Expo app. This slice changes manual GitHub source sync only
 when both the school `github_app` switch and the cohort's explicit opt-in are
-On. All existing cohorts, including Lance's Cohort 3, remain Off.
+On. All existing cohorts, including Cohort 3, remain Off.
 
 Initial base: `origin/main` at `15f6214e` (#315), rebased onto `7b576d2a`
 after #316 merged. The integrated capture guard honors effective learner

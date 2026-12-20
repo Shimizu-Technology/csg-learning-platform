@@ -37,10 +37,10 @@ Every authenticated request records activity in `users.last_seen_at`, at most on
   "user": {
     "id": 1,
     "email": "student@example.com",
-    "first_name": "Kevin",
+    "first_name": "Maya",
     "last_name": "Santos",
     "role": "student",
-    "github_username": "kevinsantos",
+    "github_username": "mayasantos",
     "avatar_url": "https://...",
     "last_sign_in_at": "2026-04-07T10:00:00Z",
     "editor_preferences": { "mode": "markdown", "enter_sends": null }
@@ -100,9 +100,9 @@ Updates the current user's profile.
 ```json
 {
   "user": {
-    "first_name": "Kevin",
+    "first_name": "Maya",
     "last_name": "Santos",
-    "github_username": "kevinsantos"
+    "github_username": "mayasantos"
   }
 }
 ```
@@ -335,7 +335,7 @@ Lesson counts, `status_label` and `last_active_at` are additive; older payloads 
     "students": [
       {
         "user_id": 2,
-        "full_name": "Kevin Santos",
+        "full_name": "Maya Santos",
         "progress_percentage": 45.5,
         "completed_blocks": 58,
         "total_blocks": 128,
@@ -441,7 +441,7 @@ Pagination on `GET /api/v1/users` is opt-in because every current web and mobile
 {
   "user": {
     "email": "student@example.com",
-    "first_name": "Kevin",
+    "first_name": "Maya",
     "last_name": "Santos",
     "role": "student"
   }
