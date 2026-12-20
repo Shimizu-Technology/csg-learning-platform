@@ -1,5 +1,5 @@
 import { mailtoHref } from '../lib/mailto'
-import { reviewTiming } from '../lib/reviewCopy'
+import { courseReviewLine } from '../lib/reviewCopy'
 import { usePublicCatalogAvailability } from '../lib/usePublicCatalogAvailability'
 import { pageTitle } from '../lib/glossary'
 import { hafaClassBrand, publicBrand as brand } from '../lib/brand'
@@ -332,6 +332,7 @@ export function CourseCatalog() {
             return (
               <PurchaseTermsGate
                 courseName={targetTermsOffering.name}
+                reviewLine={targetTermsOffering.review_offer ? courseReviewLine(targetTermsOffering) : undefined}
                 priceCents={targetTermsOffering.price_cents}
                 accountEmail={user.email}
                 termsVersion={activeTerms.version}
@@ -379,7 +380,13 @@ export function CourseCatalog() {
       <main className="safe-px mx-auto w-full max-w-[1200px] flex-1 py-12 lg:py-20">
         <p className="brand-eyebrow">Focused courses</p>
         <h1 className="mt-4 max-w-3xl font-display text-4xl font-medium leading-tight tracking-[-0.03em] sm:text-6xl">{slug ? (returning && notFound ? 'Enrollment confirmation' : offerings[0]?.name || 'Course') : 'Learn one useful skill at a time.'}</h1>
-        <p className="mt-5 max-w-2xl text-lg leading-8 text-ink-secondary">Study on your schedule, practice what you learn, and get feedback from a real instructor.</p>
+        <p className="mt-5 max-w-2xl text-lg leading-8 text-ink-secondary [overflow-wrap:anywhere]">
+          {slug && offerings[0]?.review_offer
+            ? courseReviewLine(offerings[0])
+            : slug && offerings[0]
+              ? 'Study on your schedule, practice what you learn, and get feedback from a real instructor.'
+              : 'Study on your schedule and practice what you learn.'}
+        </p>
         {((slug && offerings[0] && !offerings[0].unlisted) || (!slug && selectedId)) && <LinkButton to="/courses" variant="quiet" className="mt-4">Back to courses</LinkButton>}
         {returning && (
           <CourseCheckoutStatus
@@ -473,7 +480,9 @@ export function CourseCatalog() {
                 <p className="flex items-start gap-3"><Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-primary-ink" aria-hidden="true" />{accessLine}</p>
                 <p className="flex items-start gap-3"><MessageCircle className="mt-0.5 h-4 w-4 shrink-0 text-primary-ink" aria-hidden="true" />{supportLine}</p>
               </div>
-              <p className="mt-6 text-sm text-ink-secondary">Your instructor will review your work — {reviewTiming(offering.instructor_response_target)}.</p>
+              {(!slug || !offering.review_offer) && (
+                <p className="mt-6 text-sm text-ink-secondary [overflow-wrap:anywhere]">{courseReviewLine(offering)}</p>
+              )}
               <p className="mt-3 text-sm text-ink-secondary">{offering.lesson_count} lessons{offering.duration ? ` · ${offering.duration}` : ''}</p>
 
               <div className="mt-auto pt-7">

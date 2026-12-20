@@ -56,7 +56,8 @@ module Api
           can_resume: can_resume,
           can_continue: can_continue,
           purchase_id: purchase.id,
-          cohort: { id: purchase.cohort_id, name: purchase.cohort.public_title.presence || default_name, slug: purchase.cohort.public_slug, unlisted: purchase.cohort.unlisted? },
+          cohort: { id: purchase.cohort_id, name: purchase.cohort.public_title.presence || default_name, slug: purchase.cohort.public_slug, unlisted: purchase.cohort.unlisted?,
+            **(purchase.cohort[:review_offer] ? purchase.cohort.course_review : {}) },
           enrollment_id: state == "fulfilled" ? enrollment.id : nil
         }
         payload[:purchase_terms] = terms if terms

@@ -9546,6 +9546,9 @@
                       "review_response_time": {
                         "type": "string",
                         "maxLength": 200
+                      },
+                      "review_offer": {
+                        "$ref": "#/components/schemas/ReviewOffer"
                       }
                     },
                     "required": [
@@ -23773,7 +23776,10 @@
             ]
           },
           "review_response_time": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "review_response_time_default": {
             "type": "string"
@@ -23815,6 +23821,9 @@
           },
           "attendance_inherited": {
             "type": "boolean"
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer"
           }
         },
         "required": [
@@ -29814,6 +29823,9 @@
               },
               "school_checkout_enabled": {
                 "type": "boolean"
+              },
+              "review_response_time_set": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -32624,6 +32636,9 @@
                   },
                   "purchase_terms_set": {
                     "type": "boolean"
+                  },
+                  "review_response_time_set": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -33279,6 +33294,15 @@
               "pending_checkouts_count": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "review_offer": {
+                "$ref": "#/components/schemas/ReviewOffer"
+              },
+              "instructor_response_target": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -35016,7 +35040,10 @@
             ]
           },
           "instructor_response_target": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "includes_individual_project_review": {
             "type": "boolean"
@@ -35136,6 +35163,9 @@
           },
           "sold_out": {
             "type": "boolean"
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer"
           }
         },
         "required": [
@@ -35170,7 +35200,8 @@
           "seat_limit",
           "seats_taken",
           "seats_remaining",
-          "sold_out"
+          "sold_out",
+          "review_offer"
         ],
         "additionalProperties": false
       },
@@ -47756,6 +47787,15 @@
           },
           "unlisted": {
             "type": "boolean"
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer"
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -52692,6 +52732,18 @@
           {
             "$ref": "#/components/schemas/AgentSubmissionGradeResponse"
           }
+        ]
+      },
+      "ReviewOffer": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "project",
+          "check_card",
+          "none",
+          null
         ]
       }
     },

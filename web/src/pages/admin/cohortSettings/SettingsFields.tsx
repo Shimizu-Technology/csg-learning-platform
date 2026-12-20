@@ -136,6 +136,7 @@ export function SettingsFields({ settings }: { settings: CohortSettingsControlle
         )}
         {user?.role === 'admin' && (editCourseDelivery === 'self_paced' || editCourseDelivery === 'guided') && cohort.cohort_type !== 'alumni' && (
           <CourseOfferingSettings
+            reviewChanged={Boolean(settings.reviewResponseDraft)}
             key={`${cohort.id}-${savedRevision}`}
             cohort={cohort}
             courseDelivery={editCourseDelivery}

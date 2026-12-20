@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_20_020000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -993,6 +993,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_010000) do
     t.jsonb "class_setup_snapshot"
     t.text "purchase_terms_text"
     t.string "purchase_terms_version"
+    t.string "review_offer"
     t.index "to_tsvector('simple'::regconfig, (COALESCE(name, ''::character varying))::text)", name: "index_cohorts_search_document", using: :gin
     t.index ["class_template_id"], name: "index_cohorts_on_class_template_id"
     t.index ["curriculum_id"], name: "index_cohorts_on_curriculum_id"
@@ -1006,6 +1007,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_010000) do
     t.check_constraint "guided_access_months IS NULL OR guided_access_months > 0", name: "cohorts_guided_access_months_positive"
     t.check_constraint "guided_support_weeks IS NULL OR guided_support_weeks > 0", name: "cohorts_guided_support_weeks_positive"
     t.check_constraint "public_price_cents IS NULL OR public_price_cents > 0", name: "cohort_public_price_positive"
+    t.check_constraint "review_offer::text = ANY (ARRAY['project'::character varying, 'check_card'::character varying, 'none'::character varying]::text[])", name: "cohorts_review_offer_allowed"
     t.check_constraint "review_sla_business_days IS NULL OR review_sla_business_days > 0", name: "cohorts_review_sla_business_days_positive"
     t.check_constraint "seat_limit IS NULL OR seat_limit > 0", name: "cohorts_seat_limit_positive"
     t.check_constraint "self_paced_access_months > 0 AND self_paced_support_weeks > 0", name: "cohort_self_paced_terms_positive"

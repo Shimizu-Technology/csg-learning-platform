@@ -24,8 +24,8 @@ const button = (text: string) => [...container.querySelectorAll('button')].find(
 vi.mock('../../components/admin/FeatureSettings', () => ({ FeatureSettings: () => null }))
 vi.mock('../../components/admin/ReleaseCommunicationsPanel', () => ({ ReleaseCommunicationsPanel: () => null }))
 vi.mock('../../components/admin/ReviewResponseSettings', () => ({
-  ReviewResponseSettings: ({ onDraftChange }: { onDraftChange: (value: string) => void }) => (
-    <label>Typical response time<input id="review-response-time-test" onChange={e => onDraftChange(e.target.value)} /></label>
+  ReviewResponseSettings: ({ onDraftChange }: { onDraftChange: (value: { review_response_time: string }) => void }) => (
+    <label>Typical response time<input id="review-response-time-test" onChange={e => onDraftChange({ review_response_time: e.target.value })} /></label>
   ),
 }))
 const cohort = { id: 1, name: 'Pilot', curriculum_id: 7, curriculum_name: 'Python', start_date: '2026-12-01', status: 'active', modules: [], students: [], active_count: 0 }

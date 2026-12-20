@@ -199,6 +199,7 @@ export function PurchaseTermsPanel({
 
 interface PurchaseTermsGateProps {
   courseName: string
+  reviewLine?: string
   priceCents?: number | null
   accountEmail?: string | null
   termsVersion: string
@@ -212,6 +213,7 @@ interface PurchaseTermsGateProps {
 
 export function PurchaseTermsGate({
   courseName,
+  reviewLine,
   priceCents,
   accountEmail,
   termsVersion,
@@ -258,6 +260,7 @@ export function PurchaseTermsGate({
                 {courseName}
                 {typeof priceCents === 'number' && priceCents > 0 ? ` · $${(priceCents / 100).toFixed(2)} USD one-time` : ''}
               </p>
+              {reviewLine && <p className="mt-2 text-sm text-ink-secondary [overflow-wrap:anywhere]">{reviewLine}</p>}
             </div>
             <div className="space-y-4 px-5 py-4 sm:px-8 sm:py-5">
               {accountEmail && (

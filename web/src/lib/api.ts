@@ -972,7 +972,7 @@ export const api = {
 
   getFeatureSettings: (cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { cache: 'no-store' }),
   getFeatureSwitchChanges: (cohortId?: number) => fetchApi<FeatureSwitchChangesResponse>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings/changes` : '/api/v1/feature_settings/changes', { cache: 'no-store' }),
-  saveFeatureSettings: (data: AttendanceSettings & { features?: Record<string, boolean | null>; public_catalog_mode?: string; review_response_time?: string | null; paused_calendar_links?: 'restore' | 'revoke' }, cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { method: 'PATCH', body: JSON.stringify(data) }),
+  saveFeatureSettings: (data: AttendanceSettings & { features?: Record<string, boolean | null>; public_catalog_mode?: string; review_offer?: FeatureSettingsData['review_offer']; review_response_time?: string | null; paused_calendar_links?: 'restore' | 'revoke' }, cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { method: 'PATCH', body: JSON.stringify(data) }),
   getLearningSkipDates: (cohortId?: number) =>
     fetchApi<LearningSkipDatesIndexResponse>(cohortId ? `/api/v1/learning_skip_dates?cohort_id=${cohortId}` : '/api/v1/learning_skip_dates', { cache: 'no-store' }),
   previewLearningSkipDates: (payload: { cohort_id?: number | null; add?: Array<{ skip_on: string; label?: string | null; cohort_id?: number | null }>; remove_ids?: number[] }) =>
@@ -989,7 +989,7 @@ export const api = {
   dismissStartHere: (cohortId: number) => fetchApi<{ dismissed: boolean }>('/api/v1/dashboard/start_here', { method: 'PATCH', body: JSON.stringify({ cohort_id: cohortId }) }),
   getCourseReceipt: (id: number) => fetchApi<{ url: string }>(`/api/v1/course_checkouts/${id}/receipt`, { cache: 'no-store' }),
   getCourseCheckoutStatus: (id: string | number) =>
-    fetchApi<{ status: 'pending' | 'starting' | 'setup_failed' | 'fulfilled' | 'failed' | 'refunded'; can_resume?: boolean; can_continue?: boolean; purchase_id: number; cohort: { id: number; name: string; slug?: string | null; unlisted?: boolean }; enrollment_id: number | null; purchase_terms?: { version: string; text: string } }>(`/api/v1/course_checkouts/${encodeURIComponent(id)}/status`, { cache: 'no-store' }, true, 10_000),
+    fetchApi<{ status: 'pending' | 'starting' | 'setup_failed' | 'fulfilled' | 'failed' | 'refunded'; can_resume?: boolean; can_continue?: boolean; purchase_id: number; cohort: { id: number; name: string; slug?: string | null; unlisted?: boolean } & Pick<components['schemas']['CourseCheckoutStatusCohort'], 'review_offer' | 'instructor_response_target'>; enrollment_id: number | null; purchase_terms?: { version: string; text: string } }>(`/api/v1/course_checkouts/${encodeURIComponent(id)}/status`, { cache: 'no-store' }, true, 10_000),
   getPendingCoursePurchases: () =>
     fetchApi<{ purchases: Array<{ id: number; cohort_id: number }> }>('/api/v1/course_checkouts', { cache: 'no-store' }),
   startCourseCheckout: (cohortId: number, acceptance?: { purchaseTermsVersion: string; confirmedAdult: boolean }) =>
@@ -2077,6 +2077,7 @@ export const api = {
     guided_support_weeks?: number | null
     review_sla_business_days?: number | null
     review_response_time?: string
+    review_offer?: FeatureSettingsData['review_offer']
   }) =>
     fetchApi<CohortResponse>('/api/v1/cohorts', {
       method: 'POST',

@@ -55,6 +55,99 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     @env.each { |key, value| ENV[key] = value }
   end
 
+  test "the catalog describes only the review and timing included with this course" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    course = @csg_self_paced
+    school_time = course.effective_review_response_time
+    assert_predicate school_time, :present?
+    [ nil, "project", "check_card", "none" ].each do |offer|
+      course.update!(review_offer: offer, review_response_time: nil)
+      get "/api/v1/course_offerings/#{course.public_slug}"
+      assert_response :ok
+      detail = response.parsed_body.fetch("offering")
+      assert_equal [ offer ], [ detail.fetch("review_offer") ]
+      assert_equal [ nil, "none" ].include?(offer), detail.fetch("checkout_available")
+      assert_equal [ nil, "project" ].include?(offer), detail.fetch("includes_individual_project_review")
+      if offer
+        assert_nil detail.fetch("instructor_response_target")
+      else
+        assert_equal school_time, detail.fetch("instructor_response_target")
+      end
+      course.update!(review_response_time: "within 5 Guam business days")
+      get "/api/v1/course_offerings"
+      listing = response.parsed_body.fetch("offerings").find { |row| row["id"] == course.id }
+      assert listing.fetch("checkout_available")
+      if offer == "none"
+        assert_nil listing.fetch("instructor_response_target")
+      else
+        assert_equal "within 5 Guam business days", listing.fetch("instructor_response_target")
+      end
+    end
+  end
+
+  test "a promised review needs a course reply time to enable or start checkout" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    slug = "csg" if SchoolContext.enabled?
+    course = @csg_self_paced
+    %w[project check_card].each do |offer|
+      course.update!(public_checkout_enabled: false, review_response_time: nil, review_offer: offer)
+      assert_equal false, course.setup_readiness.fetch(:review_response_time_set)
+      patch "/api/v1/cohorts/#{course.id}", params: { public_checkout_enabled: true }, headers: auth_headers(@admin, school_slug: slug), as: :json
+      assert_response :unprocessable_entity
+      assert_includes response.parsed_body.fetch("errors"), "Needed: Review response time set"
+      course.update!(review_response_time: "within 3 Guam business days", public_checkout_enabled: true)
+      assert course.purchase_ready?
+      patch "/api/v1/cohorts/#{course.id}/feature_settings", params: { review_response_time: nil }, headers: auth_headers(@admin, school_slug: slug), as: :json
+      assert_response :ok
+      refute course.reload.purchase_ready?
+      assert_no_difference "CoursePurchase.count" do
+        post "/api/v1/course_checkouts", params: { cohort_id: course.id, purchase_terms_version: course.purchase_terms_version, confirmed_adult: true },
+          headers: auth_headers(@buyer, school_slug: slug), as: :json
+        assert_response :unprocessable_entity
+      end
+    end
+    course.update!(review_offer: "none")
+    assert course.purchase_ready?
+  end
+
+  test "a returning buyer sees the course review with the purchase terms" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    slug = "csg" if SchoolContext.enabled?
+    course = @csg_self_paced
+    course.update!(review_offer: "check_card", review_response_time: "within 3 Guam business days")
+    purchase = @buyer.course_purchases.create!(cohort: course, status: "expired",
+      stripe_price_id: course.stripe_price_id, price_cents: course.public_price_cents)
+    get "/api/v1/course_checkouts/#{purchase.id}/status", headers: auth_headers(@buyer, school_slug: slug)
+    assert_response :ok
+    assert_equal course.purchase_terms_text, response.parsed_body.dig("purchase_terms", "text")
+    assert_equal "check_card", response.parsed_body.dig("cohort", "review_offer")
+    assert_equal "within 3 Guam business days", response.parsed_body.dig("cohort", "instructor_response_target")
+  end
+
+  test "staff can change review offers only for their school" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,other-terms"
+    headers = auth_headers(@admin, school_slug: "csg")
+    patch "/api/v1/cohorts/#{@other_self_paced.id}/feature_settings", params: { review_offer: "none" }, headers: headers, as: :json
+    assert_response :not_found
+    assert_nil @other_self_paced.reload.review_offer
+    path = "/api/v1/cohorts/#{@csg_guided.id}/feature_settings"
+    patch path, params: { review_offer: "check_card" }, headers: headers, as: :json
+    assert_response :ok
+    assert_equal "check_card", @csg_guided.reload.review_offer
+    assert_nil response.parsed_body.fetch("review_response_time")
+    get "/api/v1/cohorts/#{@csg_guided.id}", headers: headers
+    assert_response :ok
+    assert_equal "check_card", response.parsed_body.dig("cohort", "review_offer")
+    assert_equal false, response.parsed_body.dig("cohort", "offering_readiness", "review_response_time_set")
+    get "#{path}/changes", headers: headers
+    assert_includes response.parsed_body.fetch("changes").first.fetch("diff"), { "key" => "review_offer", "from" => nil, "to" => "check_card" }
+    patch path, params: { review_offer: "other" }, headers: headers, as: :json
+    assert_response :unprocessable_entity
+    patch path, params: { review_offer: nil }, headers: headers, as: :json
+    assert_response :ok
+    assert_nil @csg_guided.reload.review_offer
+  end
+
   test "staff writes purchase terms, version changes when text changes, and missing terms block readiness" do
     @csg_self_paced.update!(purchase_terms_text: nil, public_checkout_enabled: false)
     assert_nil @csg_self_paced.purchase_terms_version

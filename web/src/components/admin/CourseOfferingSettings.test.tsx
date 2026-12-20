@@ -126,6 +126,7 @@ it('F8 hides verification and publishing in both setup screens when school check
   expect(api.updateCohort.mock.calls[0][1]).not.toHaveProperty('public_checkout_enabled')
 
   const wizardCohort: CohortDetail = {
+    review_offer: 'check_card', instructor_response_target: 'within 3 Guam business days',
     ...draft, name: 'Synthetic cohort', students: [], modules: [], curriculum_id: 1, curriculum_name: 'Synthetic curriculum',
     cohort_type: 'bootcamp', start_date: '2026-12-01', end_date: null, github_organization_name: null,
     repository_name: null, requires_github: false, status: 'active', settings: {}, enrolled_count: 0, active_count: 0, announcements: [],
@@ -133,6 +134,8 @@ it('F8 hides verification and publishing in both setup screens when school check
   await act(async () => root.render(<TestRouter><SetupWizard cohort={wizardCohort} onSaved={onSaved} /></TestRouter>))
   await waitForReadiness()
   const step = (name: string) => [...container.querySelectorAll('nav button')].find(button => button.textContent === name) as HTMLButtonElement
+  await act(async () => step('Catalog page').click())
+  expect(container.textContent).toContain('One written reply to your check card within 3 Guam business days.')
   await act(async () => step('Pricing').click())
   expect(container.textContent).toContain('Paid checkout isn’t set up for this school.')
   expect(container.textContent).not.toContain('Verify the saved price')
@@ -317,4 +320,15 @@ it('keeps the terms box and its draft in place while readiness refreshes on an o
   expect(container.querySelector('#offering-purchase-terms')).toBe(termsField)
   expect(document.activeElement).toBe(termsField)
   expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ purchase_terms_text: 'Placeholder terms text.' }))
+})
+
+it('links the missing reply time to its field and keeps checkout off', async () => {
+  api.getSetupReadiness.mockResolvedValue({ data: {
+    readiness: { ...cohort.offering_readiness, catalog_copy: true, school_checkout_enabled: true, review_response_time_set: false },
+    school_checkout: schoolCheckoutEnabled, errors: [],
+  } })
+  await render()
+  await waitForReadiness()
+  expect(container.querySelector('a[href$="#course-review-time"]')?.textContent).toContain('Needed: Typical response time for this course')
+  expect(checkoutToggle()?.disabled).toBe(true)
 })

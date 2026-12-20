@@ -151,7 +151,7 @@ module Api
 
       # POST /api/v1/cohorts
       def create
-        cohort = cohort_scope.new(authorized_cohort_params.merge(params.permit(:review_response_time)))
+        cohort = cohort_scope.new(authorized_cohort_params.merge(params.permit(:review_response_time, :review_offer)))
         assign_next_step(cohort)
         if ActiveModel::Type::Boolean.new.cast(cohort_params[:public_checkout_enabled]) && !cohort.setup_readiness(context: current_school_context).values.all?
           return render json: { errors: cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready } }, status: :unprocessable_entity
@@ -908,6 +908,7 @@ module Api
           public_checkout_enabled: cohort.public_checkout_enabled?,
           unlisted: cohort.unlisted?,
           **cohort.seat_capacity(include_breakdown: current_school_admin?, context: current_school_context),
+          **(cohort[:review_offer] ? cohort.course_review : {}),
           offering_readiness: cohort.offering_readiness(context: current_school_context),
           offering_price_verified: cohort.offering_price_verification,
           instructor_assigned: current_school_context ? cohort.current_instructor_assignments(context: current_school_context).exists? : cohort.instructors.not_archived.exists?,

@@ -1,3 +1,4 @@
+import { courseReviewLine } from '../../lib/reviewCopy'
 import { mailtoHref } from '../../lib/mailto'
 import { publicBrand as brand } from '../../lib/brand'
 import { useEffect, useRef, useState } from 'react'
@@ -225,6 +226,7 @@ export function CourseCheckoutStatus({
         {purchaseId && <p className="mt-2 text-xs text-ink-muted">Reference #{purchaseId}</p>}
         {isSignedIn && result && (canContinue || (starting && result.can_resume)) && activeTerms && !needsCommunityPolicy ? (
           <div className="mt-5 space-y-4 border-t border-line pt-4">
+            {result.cohort.review_offer && <p className="text-sm [overflow-wrap:anywhere]">{courseReviewLine(result.cohort)}</p>}
             <PurchaseTermsPanel
               heading="Before you continue: course terms"
               focusOnOpen={Boolean(requiredTerms)}

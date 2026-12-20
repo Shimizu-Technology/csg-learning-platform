@@ -225,3 +225,17 @@ it('preserves checkout=terms on sign-in and sign-up links for a signed-out visit
   expect(host.querySelector('main a[href="/sign-up?offering_id=13&offering_slug=course-counter&checkout=terms"]')).not.toBeNull()
   expect(host.querySelector('main a[href="/sign-in?offering_id=13&offering_slug=course-counter&checkout=terms"]')).not.toBeNull()
 })
+
+it.each([
+  [null, 'Your instructor will review your work — usually within 2 days.'],
+  ['project', 'Your instructor will review your project within 3 Guam business days.'],
+  ['check_card', 'One written reply to your check card within 3 Guam business days.'],
+  ['none', 'No project review'],
+])('shows the course review on its page (%s)', async (review_offer, line) => {
+  const target = review_offer === 'none' ? null : review_offer ? 'within 3 Guam business days' : course.instructor_response_target
+  state.api.getCourseOffering.mockResolvedValue({ data: { offering: { ...course, review_offer, instructor_response_target: target } } })
+  await render()
+  expect(host.textContent).toContain(line)
+  if (review_offer) expect(host.textContent).not.toContain('usually within 2 days')
+  if (review_offer === 'none') expect(host.textContent).not.toContain('get feedback')
+})

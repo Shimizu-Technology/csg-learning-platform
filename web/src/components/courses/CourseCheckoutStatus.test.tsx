@@ -163,6 +163,7 @@ it('requires two unticked purchase terms boxes before continuing when status inc
     data: {
       ...response('failed').data,
       can_continue: true,
+      cohort: { ...response('failed').data.cohort, review_offer: 'project', instructor_response_target: 'within 5 Guam business days' },
       purchase_terms: { version: 'pt-status-v1', text: 'Placeholder status terms v1.' },
     },
   })
@@ -174,6 +175,7 @@ it('requires two unticked purchase terms boxes before continuing when status inc
   })
 
   await render()
+  expect(container.textContent).toContain('Your instructor will review your project within 5 Guam business days.')
   expect(container.textContent).toContain('Placeholder status terms v1.')
   const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
   expect(boxes).toHaveLength(2)

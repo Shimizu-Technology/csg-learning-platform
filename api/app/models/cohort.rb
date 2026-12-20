@@ -188,10 +188,20 @@ class Cohort < ApplicationRecord
   before_save :assign_public_slug
   validates :public_slug, uniqueness: true, format: { with: /\A[a-z0-9]+(?:-[a-z0-9]+)*\z/ }, allow_nil: true
   validate :public_slug_is_stable
+  validates :review_offer, inclusion: { in: %w[project check_card none] }, allow_nil: true, if: -> { has_attribute?(:review_offer) }
   validates :public_duration, :review_response_time, length: { maximum: 200 }
   before_validation :sync_purchase_terms
   validates :purchase_terms_text, length: { maximum: PurchaseTermsAcceptance::MAX_TEXT_LENGTH }, allow_nil: true,
     if: -> { has_attribute?(:purchase_terms_text) }
+
+  def course_review(setting: nil)
+    offer = self[:review_offer]
+    target = case offer
+    when nil then effective_review_response_time(setting: setting)
+    when "project", "check_card" then review_response_time.presence
+    end
+    { review_offer: offer, instructor_response_target: target }
+  end
 
   def effective_review_response_time(setting: nil)
     review_response_time.presence ||
@@ -534,6 +544,7 @@ class Cohort < ApplicationRecord
       published_content: published_selected_content?(context: context),
       cohort_active: active?
     }
+    readiness[:review_response_time_set] = review_response_time.present? if %w[project check_card].include?(self[:review_offer])
     readiness[:purchase_terms_set] = purchase_terms_present? if purchase_terms_required?
     readiness
   end

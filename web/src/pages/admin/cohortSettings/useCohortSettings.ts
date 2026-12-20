@@ -2,7 +2,7 @@ import type { AttendanceSettings } from '../../../types/attendance'
 import { useCallback, useEffect, useState } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
 import type { CohortDelivery } from './DeliveryChoice'
-import type { SavedReviewResponse } from '../../../components/admin/ReviewResponseSettings'
+import type { ReviewDraft, SavedReviewResponse } from '../../../components/admin/ReviewResponseSettings'
 import { useAuthContext } from '../../../contexts/AuthContext'
 import { useCohortContext } from '../../../contexts/CohortContext'
 import { useConfirm } from '../../../contexts/ConfirmContext'
@@ -36,7 +36,7 @@ export function useCohortSettings({ onSaved }: { onSaved?: () => Promise<unknown
   const [offeringDraft, setOfferingDraft] = useState<Record<string, unknown>>({})
   const [cohort, setCohort] = useState<CohortData | null>(null)
   const [saving, setSaving] = useState(false)
-  const [reviewResponseDraft, setReviewResponseDraft] = useState<string | null | undefined>(undefined)
+  const [reviewResponseDraft, setReviewResponseDraft] = useState<ReviewDraft>()
   const [savedReviewResponse, setSavedReviewResponse] = useState<SavedReviewResponse>()
   const [attendanceDraft, setAttendanceDraft] = useState<AttendanceSettings | null>(null)
   const [featureDraft, setFeatureDraft] = useState<Record<string, boolean | null> | null>(null)
@@ -281,14 +281,14 @@ export function useCohortSettings({ onSaved }: { onSaved?: () => Promise<unknown
             {
               ...(featureDraft ? { features: featureDraft } : {}),
               ...attendanceDraft,
-              ...(reviewResponseDraft !== undefined ? { review_response_time: reviewResponseDraft } : {}),
+              ...reviewResponseDraft,
             },
             Number(id),
           )
           if (result.error || !result.data) throw new Error(result.error || 'Could not save features')
           savedSections.push('feature switches')
           if (reviewResponseDraft !== undefined)
-            setSavedReviewResponse({ cohortId: Number(id), value: reviewResponseDraft })
+            setSavedReviewResponse({ cohortId: Number(id), changes: reviewResponseDraft })
         }
         currentSection = 'reloading settings'
         const fresh = await reloadCohort()

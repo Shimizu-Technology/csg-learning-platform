@@ -15,6 +15,7 @@ const checklist = {
   support_instructor_set: 'Active support instructor assigned to this cohort',
   published_content: 'Selected modules contain a published lesson with content',
   cohort_active: 'Cohort is active',
+  review_response_time_set: 'Typical response time for this course',
   purchase_terms_set: 'Course purchase terms written',
   catalog_copy: 'Public title, description and image set',
   school_checkout_enabled: 'School checkout is on',
@@ -23,12 +24,14 @@ const readinessTargets: Partial<Record<keyof typeof checklist, string>> = {
   price_set: 'offering-price',
   price_verified: 'offering-stripe-price',
   cohort_active: 'cohort-status',
+  review_response_time_set: 'course-review-time',
   purchase_terms_set: 'offering-purchase-terms',
   catalog_copy: 'offering-public-title',
   school_checkout_enabled: 'offering-school-checkout',
 }
 
-export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', onSaved, onDraftChange }: {
+export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', reviewChanged, onSaved, onDraftChange }: {
+  reviewChanged?: boolean
   cohort: CourseOfferingTerms & { id: number }
   courseDelivery?: 'program' | 'guided' | 'self_paced'
   onDraftChange?: (patch: Record<string, unknown>) => void
@@ -119,7 +122,8 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
     return () => { active = false; clearTimeout(timer) }
   }, [cohort.id, courseDelivery, isGuided, price, priceCents, stripePrice, instructor, marketing, purchaseTerms, verification])
   const checkoutEnabled = schoolCheckout?.enabled === true
-  const ready = checkoutEnabled && priceVerified && serverReadiness !== null && Object.values(serverReadiness).every(Boolean)
+  const checkoutSelected = visible && (!reviewChanged || cohort.public_checkout_enabled)
+  const ready = !reviewChanged && checkoutEnabled && priceVerified && serverReadiness !== null && Object.values(serverReadiness).every(Boolean)
   useEffect(() => {
     if (!onDraftChange) return
     const patch: Record<string, unknown> = {
@@ -130,7 +134,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       ...(!isGuided ? { self_paced_access_months: Number(months), self_paced_support_weeks: Number(weeks) } : {}),
       ...(showsPurchaseTerms ? { purchase_terms_text: purchaseTerms } : {}),
       seat_limit: parsedSeatLimit,
-      ...(checkoutEnabled ? { public_checkout_enabled: visible && (cohort.public_checkout_enabled || priceVerified) } : {}),
+      ...(checkoutEnabled ? { public_checkout_enabled: checkoutSelected && (cohort.public_checkout_enabled || priceVerified) } : {}),
       unlisted,
     }
     const baseline = (key: string) => {
@@ -141,7 +145,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       return (cohort as unknown as Record<string, unknown>)[key] ?? (key.startsWith('public_') && key !== 'public_price_cents' && key !== 'public_checkout_enabled' ? '' : null)
     }
     onDraftChange(Object.fromEntries(Object.entries(patch).filter(([key, value]) => !Object.is(value, baseline(key)))))
-  }, [price, priceCents, stripePrice, instructor, months, weeks, purchaseTerms, showsPurchaseTerms, parsedSeatLimit, visible, unlisted, isGuided, priceVerified, checkoutEnabled, cohort, onDraftChange, marketing])
+  }, [price, priceCents, stripePrice, instructor, months, weeks, purchaseTerms, showsPurchaseTerms, parsedSeatLimit, checkoutSelected, unlisted, isGuided, priceVerified, checkoutEnabled, cohort, onDraftChange, marketing])
   const Form = onDraftChange ? 'div' : 'form'
   function editPrice(setValue: (value: string) => void, value: string) {
     setValue(value)
@@ -209,7 +213,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
   return <section className="mt-4 rounded-2xl border border-line p-5" aria-labelledby="course-offering-heading">
     <h2 id="course-offering-heading" className="text-lg font-bold text-ink">Course offering</h2>
     <div className="flex flex-wrap gap-x-4">
-      <Link className="app-link inline-flex min-h-11 items-center" to={unlisted && cohort.public_slug ? directCoursePath : `/courses?offering_id=${cohort.id}`}>{unlisted && cohort.public_slug ? 'Open direct course link' : 'View in catalog'}</Link>
+      <Link className="app-link inline-flex min-h-11 items-center" to={unlisted && cohort.public_slug && serverReadiness?.review_response_time_set !== false ? directCoursePath : `/courses?offering_id=${cohort.id}`}>{unlisted && cohort.public_slug ? 'Open direct course link' : 'View in catalog'}</Link>
       {/* Purchases and the enrollments they gave (L-3.2). */}
       <Link className="app-link inline-flex min-h-11 items-center" to={offeringPath(cohort.id)} state={listLinkState(location, 'Settings')}>Purchases</Link>
     </div>
@@ -292,7 +296,10 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
           </label>
         )}
       </div>
-      <div><h3 className="text-sm font-bold">Checkout readiness</h3><ul className="mt-2 space-y-2">{(Object.keys(checklist) as Array<keyof typeof checklist>).filter((key) => key !== 'purchase_terms_set' || showsPurchaseTerms).map((key) => {
+      <div><h3 className="text-sm font-bold">Checkout readiness</h3><ul className="mt-2 space-y-2">{(Object.keys(checklist) as Array<keyof typeof checklist>).filter((key) =>
+        (key !== 'purchase_terms_set' || showsPurchaseTerms) &&
+        (key !== 'review_response_time_set' || key in (serverReadiness ?? readiness))
+      ).map((key) => {
         const complete = key === 'price_verified' ? priceVerified : (serverReadiness ?? readiness)[key as keyof typeof readiness]
         const Icon = complete ? CheckCircle : Circle
         const targetId = readinessTargets[key]
@@ -316,10 +323,12 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
           : 'School checkout status is unavailable.'}</p>
       </div>
       <div className="space-y-1">
-        {checkoutEnabled && <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input type="checkbox" className="h-5 w-5" checked={visible} disabled={(!ready && !visible) || !loaded} onChange={(event) => setVisible(event.target.checked)} />{unlisted ? 'Enable in-app checkout (direct link only)' : 'Show checkout in the course catalog'}</label>}
+        {reviewChanged && <p className="mt-2">Save your review settings to refresh checkout readiness.</p>}
+        {checkoutEnabled && <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input type="checkbox" className="h-5 w-5" checked={checkoutSelected} disabled={(!ready && !checkoutSelected) || !loaded} onChange={(event) => setVisible(event.target.checked)} />{unlisted ? 'Enable in-app checkout (direct link only)' : 'Show checkout in the course catalog'}</label>}
         <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input id="offering-unlisted" type="checkbox" className="h-5 w-5" checked={unlisted} onChange={(event) => setUnlisted(event.target.checked)} />Unlisted — hide from the public catalog list (direct link only)</label>
       </div>
       {checkoutEnabled && <p className="text-sm text-ink-secondary">
+        {cohort.public_checkout_enabled && serverReadiness?.review_response_time_set === false && 'New checkouts are paused. Save a typical response time for this course to resume them. '}
         {cohort.public_checkout_enabled && !savedPriceVerified && 'New checkout attempts are paused until you verify the saved price. '}
         Checkout is off by default. Complete the checklist before enabling it. School-wide sales controls must also be enabled separately.
         {unlisted && cohort.public_slug ? ` Invited learners can still open and enroll at /courses/${cohort.public_slug}.` : ''}

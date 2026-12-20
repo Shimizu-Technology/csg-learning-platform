@@ -10072,6 +10072,7 @@ export interface paths {
                 content: {
                     "application/json": components["schemas"]["CohortSettingsInput"] & {
                         review_response_time?: string;
+                        review_offer?: components["schemas"]["ReviewOffer"];
                     };
                 };
             };
@@ -16160,7 +16161,7 @@ export interface components {
             } | null;
             /** @enum {unknown} */
             public_catalog_mode: "automatic" | "always" | "hidden";
-            review_response_time?: string;
+            review_response_time?: string | null;
             review_response_time_default?: string;
             review_response_time_override?: string | null;
             attendance_absence_threshold?: number | null;
@@ -16168,6 +16169,7 @@ export interface components {
             attendance_lates_per_absence?: number | null;
             attendance_notify_observers?: boolean;
             attendance_inherited?: boolean;
+            review_offer?: components["schemas"]["ReviewOffer"];
         };
         ContentReportsResponse: {
             content_reports: components["schemas"]["ContentReport"][];
@@ -17557,6 +17559,7 @@ export interface components {
                 purchase_terms_set?: boolean;
                 catalog_copy: boolean;
                 school_checkout_enabled: boolean;
+                review_response_time_set?: boolean;
             };
             school_checkout: {
                 enabled: boolean;
@@ -18176,6 +18179,7 @@ export interface components {
                     published_content: boolean;
                     cohort_active: boolean;
                     purchase_terms_set?: boolean;
+                    review_response_time_set?: boolean;
                 };
                 offering_price_verified: components["schemas"]["OfferingPriceVerification"] | null;
                 instructor_assigned: boolean;
@@ -18284,6 +18288,8 @@ export interface components {
                 sold_out: boolean;
                 occupied_enrollments_count?: number;
                 pending_checkouts_count?: number;
+                review_offer?: components["schemas"]["ReviewOffer"];
+                instructor_response_target?: string | null;
             };
         };
         StudentCommunicationMessage: {
@@ -18656,7 +18662,7 @@ export interface components {
             access_months: number | null;
             includes_private_meetings: boolean;
             instructor_message_weeks: number | null;
-            instructor_response_target: string;
+            instructor_response_target: string | null;
             includes_individual_project_review: boolean;
             purchase_terms_required: boolean;
             purchase_terms_version: string | null;
@@ -18681,6 +18687,7 @@ export interface components {
             seats_taken: number | null;
             seats_remaining: number | null;
             sold_out: boolean;
+            review_offer: components["schemas"]["ReviewOffer"];
         };
         PublicCourseResponse: {
             offering: components["schemas"]["PublicCourse"];
@@ -21611,6 +21618,8 @@ export interface components {
             name: string;
             slug: string | null;
             unlisted: boolean;
+            review_offer?: components["schemas"]["ReviewOffer"];
+            instructor_response_target?: string | null;
         };
         CourseCheckoutStatusResponse: {
             /** @enum {string} */
@@ -22796,6 +22805,8 @@ export interface components {
             };
         };
         SubmissionGradeResponse: components["schemas"]["SubmissionResponse"] | components["schemas"]["AgentSubmissionGradeResponse"];
+        /** @enum {string|null} */
+        ReviewOffer: "project" | "check_card" | "none" | null;
     };
     responses: {
         /** @description ApiError */

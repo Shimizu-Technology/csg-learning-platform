@@ -181,6 +181,7 @@ export function featureSwitchLabel(key: string): string {
   if (key === 'attendance_absence_threshold') return 'Attendance absence threshold'
   if (key === 'attendance_lates_per_absence') return 'Lates per absence'
   if (key === 'attendance_notify_observers') return 'Notify observers of attendance escalations'
+  if (key === 'review_offer') return 'Course review'
   if (key === 'review_response_time') return 'Typical review response time'
   return FEATURE_SWITCH_META[key]?.label || humanize(key)
 }

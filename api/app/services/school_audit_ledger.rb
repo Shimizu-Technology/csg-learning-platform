@@ -21,7 +21,7 @@ module SchoolAuditLedger
   BRAND_FIELDS = (School::BRAND_ATTRIBUTES.map(&:to_s) + %w[site_url]).freeze
   POLICY_FIELDS = %w[version privacy_url terms_url deletion_url].freeze
   SETTING_FIELDS = %w[public_catalog_mode review_response_time review_sla_holidays cohort_email_reply_to].freeze
-  COHORT_SETTING_FIELDS = %w[review_response_time].freeze
+  COHORT_SETTING_FIELDS = %w[review_response_time review_offer].freeze
   FEATURE_KEYS = (FeatureSwitches::KEYS + [ SchoolSetting::LEARNER_WORK_EXPORT_WINDOW_KEY ]).freeze
 
   class Current < ActiveSupport::CurrentAttributes

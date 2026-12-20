@@ -103,6 +103,7 @@ module Api
             end
             record.review_response_time = params[:review_response_time].presence if params.key?(:review_response_time)
             if cohort
+              cohort.review_offer = params[:review_offer] if params.key?(:review_offer)
               settings = cohort.settings.to_h.merge(attendance)
               if params.key?(:features)
                 previous = settings["features"].to_h
@@ -158,7 +159,7 @@ module Api
           submitted = params[:features]
           return if submitted.is_a?(ActionController::Parameters) &&
             submitted.keys == [ "voice_dictation" ] &&
-            !params.keys.intersect?([ "review_response_time", "public_catalog_mode", *AttendanceSettings::COHORT_KEYS ])
+            !params.keys.intersect?([ "review_response_time", "review_offer", "public_catalog_mode", *AttendanceSettings::COHORT_KEYS ])
 
           return render_forbidden("Only voice dictation can be changed by instructors.")
         end
@@ -271,7 +272,9 @@ module Api
 
       def payload(school = settings_for_payload)
         defaults = FeatureSwitches.for_setting(school)
-        { review_response_time: cohort&.review_response_time.presence || school.review_response_time,
+        review = cohort&.course_review(setting: school)
+        { review_response_time: review ? review[:instructor_response_target] : school.review_response_time,
+          review_offer: review&.fetch(:review_offer),
           review_response_time_override: cohort&.review_response_time,
           review_response_time_default: school.review_response_time,
           features: FeatureSwitches.for(cohort: cohort, school: defaults), defaults: defaults,
@@ -315,6 +318,9 @@ module Api
           next if before_data[key] == after_data[key]
 
           diff << { key: key, from: before_data[key], to: after_data[key] }
+        end
+        if before_data["review_offer"] != after_data["review_offer"]
+          diff << { key: "review_offer", from: before_data["review_offer"], to: after_data["review_offer"] }
         end
         before_review = row.cohort_id.present? ? before_data["review_response_time_override"] : before_data["review_response_time"]
         after_review = row.cohort_id.present? ? after_data["review_response_time_override"] : after_data["review_response_time"]
