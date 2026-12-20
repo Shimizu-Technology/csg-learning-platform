@@ -57,6 +57,7 @@ class NotificationDeliveryService
   # without a school fail closed in background jobs until backfill.
   def self.admin_alert_school_id(record)
     school_id = record.try(:school_id) ||
+      (record.course_purchase&.cohort&.school_id || School::CSG_ID if record.is_a?(CoursePaymentEvent)) ||
       (record.cohort&.school_id if record.is_a?(CoursePurchase)) ||
       (record.message.try(:school_id) if record.is_a?(ContentReport)) ||
       SchoolContext.current&.school_id

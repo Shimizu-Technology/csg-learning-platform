@@ -516,7 +516,7 @@ export function CourseCatalog() {
                   : returning ? null
                   : pendingPurchase?.payment_state ? (
                     <div className="space-y-3">
-                      <p role="status" className="font-semibold">{pendingPurchase.payment_state === 'processing' ? 'Your payment is being confirmed' : 'We’re checking your last payment'}</p>
+                      <p role="status" className="font-semibold">{pendingPurchase.payment_state === 'processing' ? 'Your payment is being confirmed' : 'We need to check your last payment'}</p>
                       <LinkButton to={`${returnCoursePath}?checkout=return&purchase_id=${pendingPurchase.id}&offering_id=${offering.id}`} variant="secondary">Check status and get help</LinkButton>
                     </div>
                   )

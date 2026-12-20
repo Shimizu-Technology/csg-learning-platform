@@ -14,6 +14,9 @@ module Api
           Rails.logger.info("[MaintenanceMode] stripe_webhook_deferred event_type=#{event.type} status=503")
           return render_maintenance_mode
         end
+        if event.type.start_with?("charge.") && (event[:account].present? || event[:context].present?)
+          return head :ok
+        end
         if %w[checkout.session.completed checkout.session.async_payment_succeeded].include?(event.type)
           CoursePurchaseFulfillment.fulfill!(event.data.object, event: event)
         elsif event.type == "checkout.session.async_payment_failed"
@@ -29,10 +32,11 @@ module Api
           CoursePurchaseFulfillment.revoke!(payment_intent_id: event.data.object.payment_intent, status: "disputed", event: event)
         end
         head :ok
-      rescue CoursePaymentEvent::DeliveryFailed, Stripe::APIConnectionError
-        head :service_unavailable
       rescue JSON::ParserError, Stripe::SignatureVerificationError
         head :bad_request
+      rescue CoursePaymentEvent::DeliveryFailed, Stripe::StripeError, ActiveRecord::ActiveRecordError => error
+        Rails.logger.error("[CourseCheckoutWebhook] #{error.class.name}")
+        head :service_unavailable
       end
     end
   end

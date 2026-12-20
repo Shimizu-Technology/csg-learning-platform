@@ -13,10 +13,10 @@ module Api
         available = if CourseCheckout.enabled?
           cohort_scope.where(checkout_test_student_id: current_user.id, public_checkout_enabled: true).select(&:purchase_ready?).map(&:id)
         end
-        purchases = owned_purchases.where(status: %w[pending expired]).or(owned_purchases.where("terms_snapshot ? 'payment_review'"))
-          .includes(:cohort, :payment_attempts).map do |purchase|
+        purchases = owned_purchases.where(status: %w[pending expired]).or(owned_purchases.where(id: CoursePaymentEvent.unmatched.select(:course_purchase_id)))
+          .includes(:cohort, :payment_attempts, :payment_events).map do |purchase|
           item = { id: purchase.id, cohort_id: purchase.cohort_id }
-          state = purchase.checkout_state
+          state = purchase.unmatched_payment? ? "needs_help" : purchase.checkout_state
           item[:payment_state] = state if state.in?(%w[processing needs_help])
           item[:checkout_closed] = true unless purchase.cohort.checkout_open_to?(current_user)
           item
@@ -28,7 +28,7 @@ module Api
 
       # Local records only: never query Stripe from the confirmation loop.
       def status
-        purchases = owned_purchases.includes(:cohort, :payment_attempts)
+        purchases = owned_purchases.includes(:cohort, :payment_attempts, :payment_events)
         purchase = if params[:id].match?(/\A[1-9]\d*\z/)
           purchases.find_by(id: params[:id])
         else
@@ -41,7 +41,7 @@ module Api
         enrollments = enrollments.merge(Enrollment.for_school(context: current_school_context)) if current_school_context
         enrollment = enrollments.find_by(cohort_id: purchase.cohort_id)
         state = case purchase.checkout_state
-        when "paid" then enrollment ? "fulfilled" : "failed"
+        when "paid" then enrollment ? "fulfilled" : (purchase.unmatched_payment? ? "needs_help" : "failed")
         when "refunded" then "refunded"
         when "failed", "expired", "disputed", "needs_attention" then "failed"
         when "setup_failed", "starting", "processing", "needs_help" then purchase.checkout_state
@@ -74,6 +74,7 @@ module Api
             **(purchase.cohort[:review_offer] ? purchase.cohort.course_review : {}) },
           enrollment_id: state == "fulfilled" ? enrollment.id : nil
         }
+        payload[:bank_failed] = true if delayed_failure && state == "failed"
         payload[:checkout_closed] = true unless open
         payload[:purchase_terms] = terms if terms
         render json: payload

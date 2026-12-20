@@ -367,11 +367,21 @@ it.each(['pending', 'failed'])('says a canceled checkout can’t continue after 
 it.each(['processing', 'needs_help'])('offers a status check and support without a second checkout for %s', async (status) => {
   state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response(status).data, can_continue: true } })
   await render()
-  expect(container.textContent).toContain(status === 'processing' ? 'Your payment is being confirmed' : 'We’re checking your last payment')
+  expect(container.textContent).toContain(status === 'processing' ? 'Your payment is being confirmed' : 'We need to check your last payment')
   expect(container.textContent).toContain('Contact support')
   expect(container.textContent).not.toContain('Continue checkout')
   state.getCourseCheckoutStatus.mockResolvedValue(response('fulfilled'))
   await act(async () => container.querySelector('button')!.click())
   expect(container.textContent).toContain('Open Python')
   expect(state.startCourseCheckout).not.toHaveBeenCalled()
+})
+
+it('explains a failed bank payment and keeps a refused retry visible', async () => {
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('failed').data, bank_failed: true, can_continue: true } })
+  state.startCourseCheckout.mockResolvedValue({ status: 422, error: 'Please contact support first.' })
+  await render()
+  expect(container.textContent).toContain('didn’t go through')
+  expect(container.textContent).toContain('Nothing was charged')
+  await act(async () => container.querySelector('button')!.click())
+  expect(container.textContent).toContain('Please contact support first.')
 })

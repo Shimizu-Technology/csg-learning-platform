@@ -48,6 +48,7 @@ export function CourseCheckoutStatus({
 
   useEffect(() => {
     setAlreadyOpenNotice(null)
+    setResumeError('')
   }, [purchaseId])
   useEffect(() => {
     if (!isSignedIn || !purchaseId) return
@@ -57,7 +58,6 @@ export function CourseCheckoutStatus({
     setStopped(false)
     setResult(null)
     setRequiredTerms(null)
-    setResumeError('')
     const poll = async () => {
       try {
         const response = await api.getCourseCheckoutStatus(purchaseId)
@@ -179,11 +179,13 @@ export function CourseCheckoutStatus({
   const supportHref = mailtoHref(brand.supportEmail, supportSubject)
 
   // Someone back from paying, or whose order needs checking, still hears about their payment.
-  const closed = !processing && !needsHelp && result?.checkout_closed && (setupFailed || starting || (canceled && !fulfilled && result.status !== 'refunded'))
+  const bankFailed = result?.bank_failed
+  const closed = !bankFailed && !processing && !needsHelp && result?.checkout_closed && (setupFailed || starting || (canceled && !fulfilled && result.status !== 'refunded'))
   const heading = closed ? 'Not open yet' : !isSignedIn
     ? 'Sign in to confirm your enrollment'
     : processing ? 'Your payment is being confirmed'
-    : needsHelp ? 'We’re checking your last payment'
+    : needsHelp ? 'We need to check your last payment'
+    : bankFailed ? 'Your bank payment didn’t go through'
     : canContinue && canceled
       ? 'Checkout wasn’t finished'
       : setupFailed
@@ -204,6 +206,7 @@ export function CourseCheckoutStatus({
     ? 'Sign in with the account you used at checkout so we can confirm your seat. Please check here before making another payment.'
     : processing ? 'Please don’t pay again. You can come back here to check your enrollment.'
     : needsHelp ? 'Please contact support with the reference below before trying another payment.'
+    : bankFailed ? (canContinue ? 'Nothing was charged. Try again below.' : 'Nothing was charged. Contact support to try again.')
     : canContinue
       ? 'Checkout wasn’t confirmed yet — if you already completed payment, give it a moment or contact support before trying again.'
       : setupFailed

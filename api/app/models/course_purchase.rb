@@ -167,7 +167,7 @@ class CoursePurchase < ApplicationRecord
 
   def resolved_for_test_release?
     return false unless payment_attempts.all?(&:resolved?)
-    return false if payment_review?
+    return false if unmatched_payment?
     return true if status == "refunded"
     return false if stripe_payment_intent_id.present? || checkout_url.present?
 
@@ -180,14 +180,23 @@ class CoursePurchase < ApplicationRecord
     end
   end
 
-  def payment_review?
-    terms_snapshot&.key?("payment_review") == true
+  def unmatched_payment?
+    payment_events.any?(&:reviewable?)
+  end
+
+  def related_purchases
+    CoursePurchase.where(user_id: user_id, cohort_id: cohort_id, school_id: [ nil, school_id || cohort.school_id ])
+  end
+
+  def live_access?
+    user.enrollments.with_read_access.exists?(cohort_id: cohort_id)
   end
 
   def checkout_state
     return "needs_help" if status == "pending" && stripe_session_id.nil? && checkout_attempt.present? && !checkout_resumable?
-    return "needs_help" if payment_review? && status != "paid"
-    if status == "pending" && payment_attempts.any? { |attempt| attempt.outcome == "processing" }
+    return "refunded" if status == "refunded"
+    return "needs_help" if unmatched_payment? && status != "paid"
+    if status != "paid" && payment_attempts.any? { |attempt| attempt.outcome == "processing" }
       return "processing"
     end
     return "needs_attention" if SchoolContext.enabled? && fulfillment_needs_attention?

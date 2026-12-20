@@ -11,11 +11,12 @@ import type { ContentReportDetail, OfferingDetail, RecoveryPlanDetail } from '..
 
 const mocks = vi.hoisted(() => ({
   user: { id: 1, is_staff: true, is_admin: true } as { id: number; is_staff: boolean; is_admin: boolean },
+  checkPayment: vi.fn(), resolvePayment: vi.fn(),
   getRecordDetail: vi.fn(),
   updateContentReport: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
 }))
-vi.mock('../../../lib/api', () => ({ api: { getRecordDetail: mocks.getRecordDetail, updateContentReport: mocks.updateContentReport, getRecordSummary: vi.fn(), getUser: vi.fn() } }))
+vi.mock('../../../lib/api', () => ({ api: { checkPayment: mocks.checkPayment, resolvePayment: mocks.resolvePayment, getRecordDetail: mocks.getRecordDetail, updateContentReport: mocks.updateContentReport, getRecordSummary: vi.fn(), getUser: vi.fn() } }))
 vi.mock('../../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: mocks.user }) }))
 vi.mock('../../../contexts/ToastContext', () => ({ useToast: () => mocks.toast }))
 
@@ -178,14 +179,35 @@ it('a failed load keeps Back from return_to and retries', async () => {
 it('distinguishes the payment that granted access from a duplicate', async () => {
   const row = purchase(3, true)
   const attempts = ['original', 'duplicate'].map((reference) => ({
-    reference, created_at: row.created_at, outcome: 'paid', grants_access: reference === 'original', intent_id: 'pi_' + reference,
+    reference, created_at: row.created_at, outcome: 'paid', grants_access: reference === 'original', session_id: 'cs_' + reference, intent_id: 'pi_' + reference,
   }))
-  mocks.getRecordDetail.mockResolvedValue({ data: { detail: { ...offering, purchases: [{ ...row, attempts, alerts: ['Review the duplicate payment'] }] } } })
+  mocks.getRecordDetail.mockResolvedValue({ data: { detail: { ...offering, purchases: [{ ...row, attempts, alerts: [{ id: 5, message: 'Review the duplicate payment' }] }] } } })
   await render('/admin/offerings/8')
   expect(container.textContent).toContain('Review the duplicate payment')
   expect(container.textContent).toContain('Payment attempts (2)')
   const items = container.querySelectorAll('details li')
   expect(items[0].textContent).toContain('Granted access')
+  expect(items[1].textContent).toContain('cs_duplicate')
   expect(items[1].textContent).toContain('pi_duplicate')
   expect(items[1].textContent).not.toContain('Granted access')
+})
+
+it('shows the Stripe result before a school admin can mark a payment checked', async () => {
+  const alerts = [{ id: 8, message: 'Check the payment', reviewable: true }]
+  mocks.getRecordDetail.mockResolvedValue({ data: { detail: { ...offering, purchases: [{ ...purchase(1, false), alerts }] } } })
+  mocks.checkPayment.mockResolvedValue({ data: { revision: 8, can_resolve: true, findings: ['cs_example expired unpaid'] } })
+  mocks.resolvePayment.mockResolvedValue({ data: { resolved: true, checkout_state: 'pending' } })
+  await render('/admin/offerings/8')
+  const action = (label: string) => Array.from(container.querySelectorAll('button')).find(button => button.textContent === label)!
+  await act(async () => action('Check with Stripe').click())
+  expect(container.textContent).toContain('cs_example expired unpaid')
+  expect(action('Mark as checked').disabled).toBe(true)
+  const note = container.querySelector('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, 'Checked the payment')
+    note.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => action('Mark as checked').click())
+  expect(mocks.resolvePayment).toHaveBeenCalledWith(8, 8, 'Checked the payment')
+  expect(container.textContent).toContain('Marked as checked')
 })

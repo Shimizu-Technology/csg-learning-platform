@@ -1,24 +1,39 @@
-# Each incident is a separate source for the existing admin inbox.
 class CoursePaymentEvent < ApplicationRecord
   class DeliveryFailed < StandardError; end
 
   belongs_to :course_purchase, optional: true
   belongs_to :school, optional: true
+  belongs_to :resolved_by, class_name: "User", optional: true
 
-  def self.report!(purchase, key, message)
+  scope :unresolved, -> { where(resolved_at: nil) }
+  scope :unmatched, -> { unresolved.where("event_key LIKE 'unmatched-%'") }
+
+  def reviewable?
+    !resolved_at && event_key.start_with?("unmatched-")
+  end
+
+  def self.unmatched!(purchase, key, reason, session_id: nil, intent_id: nil)
+    access = if purchase
+      purchase.live_access? ? "The buyer has access." : "The buyer does not have access."
+    else
+      "We could not identify the buyer."
+    end
+    report!(purchase, "unmatched-#{key}", "#{reason} #{access} Check Stripe event #{key} before taking another payment.",
+      stripe_session_id: session_id, stripe_payment_intent_id: intent_id)
+  end
+
+  def self.report!(purchase, key, message, **attributes)
     transaction do
-      if purchase && !purchase.school_id && purchase.cohort.school_id
-        purchase.update!(school_id: purchase.cohort.school_id)
-      end
       event = create_or_find_by!(event_key: key) do |record|
+        record.assign_attributes(attributes)
         record.course_purchase = purchase
-        record.school_id = purchase&.school_id || purchase&.cohort&.school_id || School.csg&.id
+        record.school_id = purchase ? purchase.school_id : School.csg&.id
         record.message = message
       end
       if event.previously_new_record?
-        notifications = NotificationDeliveryService.admin_alert(event, push: false)
-        raise DeliveryFailed if notifications.blank?
+        raise DeliveryFailed if NotificationDeliveryService.admin_alert(event).blank?
       end
+      event
     end
   rescue ActiveRecord::ActiveRecordError => error
     raise DeliveryFailed, error.class.name

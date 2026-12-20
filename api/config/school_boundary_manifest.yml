@@ -6512,3 +6512,41 @@ api/v1/cohort_email_deliveries#resolve_attention:
     - *clerk_legacy_subject
     - lookup: "history_cohort!: Cohort.where(school_id: context.school_id).find(params[:cohort_id])"
       guard: "Limits attention and delivery lookups to the cohort in the selected school."
+api/v1/course_payment_events#check:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "required school context + school admin + purchase belonging to a school offering"
+  tests:
+    - test/integration/course_payment_attempts_test.rb
+  routes:
+    - "POST /api/v1/course_payment_events/:id/check(.:format)"
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "review: CoursePaymentEvent.where(course_purchase: purchases, school_id: school_ids).find(params[:id])"
+      guard: "The admin can only check purchases for offerings at their school."
+api/v1/course_payment_events#resolve:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "required school context + school admin + purchase belonging to a school offering"
+  tests:
+    - test/integration/course_payment_attempts_test.rb
+  routes:
+    - "POST /api/v1/course_payment_events/:id/resolve(.:format)"
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "review: CoursePaymentEvent.where(course_purchase: purchases, school_id: school_ids).find(params[:id])"
+      guard: "The admin can only check purchases for offerings at their school."

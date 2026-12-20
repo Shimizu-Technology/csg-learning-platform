@@ -988,8 +988,12 @@ export const api = {
   getCourseOffering: (slug: string) => fetchApi<{ offering: PublicCourse }>(`/api/v1/course_offerings/${encodeURIComponent(slug)}`, {}, false),
   dismissStartHere: (cohortId: number) => fetchApi<{ dismissed: boolean }>('/api/v1/dashboard/start_here', { method: 'PATCH', body: JSON.stringify({ cohort_id: cohortId }) }),
   getCourseReceipt: (id: number) => fetchApi<{ url: string }>(`/api/v1/course_checkouts/${id}/receipt`, { cache: 'no-store' }),
+  checkPayment: (id: number) =>
+    fetchApi<components['schemas']['CoursePaymentCheck']>(`/api/v1/course_payment_events/${id}/check`, { method: 'POST' }),
+  resolvePayment: (id: number, revision: number, note: string) =>
+    fetchApi<components['schemas']['CoursePaymentResolution']>(`/api/v1/course_payment_events/${id}/resolve`, { method: 'POST', body: JSON.stringify({ revision, note }) }),
   getCourseCheckoutStatus: (id: string | number) =>
-    fetchApi<{ status: 'pending' | 'processing' | 'needs_help' | 'starting' | 'setup_failed' | 'fulfilled' | 'failed' | 'refunded'; checkout_closed?: boolean; can_resume?: boolean; can_continue?: boolean; purchase_id: number; cohort: { id: number; name: string; slug?: string | null; unlisted?: boolean } & Pick<components['schemas']['CourseCheckoutStatusCohort'], 'review_offer' | 'instructor_response_target'>; enrollment_id: number | null; purchase_terms?: { version: string; text: string } }>(`/api/v1/course_checkouts/${encodeURIComponent(id)}/status`, { cache: 'no-store' }, true, 10_000),
+    fetchApi<components['schemas']['CourseCheckoutStatusResponse']>(`/api/v1/course_checkouts/${encodeURIComponent(id)}/status`, { cache: 'no-store' }, true, 10_000),
   getPendingCoursePurchases: () =>
     fetchApi<components['schemas']['CourseCheckoutList']>('/api/v1/course_checkouts', { cache: 'no-store' }),
   startCourseCheckout: (cohortId: number, acceptance?: { purchaseTermsVersion: string; confirmedAdult: boolean }) =>

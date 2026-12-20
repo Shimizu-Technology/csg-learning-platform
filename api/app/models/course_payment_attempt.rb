@@ -21,6 +21,10 @@ class CoursePaymentAttempt < ApplicationRecord
       attempt.stripe_session_id ||= purchase.stripe_session_id
       attempt.stripe_payment_intent_id ||= purchase.stripe_payment_intent_id
       attempt.outcome = purchase.status if purchase.status.in?(%w[paid refunded disputed]) && !attempt.reversed?
+      if purchase.stripe_session_id.present? && purchase.stripe_session_id == attempt.stripe_session_id &&
+          purchase.status.in?(%w[expired failed]) && (attempt.outcome == "pending" || (attempt.outcome == "processing" && purchase.status == "failed"))
+        attempt.outcome = purchase.status
+      end
       attempt.purchase_terms_acceptance ||= acceptance
     end
     attempt.save! if attempt.changed?
@@ -50,10 +54,10 @@ class CoursePaymentAttempt < ApplicationRecord
   end
 
   def finish!(state)
-    return unless outcome == state || outcome == "pending" || (state == "failed" && outcome == "processing")
+    return unless outcome == state || outcome == "pending" || (state == "failed" && outcome.in?(%w[processing expired]))
 
     update!(outcome: state, expire_required: false)
-    if current? && course_purchase.status == "pending"
+    if current? && course_purchase.status.in?(%w[pending expired])
       course_purchase.update!(status: state, checkout_url: nil, checkout_expires_at: nil)
     end
   end

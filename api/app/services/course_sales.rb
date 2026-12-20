@@ -63,6 +63,8 @@ class CourseSales
   # Opening sales always answers the confirmation staff just read. Closing
   # never needs one, so nothing stands in the way of stopping new checkouts.
   def require_confirmation!(params)
+    warning = payment_warning
+    raise ArgumentError, warning if warning
     return if !@cohort.purchase_terms_required? || params.key?(:sales_revision)
 
     raise ArgumentError, "Reload settings, then open sales from Course sales."
@@ -88,9 +90,17 @@ class CourseSales
     @cohort.feature_switch_changes.where(%q("after" ? 'public_checkout_enabled' OR "after" ? 'checkout_test_student_id')).maximum(:id) || 0
   end
 
+  def payment_warning
+    if CoursePaymentEvent.unmatched.where(course_purchase: @cohort.course_purchases).exists?
+      "Check the payment alerts in Purchases before opening sales."
+    end
+  end
+
   def unresolved_reason
+    warning = payment_warning
+    return warning if warning
     return unless @cohort.checkout_test_student_id
-    return if @cohort.course_purchases.includes(:payment_attempts).where(user_id: @cohort.checkout_test_student_id).all?(&:resolved_for_test_release?)
+    return if @cohort.course_purchases.includes(:payment_attempts, :payment_events).where(user_id: @cohort.checkout_test_student_id).all?(&:resolved_for_test_release?)
 
     "Check Purchases. Wait for each checkout to expire unpaid or fail, or fully refund the payment before changing the test student or opening sales."
   end

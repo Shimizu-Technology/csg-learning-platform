@@ -19,6 +19,60 @@ import { DetailGate, EmptyRow, Facts, RecordLayout, Section, useRouteId } from '
 
 type Purchase = OfferingDetail['purchases'][number]
 
+function PaymentAlert({ alert, onChecked }: {
+  alert: NonNullable<Purchase['alerts']>[number]
+  onChecked: (state: Purchase['checkout_state']) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [check, setCheck] = useState<Awaited<ReturnType<typeof api.checkPayment>>['data']>()
+  const [note, setNote] = useState('')
+  const [resolved, setResolved] = useState(false)
+
+  async function review(save: boolean) {
+    setBusy(true)
+    setError('')
+    try {
+      if (save && check?.can_resolve) {
+        const result = await api.resolvePayment(alert.id, check.revision, note.trim())
+        if (!result.data?.resolved) throw new Error(result.error || 'Check Stripe again before saving.')
+        setResolved(true)
+        onChecked(result.data.checkout_state)
+      } else {
+        const result = await api.checkPayment(alert.id)
+        if (!result.data) throw new Error(result.error || 'Couldn’t check Stripe. Try again.')
+        setCheck(result.data)
+      }
+    } catch (reason) {
+      setCheck(undefined)
+      setError(reason instanceof Error ? reason.message : 'Couldn’t reach Stripe. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (resolved || alert.resolved_at) return <p className="text-ink-secondary">
+    {alert.resolution_note === 'Access moved' ? alert.message : <>Marked as checked · {alert.resolution_note || note}</>}
+  </p>
+
+  return <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
+    <p className="font-semibold text-danger-ink">{alert.message}</p>
+    {alert.reviewable && <Button variant="secondary" disabled={busy} onClick={() => void review(false)}>Check with Stripe</Button>}
+    <div aria-live="polite">
+      {busy && <p>Checking payments…</p>}
+      {error && <p role="alert" className="text-danger-ink">{error}</p>}
+      {check?.findings.map((finding) => <p key={finding}>{finding}</p>)}
+    </div>
+    {check?.can_resolve && <>
+      <label className="block font-semibold">What did you check?
+        <textarea className="mt-2 block w-full rounded-xl border border-line bg-surface-raised p-3 font-normal" required value={note} onChange={e => setNote(e.target.value)} />
+      </label>
+      <p>This clears only this alert. It won’t change payments or course access.</p>
+      <Button disabled={busy || !note.trim()} onClick={() => void review(true)}>Mark as checked</Button>
+    </>}
+  </div>
+}
+
 const STATUS: Record<string, { label: string; tone: BadgeTone }> = {
   paid: { label: 'Paid', tone: 'success' },
   pending: { label: 'Checkout started', tone: 'pending' },
@@ -68,7 +122,10 @@ function useMorePurchases(detail: OfferingDetail) {
     }
     setLoading(false)
   }, [detail.id, next, loading])
-  return { rows, next, loading, error, loadMore }
+  function updateStatus(id: number, checkout_state: Purchase['checkout_state']) {
+    setRows(current => current.map(row => row.id === id ? { ...row, checkout_state } : row))
+  }
+  return { rows, next, loading, error, loadMore, updateStatus }
 }
 
 function OfferingPage({ detail }: { detail: OfferingDetail }) {
@@ -134,8 +191,8 @@ function OfferingPage({ detail }: { detail: OfferingDetail }) {
                 <time dateTime={purchase.created_at} className="text-xs tabular-nums text-ink-muted">{formatShortDateTime(purchase.created_at)}</time>
               </div>
               <div className="min-w-0 basis-full space-y-2 text-sm [overflow-wrap:anywhere]">
-                {purchase.alerts?.map((alert) => <p key={alert} className="font-semibold text-danger-ink">{alert}</p>)}
-                {purchase.checkout_state === 'needs_help' && <p>Check the last checkout in Stripe before asking the buyer to pay again.</p>}
+                {purchase.alerts?.map((alert) => <PaymentAlert key={alert.id} alert={alert} onChecked={state => purchases.updateStatus(purchase.id, state)} />)}
+                {purchase.checkout_state === 'needs_help' && !purchase.alerts?.length && <p>Check the last checkout in Stripe before asking the buyer to pay again.</p>}
                 {purchase.checkout_state === 'processing' && <p>Wait for confirmation before taking another payment.</p>}
                 {Boolean(purchase.attempts?.length) && <details>
                   <summary className="min-h-11 cursor-pointer py-3 font-semibold text-primary-ink">Payment attempts ({purchase.attempts?.length}) · Purchase #{purchase.id}</summary>
@@ -143,7 +200,7 @@ function OfferingPage({ detail }: { detail: OfferingDetail }) {
                     {purchase.attempts?.map((attempt) => <li key={attempt.reference} className="space-y-1 py-3">
                       <p className="font-semibold">{humanize(attempt.outcome)}{attempt.grants_access && ' · Granted access'}</p>
                       <p className="text-xs text-ink-secondary">{formatShortDateTime(attempt.created_at)}{attempt.terms_version && ' · Terms ' + attempt.terms_version}</p>
-                      <p className="font-mono text-xs text-ink-secondary">{attempt.intent_id || attempt.session_id || attempt.reference}</p>
+                      <p className="font-mono text-xs text-ink-secondary">{[attempt.session_id, attempt.intent_id].filter(Boolean).join(' · ') || attempt.reference}</p>
                     </li>)}
                   </ol>
                 </details>}

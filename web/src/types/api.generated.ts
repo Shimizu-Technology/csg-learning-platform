@@ -13791,6 +13791,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/course_payment_events/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check purchase payments with Stripe */
+        post: operations["checkPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/course_payment_events/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a payment alert as checked */
+        post: operations["resolvePayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -19907,7 +19941,13 @@ export interface components {
                     expires_at: string | null;
                     grants_access: boolean;
                 }[];
-                alerts?: string[];
+                alerts?: {
+                    id: number;
+                    message: string;
+                    resolved_at: string | null;
+                    reviewable: boolean;
+                    resolution_note: string | null;
+                }[];
             }[];
             unlisted: boolean;
             seat_limit: number | null;
@@ -21650,6 +21690,7 @@ export interface components {
             enrollment_id: number | null;
             purchase_terms?: components["schemas"]["CoursePurchaseTerms"];
             checkout_closed?: boolean;
+            bank_failed?: boolean;
         };
         /** @description Completed timestamp pairs (start:end) by opaque playback source. */
         CompletedVideoSections: {
@@ -22836,6 +22877,16 @@ export interface components {
                 checkout_closed?: boolean;
             }[];
             available_cohort_ids?: number[];
+        };
+        CoursePaymentCheck: {
+            revision: number;
+            can_resolve: boolean;
+            findings: string[];
+        };
+        CoursePaymentResolution: {
+            resolved: boolean;
+            /** @enum {unknown} */
+            checkout_state: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired" | "starting" | "setup_failed" | "needs_attention" | "processing" | "needs_help";
         };
     };
     responses: {
@@ -24442,6 +24493,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiPublicDisclosuresResponse"];
+                };
+            };
+        };
+    };
+    checkPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Payment review */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoursePaymentCheck"];
+                };
+            };
+        };
+    };
+    resolvePayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    revision: number;
+                    note: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Payment review */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoursePaymentResolution"];
                 };
             };
         };

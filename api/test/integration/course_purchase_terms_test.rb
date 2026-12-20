@@ -600,7 +600,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     assert_nil purchase.purchase_terms_acceptance
 
     # A paid session is never replaced, whatever the offering has become.
-    purchase.update!(stripe_session_id: "cs_paid", checkout_url: nil)
+    purchase.update!(checkout_url: nil)
     with_stripe_spy(retrieve_status: "complete", retrieve_payment_status: "paid") do |calls|
       post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
       assert_response :unprocessable_entity
@@ -1153,6 +1153,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       OpenStruct.new(active: true, currency: "usd", type: "one_time", unit_amount: course.public_price_cents,
         status: "open", payment_status: "unpaid", url: "https://checkout.example.test")
     end
+    provider.define_singleton_method(:expire) { |_| OpenStruct.new(status: "expired") }
     client = OpenStruct.new(v1: OpenStruct.new(prices: provider, checkout: OpenStruct.new(sessions: provider)))
     CourseCheckout.stub(:client, client) do
       2.times do |index|

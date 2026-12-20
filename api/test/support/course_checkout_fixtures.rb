@@ -110,9 +110,10 @@ module CourseCheckoutFixtures
       OpenStruct.new(active: true, currency: "usd", type: "one_time", unit_amount: 14_900)
     end
     sessions = Object.new
-    sessions.define_singleton_method(:retrieve) do |_id|
+    sessions.define_singleton_method(:retrieve) do |id|
       calls << :session_retrieve
-      OpenStruct.new(status: retrieve_status, payment_status: retrieve_payment_status, url: retrieve_url)
+      OpenStruct.new(id: id, status: retrieve_status, payment_status: retrieve_payment_status, url: retrieve_url,
+        payment_intent: "pi_#{id}", mode: "payment", livemode: false, amount_total: 14_900, amount_subtotal: 14_900, currency: "usd")
     end
     sessions.define_singleton_method(:create) do |_params, _opts|
       calls << :session_create

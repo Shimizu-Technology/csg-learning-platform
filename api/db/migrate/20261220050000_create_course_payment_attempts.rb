@@ -37,6 +37,14 @@ class CreateCoursePaymentAttempts < ActiveRecord::Migration[8.1]
         t.references :course_purchase, foreign_key: true
         t.string :event_key, null: false, index: { unique: true }
         t.string :message, null: false
+        t.string :stripe_session_id
+        t.string :stripe_payment_intent_id
+        t.datetime :resolved_at
+        t.references :resolved_by, foreign_key: { to_table: :users }
+        t.text :resolution_note
+        t.jsonb :stripe_states
+        t.check_constraint "resolved_at IS NULL OR (NULLIF(btrim(resolution_note), '') IS NOT NULL AND stripe_states IS NOT NULL)",
+          name: "payment_event_resolution"
         t.timestamps
       end
       %i[course_payment_attempts course_payment_events].each do |table|

@@ -18,7 +18,7 @@ class RecordDetail
     private
 
     def authorized?
-      admin? && (school_scoped? ? school_context.cohorts : Cohort).where(id: @id, course_delivery: Cohort::CHECKOUT_DELIVERIES).where.not(cohort_type: :alumni).exists?
+      admin? && (school_scoped? ? school_context.cohorts : Cohort.legacy_csg).where(id: @id, course_delivery: Cohort::CHECKOUT_DELIVERIES).where.not(cohort_type: :alumni).exists?
     end
 
     def attempts_for(purchase)
@@ -84,7 +84,10 @@ class RecordDetail
             checkout_state: purchase.checkout_state,
             over_capacity: purchase.over_capacity?,
             attempts: attempts_for(purchase),
-            alerts: purchase.payment_events.sort_by(&:id).reverse.map(&:message),
+            alerts: purchase.payment_events.sort_by(&:id).reverse.map do |alert|
+              { id: alert.id, message: alert.message, resolved_at: iso(alert.resolved_at), reviewable: alert.reviewable?,
+                resolution_note: alert.resolution_note }
+            end,
             price_cents: purchase.price_cents,
             access_months: purchase.access_months,
             support_weeks: purchase.support_weeks,

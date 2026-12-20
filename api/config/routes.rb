@@ -134,6 +134,8 @@ Rails.application.routes.draw do
       get "course_checkouts/:id/receipt", to: "course_checkouts#receipt"
       get "course_checkouts/:id/status", to: "course_checkouts#status"
       post "course_checkouts", to: "course_checkouts#create"
+      post "course_payment_events/:id/check", to: "course_payment_events#check"
+      post "course_payment_events/:id/resolve", to: "course_payment_events#resolve"
       post "course_checkout_webhooks", to: "course_checkout_webhooks#create"
       resources :activity_events, only: :index
       post "presence", to: "presence#create"

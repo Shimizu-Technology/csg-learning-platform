@@ -11,11 +11,91 @@ class CoursePaymentRaceTest < ActiveSupport::TestCase
   include OfferingPriceTestSupport
 
   test "two requests for the same checkout and an early webhook share one payment" do
+    with_course do |course, buyer, _sessions, sent, resume, workers|
+      race_checkout(course, buyer, sent, resume, workers)
+    end
+  end
+
+  test "a webhook arriving during a paid session lookup grants access once" do
+    with_course do |course, buyer, sessions, sent, resume, workers|
+      session = open_session(course, buyer, sessions, sent, resume)
+      sessions.define_singleton_method(:retrieve) do |_|
+        sent << true
+        resume.pop
+        session
+      end
+      workers << Thread.new do
+        ActiveRecord::Base.with_connection do
+          CourseCheckout.start!(user: User.find(buyer.id), cohort: course)
+        rescue CourseCheckout::Unavailable
+          nil
+        end
+      end
+      Timeout.timeout(10) do
+        sent.pop
+        CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
+        dates = buyer.enrollments.sole.attributes
+        resume << true
+        workers.first.value
+        assert_equal dates, buyer.enrollments.reload.sole.attributes
+      end
+    end
+  end
+
+  test "a newer webhook alert prevents release of a stale check" do
+    with_course do |course, buyer, sessions, sent, resume, workers|
+      session = open_session(course, buyer, sessions, sent, resume)
+      purchase = course.course_purchases.sole
+      admin = User.create!(clerk_id: "reviewer", email: "reviewer@example.test", role: :admin)
+      membership = School.find(course.school_id).school_memberships.find_or_create_by!(user: admin, role: :admin, state: :active)
+      session.amount_total = 1
+      CoursePurchaseFulfillment.fulfill!(session, event: { id: "evt_first", livemode: false })
+      alert = purchase.payment_events.sole
+      sessions.define_singleton_method(:retrieve) { |_| session }
+      workers << Thread.new do
+        ActiveRecord::Base.with_connection do
+          purchase.with_lock do
+            sent << true
+            resume.pop
+            CoursePurchaseFulfillment.fulfill!(session, event: { id: "evt_next", livemode: false })
+          end
+        end
+      end
+      Timeout.timeout(10) do
+        sent.pop
+        resume << true
+        assert_raises(CoursePaymentReview::Stale) do
+          CoursePaymentReview.new(alert).resolve!(actor: admin, revision: alert.id, note: "Checked")
+        end
+        workers.first.value
+        assert_nil alert.reload.resolved_at
+      end
+    ensure
+      finish_test_threads(workers)
+      Notification.where(user: admin).delete_all
+      membership&.delete
+      delete_test_users(admin) if admin
+    end
+  end
+
+  private
+
+  def open_session(course, buyer, sessions, sent, resume)
+    course.define_singleton_method(:purchase_ready?) { |**| true }
+    resume << true
+    CourseCheckout.start!(user: buyer, cohort: course, confirmed_adult: true, purchase_terms_version: course.purchase_terms_version)
+    params, = sent.pop
+    OpenStruct.new(id: "cs_early", payment_intent: "pi_early", payment_status: "paid", status: "complete",
+      mode: "payment", currency: "usd", amount_total: 100, amount_subtotal: 100,
+      client_reference_id: params[:client_reference_id], metadata: params[:metadata], livemode: false)
+  end
+
+  def with_course
     frontend = ENV["FRONTEND_URL"]
     ENV["FRONTEND_URL"] = "https://example.test"
     school = School.csg || (created_school = School.create!(id: School::CSG_ID, name: School::CSG_NAME, slug: School::CSG_SLUG, time_zone: School::CSG_TIME_ZONE))
     buyer = User.create!(clerk_id: "checkout_worker", email: "checkout-worker@example.test")
-    membership = school.school_memberships.create!(user: buyer, role: :student, state: :active)
+    membership = school.school_memberships.find_or_create_by!(user: buyer, role: :student, state: :active)
     curriculum = Curriculum.create!(name: "Concurrent checkout", school_id: school.id)
     course = Cohort.create!(name: "Checkout", curriculum: curriculum, school_id: school.id, start_date: Date.current,
       course_delivery: "self_paced", public_checkout_enabled: true, purchase_terms_text: "Example terms",
@@ -32,37 +112,11 @@ class CoursePaymentRaceTest < ActiveSupport::TestCase
     end
     prices = Object.new
     prices.define_singleton_method(:retrieve) { |_| OpenStruct.new(active: true, currency: "usd", type: "one_time", unit_amount: 100) }
-    items = Object.new
-    items.define_singleton_method(:list) { |_| OpenStruct.new(has_more: false, data: [ OpenStruct.new(price: OpenStruct.new(id: "price_example")) ]) }
-    sessions.define_singleton_method(:line_items) { items }
     client = OpenStruct.new(v1: OpenStruct.new(checkout: OpenStruct.new(sessions: sessions), prices: prices))
     workers = []
     CourseCheckout.stub(:enabled?, true) do
       CourseCheckout.stub(:client, client) do
-        2.times do
-          workers << Thread.new do
-            ActiveRecord::Base.with_connection do
-              offer = Cohort.find(course.id)
-              offer.define_singleton_method(:purchase_ready?) { |**| true }
-              CourseCheckout.start!(user: User.find(buyer.id), cohort: offer, confirmed_adult: true, purchase_terms_version: offer.purchase_terms_version)
-            rescue CourseCheckout::Unavailable => error
-              error.message
-            end
-          end
-        end
-        Timeout.timeout(10) do
-          params, options = sent.pop
-          assert_equal [ params, options ], sent.pop
-          attempt = course.course_purchases.sole.payment_attempts.sole
-          assert_nil attempt.stripe_session_id
-          CoursePurchaseFulfillment.fulfill!(OpenStruct.new(id: "cs_early", payment_intent: "pi_early", payment_status: "paid",
-            mode: "payment", currency: "usd", amount_total: attempt.price_cents, amount_subtotal: attempt.price_cents,
-            client_reference_id: params[:client_reference_id], metadata: params[:metadata], livemode: false), event: { livemode: false })
-          2.times { resume << true }
-          workers.each { |thread| assert_equal "Your payment is being confirmed", thread.value }
-          assert_equal attempt, attempt.course_purchase.reload.granting_attempt
-          assert course.enrollments.sole.active?
-        end
+        yield course, buyer, sessions, sent, resume, workers
       end
     end
   ensure
@@ -70,15 +124,43 @@ class CoursePaymentRaceTest < ActiveSupport::TestCase
     resume&.close
     finish_test_threads(workers)
     if course
+      CoursePaymentEvent.where(course_purchase: course.course_purchases).delete_all
       CoursePaymentAttempt.where(course_purchase: course.course_purchases).delete_all
       CoursePurchase.where(cohort: course).delete_all
       course.enrollments.destroy_all
       course.destroy!
     end
     curriculum&.destroy!
-    membership&.destroy!
+    membership&.delete
     delete_test_users(buyer) if buyer
     SchoolAuditEvent.where(school_id: created_school.id).delete_all if created_school
     created_school&.delete
+  end
+
+  def race_checkout(course, buyer, sent, resume, workers)
+    2.times do
+      workers << Thread.new do
+        ActiveRecord::Base.with_connection do
+          offer = Cohort.find(course.id)
+          offer.define_singleton_method(:purchase_ready?) { |**| true }
+          CourseCheckout.start!(user: User.find(buyer.id), cohort: offer, confirmed_adult: true, purchase_terms_version: offer.purchase_terms_version)
+        rescue CourseCheckout::Unavailable => error
+          error.message
+        end
+      end
+    end
+    Timeout.timeout(10) do
+      params, options = sent.pop
+      assert_equal [ params, options ], sent.pop
+      attempt = course.course_purchases.sole.payment_attempts.sole
+      assert_nil attempt.stripe_session_id
+      CoursePurchaseFulfillment.fulfill!(OpenStruct.new(id: "cs_early", payment_intent: "pi_early", payment_status: "paid",
+        mode: "payment", currency: "usd", amount_total: attempt.price_cents, amount_subtotal: attempt.price_cents,
+        client_reference_id: params[:client_reference_id], metadata: params[:metadata], livemode: false), event: { livemode: false })
+      2.times { resume << true }
+      workers.each { |thread| assert_equal "Your payment is being confirmed", thread.value }
+      assert_equal attempt, attempt.course_purchase.reload.granting_attempt
+      assert course.enrollments.sole.active?
+    end
   end
 end
