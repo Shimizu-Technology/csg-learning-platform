@@ -1346,6 +1346,12 @@ connections plus test observers; two slots starve those tests. The direct
 job retains its existing parallel execution. Each job's Actions duration and
 the pooled test command's `time` output provide timing evidence.
 
+The pooled URL also sets `statement_limit=100000`. By default Rails keeps 1,000
+prepared statements per connection, then drops the oldest with a raw `DEALLOCATE`
+on PostgreSQL 16. PgBouncer renames statements, so that command fails and aborts
+the open test transaction. With random test order, this broke unrelated tests in
+some runs. Production is not affected, because it doesn't use prepared statements.
+
 Production explicitly sets `prepared_statements: false` (R-7). Neon documents
 protocol-level support since PgBouncer 1.22 and a non-configurable tracking limit
 of 1000 in its [connection pooling docs](https://neon.com/docs/connect/connection-pooling#neon-pgbouncer-configuration)
