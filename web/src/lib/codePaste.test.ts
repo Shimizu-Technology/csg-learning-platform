@@ -18,7 +18,7 @@ describe('code paste detection', () => {
     expect(looksLikeCode('git restore README.md\ngit checkout main\ngit pull')).toBe(true)
     expect(looksLikeCode('cd ~\nrm -rf .git')).toBe(true)
     expect(looksLikeCode('$ npm install\n$ npm run dev')).toBe(true)
-    expect(looksLikeCode('PS C:\\Users\\lance\\project> node -v\nnode : The term \'node\' is not recognized as the name of a cmdlet\nAt line:1 char:1\n+ node -v\n+ ~~~~')).toBe(true)
+    expect(looksLikeCode('PS C:\\Users\\kelvan\\project> node -v\nnode : The term \'node\' is not recognized as the name of a cmdlet\nAt line:1 char:1\n+ node -v\n+ ~~~~')).toBe(true)
     expect(looksLikeCode('error: Your local changes to the following files would be overwritten by checkout:\n        README.md\nPlease commit your changes or stash them before you switch branches.\nAborting')).toBe(true)
     expect(looksLikeCode('Traceback (most recent call last):\n  File "app.py", line 12, in <module>\nTypeError: unsupported operand type(s)')).toBe(true)
     expect(looksLikeCode('TypeError: Cannot read properties of undefined (reading \'map\')\n    at App (src/App.tsx:14:21)\n    at renderWithHooks (react-dom.js:14985:18)')).toBe(true)

@@ -16,7 +16,7 @@ Motion: reuse the shared dialog/drawer motion and reduced-motion fallback; the i
 | L06 | Last required lesson: real course complete; no certificate falsely issued | passed |
 | L07 | Help: one entry, lesson context, send synthetic request and inspect saved result | passed |
 | L08 | Author actions: exact conversation; meetings absent when switched off | passed |
-| L09 | Off running-program (Lance shape): old markup and interaction | passed |
+| L09 | Off running-program: old markup and interaction | passed |
 | L10 | Draft/leave/reload/recovery and read-only staff preview | passed |
 | L11 | Monaco desktop and touch textarea; long Python lines; light/dark; 390/1280 | passed |
 
@@ -28,7 +28,7 @@ Automated gate, screenshots, execution results, tested head and resource cleanup
 
 Implementation: `000c6be47ff2f4049e793384ac14d281c5423a89`, from `5fa85024`. Main integration: `8cf8da5d030cb96c2fbd578d4aaaac72ec635e2e`, merging current main `59c4a3a86ff61bd3cc587abe3f62ec4aeecb7970` (scheduled jobs). Agent-executed Chromium on the MacBook, synthetic `scripts/qa/run` harness. Final code `0d7694fe9e6c8aa04c0924f46a00c69a867bba6d` adds the footer hierarchy refinement: Mark complete is secondary whenever Next is present. Its regression test passes. All 16 browser cases were rerun on that head; the 48 screenshots below are from that final run. Later evidence commits change only this record and screenshots. Fixtures are created by `scripts/qa/lesson-page-fixtures.rb`; each journey resets only its own program enrollment. No production data or provider credentials were used.
 
-The journey exercises real UI actions and then reads the API to verify saved answers, prior redo feedback and completion. It covers a fresh text attempt, a synthetic 503 followed by retry, Keep editing in the leave guard, a hard reload, resubmission creating attempt 2, manual completion, the module boundary and a refreshable course-complete page. Course completion comes from lessons handed in, including work waiting for review; no certificate is issued or claimed. Self-paced lessons show numbered sections without dates. A running program with the switch Off represents Lance's shape.
+The journey exercises real UI actions and then reads the API to verify saved answers, prior redo feedback and completion. It covers a fresh text attempt, a synthetic 503 followed by retry, Keep editing in the leave guard, a hard reload, resubmission creating attempt 2, manual completion, the module boundary and a refreshable course-complete page. Course completion comes from lessons handed in, including work waiting for review; no certificate is issued or claimed. Self-paced lessons show numbered sections without dates. A running program with the switch Off represents the running-program shape.
 
 The staff preview cases run as an admin, assert no learner write requests or writable controls, and follow Back to Learn within `/admin/cohorts/:id/student-view`. Existing preview unit regressions remain in the full gate.
 
@@ -62,7 +62,7 @@ Automated-gate totals, final browser results and cleanup are recorded below.
 | Saved answer and Next | [390 light](lesson-page-2026-11-17/light-submitted-390.jpg) | [390 dark](lesson-page-2026-11-17/dark-submitted-390.jpg) |
 | Course complete | [390 light](lesson-page-2026-11-17/light-complete-390.jpg) | [390 dark](lesson-page-2026-11-17/dark-complete-390.jpg) |
 | Author, meetings On | [390 light](lesson-page-2026-11-17/light-author-meetings-on-390.jpg) | [390 dark](lesson-page-2026-11-17/dark-author-meetings-on-390.jpg) |
-| Off, running program | [390 light](lesson-page-2026-11-17/light-off-lance-shape-390.jpg) | [390 dark](lesson-page-2026-11-17/dark-off-lance-shape-390.jpg) |
+| Off, running program | screenshot removed | screenshot removed |
 
 Desktop Monaco: [light](lesson-page-2026-11-17/light-monaco-1280.jpg), [dark](lesson-page-2026-11-17/dark-monaco-1280.jpg). The test types a long Python line, verifies it remains one editor line, submits it, and checks the saved source. The editor backgrounds match `code-bg`: `#f6f7f9` light and `#0f141b` dark. The advisory Impeccable scan returned `[]`.
 
@@ -116,7 +116,7 @@ The gate runs locally on this MacBook because the ASUS cannot be reached from th
 
 Regression proof: temporarily restored the pre-fix implementation at `c74263dd`, with its matching OpenAPI schema for API checks. The new tests produced **23 web failures and four API failures** on the reported behavior. All implementation files and the schema were restored afterward. Focused green checks: 27 API tests / 196 assertions (prepared), 27 / 196 in unprepared mode, 120 affected web cases across 10 files, including the final author guard cases, and 85 native tests across four suites. The full gate below supersedes the earlier focused totals.
 
-Browser execution is agent-owned Chromium with synthetic fixtures. The 16-case matrix passed again at 390 and 1280, light and dark, refreshing all 48 screenshots. Four affected full journeys passed again after the help refinements. The mixed-flag regression adds two passed cases, for **18 distinct browser cases**. It covers reading/video/exercise, failed-submit retry, submit then Next/Redo, feedback and attempt history, completion, the module boundary, course complete and reload, persisted help, instructor DM, author actions and booking switches, preview containment and Lance-shaped Off. Help QA now waits for Cancel request and the saved question, so a screenshot cannot pass while the form still says Sending. No page overflow was observed. The API verifies saved work and progress; synthetic video playback and real iOS keyboard/device behavior retain the limitations above.
+Browser execution is agent-owned Chromium with synthetic fixtures. The 16-case matrix passed again at 390 and 1280, light and dark, refreshing all 48 screenshots. Four affected full journeys passed again after the help refinements. The mixed-flag regression adds two passed cases, for **18 distinct browser cases**. It covers reading/video/exercise, failed-submit retry, submit then Next/Redo, feedback and attempt history, completion, the module boundary, course complete and reload, persisted help, instructor DM, author actions and booking switches, preview containment and running-program Off. Help QA now waits for Cancel request and the saved question, so a screenshot cannot pass while the form still says Sending. No page overflow was observed. The API verifies saved work and progress; synthetic video playback and real iOS keyboard/device behavior retain the limitations above.
 
 The full local gate passed **all 13 stages** on this implementation. The gate ran from 19:36 to 19:53 ChST, after W8.2 finished. The build briefly raised one-minute load to 84; the runner waited before subsequent stages until it was below 25 (and waited again before API type checks). No stages overlapped.
 
