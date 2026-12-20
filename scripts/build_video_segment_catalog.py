@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the production recording-section catalog from reviewed curriculum notes.
 
-The alumni manifest and Lance curriculum documents already contain transcript-
+The alumni manifest and curriculum documents already contain transcript-
 reviewed teaching ranges. This script converts those ranges to structured data,
 snaps their edges to real caption cues, and gives single-topic videos one exact
 first-spoken-cue to final-spoken-cue range.
@@ -113,7 +113,7 @@ def parse_alumni(path: Path) -> dict[int, list[dict]]:
     return output
 
 
-def parse_lance(paths: list[Path]) -> dict[str, list[dict]]:
+def parse_curriculum_docs(paths: list[Path]) -> dict[str, list[dict]]:
     output: dict[str, list[dict]] = {}
     for path in paths:
         for chunk in re.split(r"(?m)^### Day \d+ — ", path.read_text())[1:]:
@@ -188,7 +188,7 @@ def main() -> None:
     parser.add_argument("--base-catalog", type=Path)
     parser.add_argument("--inventory", type=Path)
     parser.add_argument("--alumni-manifest", type=Path)
-    parser.add_argument("--lance", type=Path, action="append", default=[])
+    parser.add_argument("--curriculum-doc", type=Path, action="append", default=[])
     parser.add_argument("--captions-dir", type=Path)
     parser.add_argument("--focused-catalog", type=Path, action="append", default=[])
     parser.add_argument("--output", type=Path, required=True)
@@ -204,13 +204,13 @@ def main() -> None:
 
         inventory = json.loads(args.inventory.read_text())
         alumni = parse_alumni(args.alumni_manifest)
-        lance = parse_lance(args.lance)
+        curriculum_docs = parse_curriculum_docs(args.curriculum_doc)
         catalog = []
         for block in inventory:
             video_id = source_id(block.get("video_url"))
             cues = load_cues(args.captions_dir, video_id)
             duration = duration_for(args.captions_dir, video_id, cues)
-            ranges = alumni.get(int(block["lesson_id"])) if int(block["curriculum_id"]) == 2 else lance.get(block["lesson"].lower())
+            ranges = alumni.get(int(block["lesson_id"])) if int(block["curriculum_id"]) == 2 else curriculum_docs.get(block["lesson"].lower())
             if ranges:
                 segments = []
                 for raw in ranges:

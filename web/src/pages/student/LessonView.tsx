@@ -16,7 +16,7 @@ import { RelatedPanel, scrollToSection } from '../../components/shared/RelatedPa
 import { RESTORE_LIST_STATE } from '../../lib/navigationContext'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, ChevronDown, Lock, RotateCcw } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, Lock, RotateCcw } from 'lucide-react'
 import { api } from '../../lib/api'
 import { loadFailureMessage, unavailableResponse } from '../../lib/loadFailure'
 import { ContentBlockRenderer } from '../../components/shared/ContentBlockRenderer'
@@ -26,6 +26,7 @@ import { ContextualHelp } from '../../components/student/ContextualHelp'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { LessonTitle } from '../../components/shared/LessonTitle'
 import { formatLessonTitle } from '../../lib/lessonTitle'
+import { blockReviewMode, lessonAwaitsReview } from '../../lib/reviewCopy'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { formatViewerDateTime, formatSubmissionDeadline } from '../../lib/format'
@@ -316,7 +317,7 @@ export function LegacyLessonView() {
         <div>
           <h2 className="text-sm font-semibold text-warning-ink">Redo requested</h2>
           <p className="mt-0.5 text-sm text-warning-ink">
-            {(readOnly || lesson.submission_window?.submissions_closed) ? 'Review your previous feedback below.' : redoBlocks.length === 1 ? (redoBlocks[0].submission_type === 'prework_github_sync' ? githubRedoInstruction(redoBlocks[0].filename, lesson.github_repository_status?.full_name || lesson.repository_name) : redoBlocks[0].submission_type === 'manual_complete' ? 'Read the feedback — your instructor will re-check this' : 'One exercise needs an updated submission.') : 'Read the feedback below for each exercise that needs attention.'}
+            {(readOnly || lesson.submission_window?.submissions_closed) ? 'Review your previous feedback below.' : redoBlocks.length === 1 ? (redoBlocks[0].submission_type === 'prework_github_sync' ? githubRedoInstruction(redoBlocks[0].filename, lesson.github_repository_status?.full_name || lesson.repository_name) : redoBlocks[0].submission_type === 'manual_complete' ? (blockReviewMode(lesson, redoBlocks[0].course_review_included) === 'unreviewed' ? 'Read the feedback and update your work.' : 'Read the feedback — your instructor will re-check this') : 'One exercise needs an updated submission.') : 'Read the feedback below for each exercise that needs attention.'}
           </p>
           {redoBlocks.length === 1 && redoBlocks[0].submission_type === 'prework_github_sync' && <GithubRedoIssue url={redoBlocks[0].submissions?.[0]?.github_issue_url} />}
         </div>
@@ -345,8 +346,12 @@ export function LegacyLessonView() {
     // The playlist uses the fragment to mount the video before the hash effect scrolls.
     navigate({ pathname: location.pathname, search: location.search, hash: `#block-${blockId}` }, { state: location.state })
   }
+  const courseReview = lesson.review_offer !== undefined || lesson.instructor_response_target !== undefined
+    ? { review_offer: lesson.review_offer, instructor_response_target: lesson.instructor_response_target }
+    : undefined
+  const lessonReviewExpected = lessonAwaitsReview(lesson, visibleBlocks)
   const stillToDo = (showFinished: boolean) => showStillToDo
-    ? <LessonStillToDo blocks={visibleBlocks} status={learnerStatus} onJump={jumpToStep} showFinished={showFinished} submissionsClosed={submissionsClosed} />
+    ? <LessonStillToDo blocks={visibleBlocks} status={learnerStatus} onJump={jumpToStep} showFinished={showFinished} submissionsClosed={submissionsClosed} reviewExpected={lessonReviewExpected} />
     : null
 
   const rawThreadParam = new URLSearchParams(location.search).get('thread')
@@ -359,7 +364,7 @@ export function LegacyLessonView() {
     {githubStatus}
     <div className="min-w-0 space-y-5"><LessonVideoLayout key={lesson.id} {...videoLayout} render={(block, playback) => <section key={block.id} id={`block-${block.id}`} tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-4">
       <RubricPanel rubric={block.rubric} />
-      <ContentBlockRenderer block={block} {...playback} enableVideoPageShortcuts={block.id === primaryVideoId} cohortId={lesson.cohort_id} isStaff={user?.is_staff} requiresGithub={lesson.requires_github} requiresSubmission={lesson.requires_submission} repositoryName={lesson.github_repository_status?.full_name || lesson.repository_name} githubSetupShown={githubSetupShown} readOnly={readOnly} submissionsLocked={lesson.submission_window?.submissions_closed || false} submissionsCloseAt={lesson.submission_window?.submissions_close_at || null} submissionWeekNumber={lesson.submission_window?.week_number} aiGradingNoticeActive={lesson.ai_grading_notice_active === true} analyticsContext={{ moduleId: lesson.module_id, lessonId: lesson.id }} lessonReturn={blockReturn(block)} onProgressUpdate={() => loadLesson({ silent: true })} completionInFooter reviewerName={lesson.instructor?.full_name} />
+      <ContentBlockRenderer block={block} {...playback} enableVideoPageShortcuts={block.id === primaryVideoId} cohortId={lesson.cohort_id} isStaff={user?.is_staff} requiresGithub={lesson.requires_github} requiresSubmission={lesson.requires_submission} repositoryName={lesson.github_repository_status?.full_name || lesson.repository_name} githubSetupShown={githubSetupShown} readOnly={readOnly} submissionsLocked={lesson.submission_window?.submissions_closed || false} submissionsCloseAt={lesson.submission_window?.submissions_close_at || null} submissionWeekNumber={lesson.submission_window?.week_number} aiGradingNoticeActive={lesson.ai_grading_notice_active === true} analyticsContext={{ moduleId: lesson.module_id, lessonId: lesson.id }} lessonReturn={blockReturn(block)} onProgressUpdate={() => loadLesson({ silent: true })} completionInFooter reviewerName={lesson.instructor?.full_name} courseReview={courseReview} />
       <StudyHelperPanelArea block={block} cohortId={lesson.cohort_id} savedData={savedData} helpAt="top" className="mt-3" arrival={arrivalFor(block.id)} requestedThreadId={requestedThreadFor(block.id)} onArrivalClosed={closeArrival} />
     </section>} /></div>
   </LessonExperience>
@@ -379,7 +384,7 @@ export function LegacyLessonView() {
         type={<>{typeLabel}{moduleName ? <> · {moduleName}</> : null}</>}
         title={<LessonTitle id={lesson.id}>{lesson.title}</LessonTitle>}
         titleText={formatLessonTitle(lesson.id, lesson.title)}
-        status={lesson.required || learnerStatus ? <span className="flex flex-wrap items-center gap-2">{lesson.required && <Badge tone="neutral">Required</Badge>}{learnerStatus && <StatusBadge status={learnerStatus} />}</span> : null}
+        status={lesson.required || learnerStatus ? <span className="flex flex-wrap items-center gap-2">{lesson.required && <Badge tone="neutral">Required</Badge>}{learnerStatus && (learnerStatus === 'awaiting_review' && !lessonReviewExpected ? <Badge tone="success" icon={<CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}>Submitted</Badge> : <StatusBadge status={learnerStatus} />)}</span> : null}
         actions={!user?.is_staff && lesson.cohort_id ? (
           <div id="help" tabIndex={-1} className="scroll-mt-24 outline-none">
             <ContextualHelp key={`${lesson.cohort_id}:lesson:${lesson.id}`} capabilities={supportCapabilities} contextPath={`${window.location.origin}/lessons/${lesson.id}${cohortQuery}`} cohortId={lesson.cohort_id} contextType="lesson" contextId={lesson.id} contextLabel={formatLessonTitle(lesson.id, lesson.title)} requests={helpRequests} requestsLoading={helpRequestsLoading} onRequestsChange={setHelpRequests} onRequestsRefresh={loadHelpRequests} />
@@ -449,6 +454,7 @@ export function LegacyLessonView() {
               aiGradingNoticeActive={lesson.ai_grading_notice_active === true}
               analyticsContext={{ moduleId: lesson.module_id, lessonId: lesson.id }}
               lessonReturn={blockReturn(block)}
+              courseReview={courseReview}
               onProgressUpdate={() => loadLesson({ silent: true })}
             />
             <StudyHelperPanelArea block={block} cohortId={lesson.cohort_id} savedData={savedData} helpAt="below" arrival={arrivalFor(block.id)} requestedThreadId={requestedThreadFor(block.id)} onArrivalClosed={closeArrival} />

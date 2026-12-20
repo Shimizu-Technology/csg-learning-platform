@@ -241,6 +241,15 @@ module SchoolAuditLedger
     record_content_block!(block, "study_helper.final_project_marked", { "study_helper_final_project" => [ from, to ] })
   end
 
+  def content_block_course_review_work_saved(block)
+    return unless block.saved_change_to_course_review_work?
+
+    from, to = block.saved_change_to_course_review_work.map { |value| value == true }
+    return if from == to || !ledger_available?
+
+    record_content_block!(block, "course_review.work_marked", { "course_review_work" => [ from, to ] })
+  end
+
   def record_content_block!(block, action, changeset)
     school_id = block[:school_id] || (block.lesson&.school_id if block.lesson_id) || (existing_csg_id unless SchoolContext.enabled?)
     return unless school_id

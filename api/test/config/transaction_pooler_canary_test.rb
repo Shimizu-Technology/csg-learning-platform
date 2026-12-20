@@ -6,6 +6,12 @@ require "pg"
 class TransactionPoolerCanaryTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
+  test "the suite never reaches the limit where Rails sends DEALLOCATE through the pooler" do
+    skip "only runs in the prepared transaction pooler CI leg" unless ENV["POOLER_CANARY"] == "1" && ENV["EXPECTED_PREPARED_STATEMENTS"] == "true"
+
+    assert_equal "100000", ActiveRecord::Base.connection_db_config.configuration_hash[:statement_limit].to_s
+  end
+
   test "autocommit and prepared statements rotate backends with a pooler-safe Cable adapter" do
     skip "only runs in the transaction pooler CI legs" unless ENV["POOLER_CANARY"] == "1"
 

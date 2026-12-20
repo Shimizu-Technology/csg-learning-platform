@@ -608,6 +608,28 @@ describe('AuthProvider analytics identity', () => {
     expect(userIdentities()).toEqual([])
   })
 
+  it('shows nobody while the next account’s session loads, instead of the last one', async () => {
+    createSession.mockResolvedValueOnce({ data: { user: { id: 41, role: 'student' }, enrollments: [{ id: 9 }] }, error: null })
+    function Seen() {
+      const { user, isLoading, enrollments } = useAuthContext()
+      return <>{`user ${user?.id ?? 'none'}, ${enrollments.length} courses${isLoading ? ', loading' : ''}`}</>
+    }
+    container = document.createElement('div')
+    root = createRoot(container)
+    const render = () => act(async () => root?.render(<AuthProvider><Seen /></AuthProvider>))
+    await render()
+    expect(container.textContent).toBe('user 41, 1 courses')
+
+    let answer: (value: unknown) => void = () => {}
+    createSession.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    authState.clerkUserId = 'other-clerk-user'
+    await render()
+    expect(container.textContent).toBe('user none, 0 courses, loading')
+
+    await act(async () => answer({ data: { user: { id: 42, role: 'student' }, enrollments: [] }, error: null }))
+    expect(container.textContent).toBe('user 42, 0 courses')
+  })
+
   it('forgets peek-card summaries and related panels when the account switches or signs out', async () => {
     createSession.mockResolvedValueOnce({ data: { user: { id: 41, role: 'student' }, enrollments: [] }, error: null })
     const onUser = () => undefined

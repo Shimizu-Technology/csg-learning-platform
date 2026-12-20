@@ -2896,6 +2896,74 @@
         ]
       }
     },
+    "/api/v1/content_blocks/{id}/course_review_work": {
+      "patch": {
+        "summary": "Mark, move, or unmark a block as its course's reviewed work",
+        "description": "Staff with lesson editing access. At most one block in a curriculum can carry the mark. Marking a second block returns 409 naming the currently marked block unless move is true. The lesson's version doesn't advance.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CourseReviewWorkMarkInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseReviewWorkMarkResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Staff member cannot edit lessons in this curriculum",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another block in this curriculum is already marked as the course's reviewed work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseReviewWorkMarkConflict"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not an exercise or code challenge block, or marked/move isn't a boolean",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/content_blocks/{id}/video_progress": {
       "patch": {
         "responses": {
@@ -17299,6 +17367,17 @@
           "content_blocks_count": {
             "type": "number"
           },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
           "archived_at": {
             "type": [
               "null",
@@ -17894,6 +17973,14 @@
           "study_helper_final_project": {
             "type": "boolean",
             "description": "Present for staff readers on exercise and code_challenge blocks, and on any block carrying the mark. True when the block is marked as its course's final project for the AI study helper checks (set by the platform owner, or by a course package)."
+          },
+          "course_review_work": {
+            "type": "boolean",
+            "description": "Present for staff readers on exercise and code_challenge blocks, and on any block carrying the mark. True when the block is marked as the one piece of work a course's review covers."
+          },
+          "course_review_included": {
+            "type": "boolean",
+            "description": "Present for learners and student previews. True only when this block carries the course review mark and the learner's own cohort includes a project or check-card review."
           },
           "study_helper_panel": {
             "type": "string",
@@ -23840,6 +23927,19 @@
           },
           "review_offer": {
             "$ref": "#/components/schemas/ReviewOffer"
+          },
+          "course_review_work_marked": {
+            "type": "boolean"
+          },
+          "course_review_work_block": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CourseReviewWorkBlockSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -25182,6 +25282,16 @@
             ],
             "additionalProperties": false
           },
+          "course_review_work_block": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CourseReviewWorkBlockSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "module": {
             "type": "object",
             "properties": {
@@ -25878,6 +25988,17 @@
           },
           "content_blocks_count": {
             "type": "number"
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
           },
           "archived_at": {
             "anyOf": [
@@ -29856,6 +29977,19 @@
             ],
             "additionalProperties": false
           },
+          "course_review_work_marked": {
+            "type": "boolean"
+          },
+          "course_review_work_block": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CourseReviewWorkBlockSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "school_checkout": {
             "type": "object",
             "properties": {
@@ -33345,6 +33479,19 @@
                   "blocked_reason"
                 ],
                 "additionalProperties": false
+              },
+              "course_review_work_marked": {
+                "type": "boolean"
+              },
+              "course_review_work_block": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CourseReviewWorkBlockSummary"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -41563,6 +41710,101 @@
         "required": [
           "content_block",
           "cleared_block_ids"
+        ],
+        "additionalProperties": false
+      },
+      "CourseReviewWorkBlockSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "lesson_id": {
+            "type": "integer"
+          },
+          "lesson_title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "lesson_id",
+          "lesson_title"
+        ],
+        "additionalProperties": false
+      },
+      "CourseReviewWorkMarkInput": {
+        "type": "object",
+        "properties": {
+          "marked": {
+            "type": "boolean"
+          },
+          "move": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "marked"
+        ],
+        "additionalProperties": false
+      },
+      "CourseReviewWorkMarkResponse": {
+        "type": "object",
+        "properties": {
+          "content_block": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "course_review_work": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "course_review_work"
+            ],
+            "additionalProperties": false
+          },
+          "cleared_block_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Other blocks in the curriculum whose course review mark this request cleared."
+          }
+        },
+        "required": [
+          "content_block",
+          "cleared_block_ids"
+        ],
+        "additionalProperties": false
+      },
+      "CourseReviewWorkMarkConflict": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "course_review_work_already_marked"
+            ]
+          },
+          "current_block": {
+            "$ref": "#/components/schemas/CourseReviewWorkBlockSummary"
+          }
+        },
+        "required": [
+          "error",
+          "code",
+          "current_block"
         ],
         "additionalProperties": false
       },

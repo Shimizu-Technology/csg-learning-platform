@@ -1,6 +1,7 @@
 import { githubRedoInstruction, GithubRedoIssue } from './GithubRedo'
 import { CheckCircle2, ChevronDown, ChevronUp, Circle, Code, RotateCcw } from 'lucide-react'
 import { SubmissionDraftGuard } from '../student/SubmissionDraftGuard'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Collapse } from '../ui/Motion'
 import { CodeBlock } from './CodeBlock'
@@ -16,13 +17,14 @@ import { VideoBlock } from './VideoBlock'
 const GRADE_LABELS: Record<string, string> = { A: 'Excellent', B: 'Good', C: 'Satisfactory' }
 export function ContentBlockRenderer(props: ContentBlockRendererProps) {
   const controller = useContentBlockController(props)
-  const { studentExperience, v2, latestSubmission, hasRedoRequest, canEditSubmission, isCompleted, showSolution, setShowSolution, hasEditedSubmissionDraft, knowledgeCheck, isWorkBlock, detectedLang, submissionType, usesManualExerciseCompletion, usesTextSubmission, usesRepoArtifactSubmission, workLocked, starterLinks, latestStatus, blockIcons, handleToggleComplete, header } = controller
+  const { studentExperience, v2, reviewMode, latestSubmission, hasRedoRequest, canEditSubmission, isCompleted, showSolution, setShowSolution, hasEditedSubmissionDraft, knowledgeCheck, isWorkBlock, detectedLang, submissionType, usesManualExerciseCompletion, usesTextSubmission, usesRepoArtifactSubmission, workLocked, starterLinks, latestStatus, blockIcons, handleToggleComplete, header } = controller
   const { block, isStaff, readOnly, completionInFooter } = props
+  const unreviewed = reviewMode === 'unreviewed'
   const redoInstruction = (() => {
     if (!hasRedoRequest) return null
     if (readOnly || workLocked) return 'Redo requested. You can still read your feedback.'
     if (submissionType === 'prework_github_sync') return githubRedoInstruction(block.filename, props.repositoryName)
-    if (submissionType === 'manual_complete') return 'Redo requested. Read the feedback — your instructor will re-check this.'
+    if (submissionType === 'manual_complete') return unreviewed ? 'Redo requested. Read the feedback and update your work.' : 'Redo requested. Read the feedback — your instructor will re-check this.'
     if (canEditSubmission && (usesTextSubmission || usesRepoArtifactSubmission)) return 'Redo requested. Read the feedback, then resubmit below.'
     return 'Redo requested. Read the feedback and update your work.'
   })()
@@ -77,7 +79,11 @@ export function ContentBlockRenderer(props: ContentBlockRendererProps) {
           {header.typeLabel && header.title && <span className="text-ink-muted"> · </span>}
           {header.title && <span className={header.typeLabel ? 'text-ink-muted' : 'font-semibold text-ink'}>{header.title}</span>}
         </span>
-        {!v2 && latestStatus && <StatusBadge status={latestStatus} />}
+        {!v2 && latestStatus && (
+          latestStatus === 'awaiting_review' && unreviewed
+            ? <Badge tone="success" icon={<CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}>Submitted</Badge>
+            : <StatusBadge status={latestStatus} />
+        )}
         {workLocked && (
           readOnly ? <span className="text-xs font-semibold text-ink-muted">Review only</span> : <StatusBadge status="closed" />
         )}
@@ -137,7 +143,7 @@ export function ContentBlockRenderer(props: ContentBlockRendererProps) {
           >
             <p className={`flex items-center gap-1.5 text-sm font-semibold ${hasRedoRequest ? 'text-warning-ink' : 'text-success-ink'}`}>
               {hasRedoRequest ? <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
-              {hasRedoRequest ? redoInstruction : `Reviewed by your instructor${latestSubmission.grade === 'P' ? ' · Passed' : GRADE_LABELS[latestSubmission.grade] ? ` · ${latestSubmission.grade} (${GRADE_LABELS[latestSubmission.grade]})` : ''}`}
+              {hasRedoRequest ? redoInstruction : `${unreviewed ? 'Instructor feedback' : 'Reviewed by your instructor'}${latestSubmission.grade === 'P' ? ' · Passed' : GRADE_LABELS[latestSubmission.grade] ? ` · ${latestSubmission.grade} (${GRADE_LABELS[latestSubmission.grade]})` : ''}`}
             </p>
             {hasRedoRequest && submissionType === 'prework_github_sync' && <GithubRedoIssue url={latestSubmission.github_issue_url} />}
             {latestSubmission.feedback ? (

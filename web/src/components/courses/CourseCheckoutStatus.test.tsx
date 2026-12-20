@@ -55,7 +55,7 @@ it.each(['failed', 'refunded'])('shows a recoverable %s state and stops polling'
   await render()
   expect(container.textContent).toContain(status === 'refunded' ? 'refunded' : 'couldn’t confirm')
   expect(container.textContent).toContain('Contact support')
-  expect(container.textContent).toContain('Reference #20')
+  expect(container.textContent).toContain('Reference #20 · Python')
   expect(container.querySelector('a[href^="mailto:"]')?.getAttribute('href')).toContain('reference%20%2320')
   await act(async () => vi.advanceTimersByTimeAsync(10000))
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledOnce()

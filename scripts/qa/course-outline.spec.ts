@@ -5,7 +5,7 @@ import { checkedLifecycle } from './ownership.mjs'
 /*
  * W8 PR 8.1 browser QA: Learn as the one course outline. Needs
  * course-outline-fixtures.rb setup, then a pass per switch state:
- *   course-outline-fixtures.rb switch off  →  QA_OUTLINE=off (today's views, the "before" and Lance's shape)
+ *   course-outline-fixtures.rb switch off  →  QA_OUTLINE=off (today's views, the "before" and the running-program shape)
  *   course-outline-fixtures.rb switch on   →  QA_OUTLINE=on  (the redesign, every student persona)
  * Each pass measures where the first lesson lands and the page height, checks
  * there is no horizontal scroll, and saves a first-screen capture per persona,
