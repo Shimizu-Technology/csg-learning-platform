@@ -951,6 +951,14 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       params = { revision: event.id, note: "Expired without a payment" }
       post "#{path}/resolve", params: params, headers: headers
       assert_response :unprocessable_entity
+      answer = CourseCheckout.client.v1.checkout.sessions.method(:retrieve)
+      CourseCheckout.client.v1.checkout.sessions.define_singleton_method(:retrieve) { |_| raise Stripe::APIConnectionError }
+      %w[check resolve].each do |action|
+        post "#{path}/#{action}", params: params, headers: headers
+        assert_response :service_unavailable
+      end
+      assert_nil event.reload.resolved_at
+      CourseCheckout.client.v1.checkout.sessions.define_singleton_method(:retrieve, answer)
       session.status = "expired"
       post "#{path}/check", headers: headers
       assert response.parsed_body["can_resolve"]
@@ -963,6 +971,10 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       assert event.resolved_at
       assert_includes event.stripe_states.to_json, "expired"
       assert SchoolAuditEvent.exists?(action: "course_payment.checked", actor_id: @admin.id)
+      %w[check resolve].each do |action|
+        post "#{path}/#{action}", params: params, headers: headers
+        assert_response :conflict
+      end
       assert_empty @buyer.enrollments
     end
   end
