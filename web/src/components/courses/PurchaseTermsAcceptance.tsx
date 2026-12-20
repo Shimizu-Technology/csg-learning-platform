@@ -1,14 +1,50 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, FileText } from 'lucide-react'
 import { PublicHeader } from '../brand/PublicChrome'
 import { Button } from '../ui/Button'
 import { EmailSupportButton } from '../ui/EmailSupportButton'
 import { publicBrand as brand } from '../../lib/brand'
 import { mailtoHref } from '../../lib/mailto'
+import type { api } from '../../lib/api'
 
 export interface PurchaseTermsAcceptanceInput {
   purchaseTermsVersion: string
   confirmedAdult: boolean
+}
+
+export const CHECKOUT_ALREADY_OPEN_MESSAGE =
+  'You already have a checkout open. It uses the terms you agreed to when you started it.'
+
+export type CourseCheckoutOutcome =
+  | { kind: 'redirect'; url: string }
+  | { kind: 'community_terms'; version: string }
+  | { kind: 'purchase_terms'; terms: { version: string; text: string } | null; message: string }
+  | { kind: 'already_open'; message: string }
+  | { kind: 'error'; message: string; status?: number }
+
+export function classifyCourseCheckoutResponse(
+  result: Awaited<ReturnType<typeof api.startCourseCheckout>>,
+  options: {
+    communityPolicyVersion?: string | null
+    defaultTermsMessage: string
+    defaultErrorMessage: string
+  },
+): CourseCheckoutOutcome {
+  if (result.data?.url) return { kind: 'redirect', url: result.data.url }
+  if (result.errorCode === 'community_terms_required') {
+    return { kind: 'community_terms', version: options.communityPolicyVersion || '2026-08-17' }
+  }
+  if (result.errorCode === 'purchase_terms_required') {
+    return {
+      kind: 'purchase_terms',
+      terms: result.errorPurchaseTerms ?? null,
+      message: result.error || options.defaultTermsMessage,
+    }
+  }
+  if (result.errorCode === 'checkout_already_open') {
+    return { kind: 'already_open', message: result.error || CHECKOUT_ALREADY_OPEN_MESSAGE }
+  }
+  return { kind: 'error', message: result.error || options.defaultErrorMessage, status: result.status }
 }
 
 interface PurchaseTermsPanelProps {
@@ -20,6 +56,8 @@ interface PurchaseTermsPanelProps {
   onBack?: () => void
   backLabel?: string
   variant?: 'page' | 'inline'
+  heading?: string
+  focusOnOpen?: boolean
 }
 
 export function PurchaseTermsPanel({
@@ -31,14 +69,32 @@ export function PurchaseTermsPanel({
   onBack,
   backLabel = 'Back to course',
   variant = 'page',
+  heading,
+  focusOnOpen = false,
 }: PurchaseTermsPanelProps) {
   const [acceptedTerms, setAcceptedTerms] = useState(false)
   const [confirmedAdult, setConfirmedAdult] = useState(false)
+  const inlineHeadingRef = useRef<HTMLHeadingElement>(null)
+  const previousVersionRef = useRef<string | null>(null)
+  const focusOnOpenRef = useRef(focusOnOpen)
+  focusOnOpenRef.current = focusOnOpen
 
   useEffect(() => {
     setAcceptedTerms(false)
     setConfirmedAdult(false)
-  }, [termsVersion])
+
+    const isMount = previousVersionRef.current === null
+    const versionChanged = !isMount && previousVersionRef.current !== termsVersion
+    previousVersionRef.current = termsVersion
+
+    if (variant === 'inline' && ((isMount && focusOnOpenRef.current) || versionChanged)) {
+      const headingEl = inlineHeadingRef.current
+      if (headingEl) {
+        headingEl.focus({ preventScroll: true })
+        headingEl.scrollIntoView?.({ block: 'start', behavior: 'auto' })
+      }
+    }
+  }, [termsVersion, variant])
 
   useEffect(() => {
     const handlePageShow = (event: PageTransitionEvent) => {
@@ -63,6 +119,15 @@ export function PurchaseTermsPanel({
 
   return (
     <div className="space-y-4">
+      {heading && (
+        <h3
+          ref={inlineHeadingRef}
+          tabIndex={-1}
+          className="text-base font-bold text-ink outline-none focus:outline-none"
+        >
+          {heading}
+        </h3>
+      )}
       <div
         className="rounded-xl border border-brand-line bg-brand-cream px-4 py-4 text-base leading-7 text-ink whitespace-pre-wrap [overflow-wrap:anywhere] sm:px-5"
         aria-label="Course purchase terms"
@@ -157,8 +222,18 @@ export function PurchaseTermsGate({
   onBack,
   backLabel = 'Back to course',
 }: PurchaseTermsGateProps) {
+  const topRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    const heading = headingRef.current
+    if (!heading) return
+    heading.focus({ preventScroll: true })
+    topRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
+  }, [termsVersion])
+
   return (
-    <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
+    <div ref={topRef} className="flex min-h-svh flex-col bg-brand-cream text-ink">
       <PublicHeader />
       <main className="safe-px flex flex-1 items-center justify-center py-4 sm:py-6">
         <div className="w-full max-w-2xl">
@@ -172,8 +247,10 @@ export function PurchaseTermsGate({
                 <p className="brand-eyebrow">Before you pay</p>
               </div>
               <h1
+                ref={headingRef}
                 id="purchase-terms-title"
-                className="mt-2 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink sm:text-4xl"
+                tabIndex={-1}
+                className="mt-2 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink outline-none focus:outline-none sm:text-4xl"
               >
                 Review course terms
               </h1>

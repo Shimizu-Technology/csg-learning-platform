@@ -5,7 +5,7 @@ import { api } from '../../lib/api'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { validOfferingSlug } from '../../lib/courseIntent'
 import { CommunityStandardsGate } from '../auth/CommunityStandardsGate'
-import { PurchaseTermsPanel, type PurchaseTermsAcceptanceInput } from './PurchaseTermsAcceptance'
+import { classifyCourseCheckoutResponse, PurchaseTermsPanel, type PurchaseTermsAcceptanceInput } from './PurchaseTermsAcceptance'
 import { Button, LinkButton } from '../ui/Button'
 
 type Status = NonNullable<Awaited<ReturnType<typeof api.getCourseCheckoutStatus>>['data']>
@@ -13,6 +13,7 @@ type Status = NonNullable<Awaited<ReturnType<typeof api.getCourseCheckoutStatus>
 interface CourseCheckoutStatusProps {
   purchaseId: string
   canceled?: boolean
+  notice?: string | null
   slug?: string
   offeringId?: number | null
   onRequireCommunityStandards?: (cohortId: number, version: string, resumeAfterAccept?: boolean) => void
@@ -21,6 +22,7 @@ interface CourseCheckoutStatusProps {
 export function CourseCheckoutStatus({
   purchaseId,
   canceled = false,
+  notice = null,
   slug,
   offeringId = null,
   onRequireCommunityStandards,
@@ -31,9 +33,14 @@ export function CourseCheckoutStatus({
   const [attempt, setAttempt] = useState(0)
   const [resuming, setResuming] = useState(false)
   const [resumeError, setResumeError] = useState('')
+  const [alreadyOpenNotice, setAlreadyOpenNotice] = useState<string | null>(null)
   const [communityGateVersion, setCommunityGateVersion] = useState<string | null>(null)
   const [communityResumeAfterAccept, setCommunityResumeAfterAccept] = useState(true)
   const [requiredTerms, setRequiredTerms] = useState<{ version: string; text: string } | null>(null)
+
+  useEffect(() => {
+    setAlreadyOpenNotice(null)
+  }, [purchaseId])
   useEffect(() => {
     if (!isSignedIn || !purchaseId) return
     let active = true
@@ -51,7 +58,10 @@ export function CourseCheckoutStatus({
           setResult(response.data)
           if (canceled || response.data.status !== 'pending') {
             clearTimeout(timeout)
-            if (response.data.status === 'fulfilled') void syncSession()
+            if (response.data.status === 'fulfilled') {
+              setAlreadyOpenNotice(null)
+              void syncSession()
+            }
             return
           }
         }
@@ -76,29 +86,37 @@ export function CourseCheckoutStatus({
       const response = acceptance
         ? await api.startCourseCheckout(cohortId, acceptance)
         : await api.startCourseCheckout(cohortId)
-      if (response.data?.url) {
-        window.location.assign(response.data.url)
+      const outcome = classifyCourseCheckoutResponse(response, {
+        communityPolicyVersion: user?.community_policy?.version,
+        defaultTermsMessage: 'Review and accept the current course terms before continuing.',
+        defaultErrorMessage: 'We couldn’t reopen checkout yet. Contact support before trying another payment.',
+      })
+      if (outcome.kind === 'redirect') {
+        window.location.assign(outcome.url)
         return
       }
-      if (response.errorCode === 'community_terms_required') {
-        const version = user?.community_policy?.version || '2026-08-17'
+      if (outcome.kind === 'community_terms') {
         const resumeDirect = !acceptance && !activeTerms
         if (onRequireCommunityStandards) {
-          onRequireCommunityStandards(cohortId, version, resumeDirect)
+          onRequireCommunityStandards(cohortId, outcome.version, resumeDirect)
         } else {
           setCommunityResumeAfterAccept(resumeDirect)
-          setCommunityGateVersion(version)
+          setCommunityGateVersion(outcome.version)
         }
         return
       }
-      if (response.errorCode === 'purchase_terms_required') {
-        if (response.errorPurchaseTerms) {
-          setRequiredTerms(response.errorPurchaseTerms)
-        }
-        setResumeError(response.error || 'Review and accept the current course terms before continuing.')
+      if (outcome.kind === 'purchase_terms') {
+        if (outcome.terms) setRequiredTerms(outcome.terms)
+        setResumeError(outcome.message)
         return
       }
-      setResumeError(response.error || 'We couldn’t reopen checkout yet. Contact support before trying another payment.')
+      if (outcome.kind === 'already_open') {
+        setRequiredTerms(null)
+        setAlreadyOpenNotice(outcome.message)
+        setAttempt((value) => value + 1)
+        return
+      }
+      setResumeError(outcome.message)
     } catch { setResumeError('We couldn’t reopen checkout yet. Contact support before trying another payment.') }
     finally { setResuming(false) }
   }
@@ -184,16 +202,24 @@ export function CourseCheckoutStatus({
               ? 'Your payment may still be finishing. Try again in a moment or contact support before making another payment.'
               : 'Please wait for confirmation before making another payment.'
 
+  const openCheckoutMessage = alreadyOpenNotice || notice || null
+
   return <section className="mt-8 rounded-2xl border border-line bg-surface-raised p-6" aria-live="polite">
     <h2 className="text-xl font-bold">{heading}</h2>
     {fulfilled ? <LinkButton className="mt-4" to={`/dashboard?cohort_id=${result.cohort.id}`}>Open {result.cohort.name || 'Self-paced course'}</LinkButton>
       : <>
+        {openCheckoutMessage && (
+          <p className="mt-2 rounded-xl border border-brand-line bg-brand-cream px-4 py-3 text-sm font-medium text-ink">
+            {openCheckoutMessage}
+          </p>
+        )}
         <p className="mt-2 text-sm text-ink-secondary">{description}</p>
         {purchaseId && <p className="mt-2 text-xs text-ink-muted">Reference #{purchaseId}</p>}
         {isSignedIn && result && (canContinue || (starting && result.can_resume)) && activeTerms && !needsCommunityPolicy ? (
           <div className="mt-5 space-y-4 border-t border-line pt-4">
-            <h3 className="text-base font-bold text-ink">Before you continue: course terms</h3>
             <PurchaseTermsPanel
+              heading="Before you continue: course terms"
+              focusOnOpen={Boolean(requiredTerms)}
               termsVersion={activeTerms.version}
               termsText={activeTerms.text}
               submitting={resuming}

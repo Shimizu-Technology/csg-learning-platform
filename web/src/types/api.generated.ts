@@ -21604,7 +21604,7 @@ export interface components {
         CourseCheckoutConflictError: {
             error: string;
             /** @enum {string} */
-            code: "cohort_full" | "price_changed";
+            code: "cohort_full" | "price_changed" | "checkout_already_open";
         };
         CourseCheckoutStatusCohort: {
             id: number;
@@ -24219,7 +24219,7 @@ export interface operations {
                     "application/json": components["schemas"]["CourseCheckoutCreateResponse"];
                 };
             };
-            /** @description Cohort seat cap reached or price changed while checkout started */
+            /** @description Cohort seat cap reached, price changed while checkout started, or an accepted checkout is already open under earlier terms */
             409: {
                 headers: {
                     [name: string]: unknown;

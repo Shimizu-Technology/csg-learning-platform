@@ -823,7 +823,8 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
   test "signed in canceled checkout continues the same open session without a new attempt" do
     purchase = purchase_record
     purchase.update!(checkout_url: "https://checkout.stripe.test/open", checkout_expires_at: 1.hour.from_now,
-      checkout_attempt: { key: "original-attempt" })
+      checkout_attempt: { key: "original-attempt" },
+      purchase_terms_acceptance: PurchaseTermsAcceptance.build(cohort: @cohort, attempt_id: "original-attempt"))
     before = purchase.attributes
     with_checkout_client do |sessions, requests|
       sessions.define_singleton_method(:retrieve) do |id|
@@ -1017,7 +1018,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
 
   def purchase_record
     CoursePurchase.create!(user: @student, cohort: @cohort, stripe_price_id: @cohort.stripe_price_id, price_cents: 14_900, stripe_session_id: "cs_test",
-      purchase_terms_acceptance: PurchaseTermsAcceptance.build(cohort: @cohort))
+      purchase_terms_acceptance: PurchaseTermsAcceptance.build(cohort: @cohort, attempt_id: "cs_test"))
   end
 
   def terms_acceptance_args

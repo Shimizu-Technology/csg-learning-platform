@@ -404,13 +404,19 @@ class Cohort < ApplicationRecord
     (has_attribute?(:purchase_terms_version) && purchase_terms_version.presence) || PurchaseTermsAcceptance.version_for(normalized)
   end
 
-  def public_purchase_terms
-    return nil unless purchase_terms_required? && purchase_terms_present?
+  def current_purchase_terms
+    return nil unless purchase_terms_present?
 
     {
       version: effective_purchase_terms_version,
       text: PurchaseTermsAcceptance.normalize_text(purchase_terms_text)
     }
+  end
+
+  def public_purchase_terms
+    return nil unless purchase_terms_required?
+
+    current_purchase_terms
   end
 
   def purchase_ready?(at: Time.current, require_verified_price: true, require_purchase_terms: true)

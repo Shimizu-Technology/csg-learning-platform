@@ -5,14 +5,14 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CourseCatalog } from './CourseCatalog'
 
-const state = vi.hoisted(() => ({ auth: { isSignedIn: false, user: null as unknown, enrollments: [], syncSession: vi.fn() }, acceptCommunityPolicy: vi.fn(), getCourseOffering: vi.fn(), getCourseOfferings: vi.fn(), getPendingCoursePurchases: vi.fn(), getCourseCheckoutStatus: vi.fn(), startCourseCheckout: vi.fn() }))
+const state = vi.hoisted(() => ({ auth: { isSignedIn: false, isLoading: false, user: null as unknown, enrollments: [], sessionError: null as string | null, syncSession: vi.fn() }, acceptCommunityPolicy: vi.fn(), getCourseOffering: vi.fn(), getCourseOfferings: vi.fn(), getPendingCoursePurchases: vi.fn(), getCourseCheckoutStatus: vi.fn(), startCourseCheckout: vi.fn() }))
 vi.mock('../contexts/AuthContext', () => ({ useAuthContext: () => state.auth }))
 vi.mock('../lib/api', () => ({ api: state }))
 let root: Root, container: HTMLDivElement
 const offering = { id: 13, name: 'Python', slug: 'course-python', lesson_count: 1, syllabus: [{ title: 'Section', lessons: ['Public lesson'] }], curriculum_name: 'Foundations', checkout_available: true, price_cents: 14900, access_months: 12, instructor_message_weeks: 6, instructor_response_target: '2 Guam business days' }
 beforeEach(() => {
   vi.clearAllMocks()
-  state.auth.isSignedIn = false; state.auth.user = null
+  state.auth.isSignedIn = false; state.auth.isLoading = false; state.auth.user = null; state.auth.sessionError = null
   state.getCourseOfferings.mockResolvedValue({ data: { offerings: [offering, { ...offering, id: 14, name: 'Ruby' }] } })
   state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [] } })
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
@@ -196,7 +196,14 @@ it('walks a buyer through Community Guidelines then unticked purchase terms and 
   const continueBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes('Continue to secure checkout'))!
   expect(continueBtn.disabled).toBe(true)
 
-  // Checking only one box keeps Continue disabled.
+  // Checking only the 18+ box keeps Continue disabled.
+  await act(async () => checkboxes[1].click())
+  expect(checkboxes[0].checked).toBe(false)
+  expect(checkboxes[1].checked).toBe(true)
+  expect(continueBtn.disabled).toBe(true)
+  await act(async () => checkboxes[1].click())
+
+  // Checking only the terms box keeps Continue disabled.
   await act(async () => checkboxes[0].click())
   expect(continueBtn.disabled).toBe(true)
   await act(async () => checkboxes[1].click())
@@ -217,4 +224,155 @@ it('walks a buyer through Community Guidelines then unticked purchase terms and 
   await act(async () => refreshedBoxes[1].click())
   await act(async () => continueBtn.click())
   expect(state.startCourseCheckout).toHaveBeenLastCalledWith(13, { purchaseTermsVersion: 'pt-version2', confirmedAdult: true })
+})
+
+it('shows the load error screen when session loading fails on ?checkout=terms, retries via syncSession, and supports Back to course', async () => {
+  const selfPacedOffering = {
+    ...offering,
+    purchase_terms_required: true,
+    purchase_terms_version: 'pt-version1',
+    purchase_terms_text: 'Placeholder terms v1.',
+  }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [selfPacedOffering] } })
+  state.auth.isSignedIn = true
+  state.auth.isLoading = true
+  state.auth.user = null
+  state.auth.sessionError = null
+
+  // While session is loading, shows loading message.
+  await render('/courses?offering_id=13&checkout=terms')
+  expect(container.textContent).toContain('Loading course terms…')
+
+  // Session finishes without a user -> error layout with Try again and Back to course.
+  state.auth.isLoading = false
+  state.auth.sessionError = 'Could not connect to your CSG account.'
+  await render('/courses?offering_id=13&checkout=terms')
+  expect(container.textContent).not.toContain('Loading course terms…')
+  expect(container.textContent).toContain("We couldn't load course terms")
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Could not connect to your CSG account.')
+
+  // Retry succeeds via syncSession() -> terms appear.
+  state.auth.syncSession.mockImplementation(async () => {
+    state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+    state.auth.sessionError = null
+    return true
+  })
+  const tryAgainBtn = [...container.querySelectorAll('button')].find(el => el.textContent === 'Try again')!
+  await act(async () => tryAgainBtn.click())
+  expect(state.auth.syncSession).toHaveBeenCalledOnce()
+  await render('/courses?offering_id=13&checkout=terms')
+  expect(container.textContent).toContain('Review course terms')
+  expect(container.textContent).toContain('Placeholder terms v1.')
+
+  // Back to course exits the terms step when session failed.
+  state.auth.user = null
+  state.auth.isLoading = false
+  state.auth.sessionError = 'Temporary outage.'
+  await render('/courses?offering_id=13&checkout=terms')
+  const backBtn = [...container.querySelectorAll('button')].find(el => el.textContent === 'Back to course')!
+  await act(async () => backBtn.click())
+  expect(container.textContent).not.toContain("We couldn't load course terms")
+  expect(container.textContent).toContain('Python')
+})
+
+it('leaves the terms step on 409 checkout_already_open, reloads pending purchases, and lets the normal resume button continue without acceptance', async () => {
+  const selfPacedOffering = {
+    ...offering,
+    purchase_terms_required: true,
+    purchase_terms_version: 'pt-version2',
+    purchase_terms_text: 'Placeholder terms v2.',
+  }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [selfPacedOffering] } })
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.getPendingCoursePurchases
+    .mockResolvedValueOnce({ data: { purchases: [] } })
+    .mockResolvedValueOnce({ data: { purchases: [{ id: 20, cohort_id: 13 }] } })
+  state.getCourseCheckoutStatus.mockResolvedValue({
+    data: { status: 'pending', can_continue: true, can_resume: false, purchase_id: 20, cohort: { id: 13, name: 'Python', slug: 'course-python', unlisted: false }, enrollment_id: null },
+  })
+  state.startCourseCheckout
+    .mockResolvedValueOnce({
+      data: null,
+      status: 409,
+      errorCode: 'checkout_already_open',
+      error: 'You already have a checkout open. It uses the terms you agreed to when you started it.',
+    })
+    .mockResolvedValueOnce({ data: null, error: 'Stubbed redirect check' })
+
+  await render('/courses?offering_id=13&checkout=terms')
+  const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  await act(async () => checkboxes[0].click())
+  await act(async () => checkboxes[1].click())
+  const continueBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes('Continue to secure checkout'))!
+  await act(async () => continueBtn.click())
+
+  expect(container.textContent).not.toContain('Review course terms')
+  expect(state.getPendingCoursePurchases).toHaveBeenCalledTimes(2)
+  expect(container.textContent).toContain('You already have a checkout open. It uses the terms you agreed to when you started it.')
+  const resumeBtn = [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!
+  expect(resumeBtn).toBeDefined()
+  await act(async () => resumeBtn.click())
+  expect(state.startCourseCheckout).toHaveBeenLastCalledWith(13)
+})
+
+it('preserves checkout=terms on catalog auth links only when a valid offering is selected', async () => {
+  await render('/courses?offering_id=13&checkout=terms')
+  expect(container.querySelector('header a[href="/sign-in?offering_id=13&checkout=terms"]')).not.toBeNull()
+  expect(container.querySelector('main a[href="/sign-up?offering_id=13&offering_slug=course-python&checkout=terms"]')).not.toBeNull()
+  expect(container.querySelector('main a[href="/sign-in?offering_id=13&offering_slug=course-python&checkout=terms"]')).not.toBeNull()
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await render('/courses?checkout=terms')
+  expect(container.querySelector('header a[href="/sign-in"]')).not.toBeNull()
+  expect(container.querySelector('main a[href*="checkout=terms"]')).toBeNull()
+})
+
+it('focuses and scrolls the terms heading on open and version change without stealing focus on unrelated errors', async () => {
+  const scrollIntoView = vi.fn()
+  Element.prototype.scrollIntoView = scrollIntoView
+  const selfPacedOffering = {
+    ...offering,
+    purchase_terms_required: true,
+    purchase_terms_version: 'pt-v1',
+    purchase_terms_text: 'Terms v1.',
+  }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [selfPacedOffering] } })
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.startCourseCheckout
+    .mockResolvedValueOnce({ data: null, error: 'Network hiccup' })
+    .mockResolvedValueOnce({
+      data: null,
+      error: 'The course terms changed.',
+      errorCode: 'purchase_terms_required',
+      errorPurchaseTerms: { version: 'pt-v2', text: 'Terms v2.' },
+    })
+
+  await render('/courses?offering_id=13&checkout=terms')
+  const heading = container.querySelector<HTMLHeadingElement>('#purchase-terms-title')!
+  expect(heading.tabIndex).toBe(-1)
+  expect(document.activeElement).toBe(heading)
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'auto' })
+
+  const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  await act(async () => checkboxes[0].click())
+  await act(async () => checkboxes[1].click())
+  const continueBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes('Continue to secure checkout'))!
+  await act(async () => continueBtn.focus())
+  expect(document.activeElement).toBe(continueBtn)
+
+  // Unrelated error: does not steal focus or scroll again.
+  await act(async () => continueBtn.click())
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Network hiccup')
+  expect(document.activeElement).toBe(continueBtn)
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+  // Replacement version arrives: moves focus back to heading and scrolls with behavior: auto.
+  await act(async () => continueBtn.click())
+  expect(document.activeElement).toBe(heading)
+  expect(scrollIntoView).toHaveBeenCalledTimes(2)
+  expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'auto' })
 })

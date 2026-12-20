@@ -43,7 +43,7 @@ test('buyer purchase terms flow: tap count, back/reload, resume, expired renewal
   })
   await page.route('https://example.invalid/**', (route) => route.abort())
 
-  await test.step('signed-in buyer without Community Guidelines reaches Stripe in <= 8 taps with back and reload safety', async () => {
+  await test.step('first-try buyer path from catalog reaches Stripe in 7 taps with every action counted', async () => {
     let taps = 0
     await page.goto(`/courses?qa_user=${fixture.buyer_id}`)
     const viewLink = page.getByRole('link', { name: 'View course' }).first()
@@ -81,7 +81,9 @@ test('buyer purchase terms flow: tap count, back/reload, resume, expired renewal
     // Tap 4: Agree and continue -> advances automatically to Purchase Terms with no error.
     taps += 1
     await agreeBtn.click()
-    await expect(page.getByRole('heading', { name: 'Review course terms' })).toBeVisible()
+    const termsHeading = page.getByRole('heading', { name: 'Review course terms' })
+    await expect(termsHeading).toBeVisible()
+    await expect(termsHeading).toBeFocused()
     await expect(page.getByText(/Placeholder terms v1\./)).toBeVisible()
     await expect(page.locator('[role="alert"]')).toHaveCount(0)
     await noOverflow(page)
@@ -100,24 +102,6 @@ test('buyer purchase terms flow: tap count, back/reload, resume, expired renewal
     await touchTarget(checkoutBtn)
     await page.screenshot({ path: join(evidenceDir, `02-purchase-terms-unticked-${tag}.png`), fullPage: true })
 
-    // Reload after ticking one box: stays on Review course terms, never re-asks Community Guidelines, resets ticks.
-    await termsLabel.click()
-    await expect(termsBox).toBeChecked()
-    await expect(checkoutBtn).toBeDisabled()
-    await page.reload()
-    await expect(page.getByRole('heading', { name: 'Review course terms' })).toBeVisible()
-    await expect(termsBox).not.toBeChecked()
-    await expect(adultBox).not.toBeChecked()
-    await expect(checkoutBtn).toBeDisabled()
-
-    // Going Back returns cleanly to the course page; re-entering starts unticked.
-    await page.goBack()
-    await expect(page.getByRole('heading', { level: 1, name: 'Focused Programming Basics' })).toBeVisible()
-    await page.getByRole('button', { name: /Continue to enrollment/i }).click()
-    await expect(page.getByRole('heading', { name: 'Review course terms' })).toBeVisible()
-    await expect(termsBox).not.toBeChecked()
-    await expect(adultBox).not.toBeChecked()
-
     // Taps 5, 6, 7: Tick both boxes and continue to stubbed Stripe.
     taps += 1
     await termsLabel.click()
@@ -132,17 +116,54 @@ test('buyer purchase terms flow: tap count, back/reload, resume, expired renewal
     await page.screenshot({ path: join(evidenceDir, `04-stubbed-stripe-${tag}.png`), fullPage: true })
 
     // 7 taps from catalog -> View course -> Stripe (6 taps starting on course page).
-    expect(taps).toBeLessThanOrEqual(8)
-    console.log(`[QA ${tag}px] Taps from /courses catalog (with Community Guidelines): ${taps} (6 from course page)`)
+    expect(taps).toBe(7)
+    console.log(`[QA ${tag}px] First-try taps from /courses catalog (with Community Guidelines): ${taps} (6 from course page)`)
   })
 
-  await test.step('resuming open accepted session skips re-prompt even after terms update; expired session requires new terms', async () => {
+  await test.step('two-tab conflict shows open-checkout notice instead of redirecting under newer terms', async () => {
     const v2 = runFixture('update_terms_v2') as { cohort_id: number; purchase_id: number; version: string; recorded_version: string }
     expect(v2.recorded_version).toBe(fixture.version)
     expect(v2.version).not.toBe(fixture.version)
 
+    // Simulate a second tab that opened ?checkout=terms before pending purchases included the open V1 attempt.
+    let hidePendingOnce = true
+    const pendingHandler = async (route: import('../../web/node_modules/@playwright/test/index.mjs').Route) => {
+      if (route.request().method() === 'GET' && hidePendingOnce) {
+        hidePendingOnce = false
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ purchases: [] }) })
+        return
+      }
+      await route.continue()
+    }
+    await page.route('**/api/v1/course_checkouts', pendingHandler)
+
+    await page.goto(`/courses/${fixture.slug}?checkout=terms&qa_user=${fixture.buyer_id}`)
+    await expect(page.getByRole('heading', { name: 'Review course terms' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText(/Placeholder terms v2 \(updated\)\./)).toBeVisible()
+
+    await page.locator('label', { hasText: "I've read these terms and the refund rule, and I agree." }).click()
+    await page.locator('label', { hasText: "I'm 18 or older." }).click()
+    await page.getByRole('button', { name: /Continue to secure checkout/i }).click()
+
+    await expect(page.getByText('You already have a checkout open. It uses the terms you agreed to when you started it.')).toBeVisible({ timeout: 15_000 })
+    const continueBtn = page.getByRole('button', { name: 'Continue checkout' })
+    await expect(continueBtn).toBeVisible()
+    await noOverflow(page)
+    await page.screenshot({ path: join(evidenceDir, `08-open-checkout-conflict-${tag}.png`), fullPage: true })
+
+    await continueBtn.click()
+    await expect(page.getByRole('heading', { name: 'Stubbed Stripe Checkout' })).toBeVisible({ timeout: 15_000 })
+    const afterConflictResume = runFixture('inspect_purchase') as { acceptance: { version: string } }
+    expect(afterConflictResume.acceptance.version).toBe(fixture.version)
+    await page.unroute('**/api/v1/course_checkouts', pendingHandler)
+  })
+
+  await test.step('resuming open accepted session skips re-prompt even after terms update; expired session requires new terms', async () => {
+    const v2 = runFixture('inspect_purchase') as { purchase_id: number; acceptance: { version: string } }
+    expect(v2.acceptance.version).toBe(fixture.version)
+
     // Open accepted session resumes without asking for terms again.
-    await page.goto(`/courses/${fixture.slug}?checkout=return&purchase_id=${v2.purchase_id}&offering_id=${v2.cohort_id}&qa_user=${fixture.buyer_id}`)
+    await page.goto(`/courses/${fixture.slug}?checkout=return&purchase_id=${v2.purchase_id}&offering_id=${fixture.cohort_id}&qa_user=${fixture.buyer_id}`)
     const continueBtn = page.getByRole('button', { name: 'Continue checkout' })
     await expect(continueBtn).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('input[type="checkbox"]')).toHaveCount(0)
@@ -155,7 +176,7 @@ test('buyer purchase terms flow: tap count, back/reload, resume, expired renewal
 
     // Expire the session -> status page now requires accepting v2 with two unticked boxes.
     runFixture('expire_purchase')
-    await page.goto(`/courses/${fixture.slug}?checkout=return&purchase_id=${v2.purchase_id}&offering_id=${v2.cohort_id}&qa_user=${fixture.buyer_id}`)
+    await page.goto(`/courses/${fixture.slug}?checkout=return&purchase_id=${v2.purchase_id}&offering_id=${fixture.cohort_id}&qa_user=${fixture.buyer_id}`)
     await expect(page.getByText('Before you continue: course terms')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByText(/Placeholder terms v2 \(updated\)\./)).toBeVisible()
     await noOverflow(page)
@@ -172,24 +193,58 @@ test('buyer purchase terms flow: tap count, back/reload, resume, expired renewal
     await expect(page.getByRole('heading', { name: 'Stubbed Stripe Checkout' })).toBeVisible({ timeout: 15_000 })
 
     const afterRenewal = runFixture('inspect_purchase') as { acceptance: { version: string; confirmed_adult: boolean; accepted_at: string } }
-    expect(afterRenewal.acceptance.version).toBe(v2.version)
+    expect(afterRenewal.acceptance.version).not.toBe(fixture.version)
     expect(afterRenewal.acceptance.confirmed_adult).toBe(true)
     expect(afterRenewal.acceptance.accepted_at).toBeTruthy()
   })
 
-  await test.step('loading and error states offer a way forward', async () => {
+  await test.step('reload and Back recovery preserve the terms step with unticked checkboxes', async () => {
     runFixture('reset')
-    // Simulate a server failure (non-retryable 502/400 or persistent 503 until user clicks Try again)
-    // and also capture the loading state cleanly.
+    await page.goto(`/courses/${fixture.slug}?qa_user=${fixture.buyer_id}`)
+    await page.getByRole('button', { name: /Continue to enrollment/i }).click()
+    await expect(page.getByRole('heading', { name: /Before class: our community guidelines/i })).toBeVisible({ timeout: 15_000 })
+    await page.locator('label', { hasText: /I agree to the terms and community guidelines/i }).click()
+    await page.getByRole('button', { name: 'Agree and continue' }).click()
+    await expect(page.getByRole('heading', { name: 'Review course terms' })).toBeVisible({ timeout: 15_000 })
+
+    const termsLabel = page.locator('label', { hasText: "I've read these terms and the refund rule, and I agree." })
+    const adultLabel = page.locator('label', { hasText: "I'm 18 or older." })
+    const termsBox = termsLabel.locator('input[type="checkbox"]')
+    const adultBox = adultLabel.locator('input[type="checkbox"]')
+    const checkoutBtn = page.getByRole('button', { name: /Continue to secure checkout/i })
+
+    // Reload after ticking one box: stays on Review course terms, never re-asks Community Guidelines, resets ticks.
+    await termsLabel.click()
+    await expect(termsBox).toBeChecked()
+    await expect(checkoutBtn).toBeDisabled()
+    await page.reload()
+    await expect(page.getByRole('heading', { name: 'Review course terms' })).toBeVisible({ timeout: 15_000 })
+    await expect(termsBox).not.toBeChecked()
+    await expect(adultBox).not.toBeChecked()
+    await expect(checkoutBtn).toBeDisabled()
+
+    // Going Back returns cleanly to the course page; re-entering starts unticked.
+    await page.goBack()
+    await expect(page.getByRole('heading', { level: 1, name: 'Focused Programming Basics' })).toBeVisible()
+    await page.getByRole('button', { name: /Continue to enrollment/i }).click()
+    await expect(page.getByRole('heading', { name: 'Review course terms' })).toBeVisible()
+    await expect(termsBox).not.toBeChecked()
+    await expect(adultBox).not.toBeChecked()
+  })
+
+  await test.step('loading, offering failure, and failed session load offer a way forward', async () => {
+    runFixture('reset')
+    // Offering load failure + loading state.
     let failOffering = true
-    await page.route(`**/api/v1/course_offerings/${fixture.slug}`, async (route) => {
+    const offeringHandler = async (route: import('../../web/node_modules/@playwright/test/index.mjs').Route) => {
       if (failOffering) {
         await new Promise((resolve) => setTimeout(resolve, 250))
         await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Temporarily unavailable' }) })
         return
       }
       await route.continue()
-    })
+    }
+    await page.route(`**/api/v1/course_offerings/${fixture.slug}`, offeringHandler)
     const gotoPromise = page.goto(`/courses/${fixture.slug}?checkout=terms&qa_user=${fixture.buyer_id}`)
     await expect(page.getByText('Loading course terms…')).toBeVisible({ timeout: 5_000 })
     await gotoPromise
@@ -199,6 +254,29 @@ test('buyer purchase terms flow: tap count, back/reload, resume, expired renewal
     failOffering = false
     await page.getByRole('button', { name: 'Try again' }).click()
     await expect(page.getByRole('heading', { name: /Before class: our community guidelines/i })).toBeVisible({ timeout: 15_000 })
+    await page.unroute(`**/api/v1/course_offerings/${fixture.slug}`, offeringHandler)
+
+    // Session load failure on ?checkout=terms does not hang on loading; Try again recovers via syncSession().
+    let failSession = true
+    const sessionHandler = async (route: import('../../web/node_modules/@playwright/test/index.mjs').Route) => {
+      if (failSession) {
+        await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Could not connect to your CSG account. Check your connection and try again.' }) })
+        return
+      }
+      await route.continue()
+    }
+    await page.route('**/api/v1/sessions', sessionHandler)
+    await page.goto(`/courses/${fixture.slug}?checkout=terms&qa_user=${fixture.buyer_id}`)
+    await expect(page.getByRole('heading', { name: /couldn't load course terms/i })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText('Loading course terms…')).toHaveCount(0)
+    await expect(page.getByRole('alert')).toContainText('Could not connect to your CSG account')
+    await noOverflow(page)
+    await page.screenshot({ path: join(evidenceDir, `09-session-failed-${tag}.png`), fullPage: true })
+
+    failSession = false
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.getByRole('heading', { name: /Before class: our community guidelines/i })).toBeVisible({ timeout: 15_000 })
+    await page.unroute('**/api/v1/sessions', sessionHandler)
   })
 
   await test.step('staff course offering settings shows purchase terms editor and readiness', async () => {

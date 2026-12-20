@@ -39,10 +39,12 @@ module Api
         default_name = purchase.cohort.guided? ? "Small-class course" : "Self-paced course"
         can_resume = purchase.checkout_resumable?
         can_continue = purchase.status == "expired" || (purchase.status == "pending" && purchase.stripe_session_id.present?)
-        needs_terms = purchase.cohort.purchase_terms_required? &&
-          (can_continue || can_resume) &&
-          (purchase.status == "expired" || !purchase.purchase_terms_accepted?)
-        terms = needs_terms ? purchase.cohort.public_purchase_terms : nil
+        needs_terms = if purchase.status == "expired"
+          purchase.cohort.purchase_terms_required? && can_continue
+        else
+          purchase.purchase_terms_required? && (can_continue || can_resume) && !purchase.purchase_terms_accepted?
+        end
+        terms = needs_terms ? purchase.cohort.current_purchase_terms : nil
         payload = {
           status: state,
           can_resume: can_resume,
@@ -87,9 +89,11 @@ module Api
         render json: { error: error.message, code: "cohort_full" }, status: :conflict
       rescue CourseCheckout::PriceChanged => error
         render json: { error: error.message, code: "price_changed" }, status: :conflict
+      rescue CourseCheckout::CheckoutAlreadyOpen => error
+        render json: { error: error.message, code: "checkout_already_open" }, status: :conflict
       rescue CourseCheckout::PurchaseTermsRequired => error
         payload = { error: error.message, code: "purchase_terms_required" }
-        terms = cohort&.public_purchase_terms
+        terms = cohort&.current_purchase_terms
         payload[:purchase_terms] = terms if terms
         render json: payload, status: :unprocessable_entity
       rescue CourseCheckout::Unavailable => error

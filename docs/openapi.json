@@ -9818,7 +9818,7 @@
             }
           },
           "409": {
-            "description": "Cohort seat cap reached or price changed while checkout started",
+            "description": "Cohort seat cap reached, price changed while checkout started, or an accepted checkout is already open under earlier terms",
             "content": {
               "application/json": {
                 "schema": {
@@ -47726,7 +47726,8 @@
             "type": "string",
             "enum": [
               "cohort_full",
-              "price_changed"
+              "price_changed",
+              "checkout_already_open"
             ]
           }
         }

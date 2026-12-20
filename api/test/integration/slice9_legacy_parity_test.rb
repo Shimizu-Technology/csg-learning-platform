@@ -45,7 +45,7 @@ class Slice9LegacyParityTest < ActionDispatch::IntegrationTest
       stamp_verified_offering_price(cohort)
       pending = buyer.course_purchases.create!(cohort: cohort, stripe_price_id: cohort.stripe_price_id,
         price_cents: 14_900, stripe_session_id: "cs_test_parity",
-        purchase_terms_acceptance: PurchaseTermsAcceptance.build(cohort: cohort))
+        purchase_terms_acceptance: PurchaseTermsAcceptance.build(cohort: cohort, attempt_id: "cs_test_parity"))
       receipt = learner.course_purchases.create!(cohort: cohort, stripe_price_id: cohort.stripe_price_id,
         status: "paid", price_cents: 14_900, stripe_payment_intent_id: "pi_test_parity")
       enrollment = learner.enrollments.create!(cohort: cohort, status: :active, completed_at: Time.current)

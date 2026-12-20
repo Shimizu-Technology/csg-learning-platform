@@ -116,10 +116,23 @@ class CoursePurchase < ApplicationRecord
     ActiveModel::Type::Boolean.new.cast(terms_snapshot&.[]("fulfilled_after_access_end")) == true
   end
 
+  def purchase_terms_required?
+    terms = sold_terms
+    terms[:course_delivery] == "self_paced" && terms[:cohort_type] != "alumni" && cohort&.csg_offering? == true
+  end
+
+  def checkout_attempt_identifier
+    attempt_key = checkout_attempt.is_a?(Hash) ? (checkout_attempt["key"] || checkout_attempt[:key]) : nil
+    attempt_key.is_a?(String) && attempt_key.present? ? attempt_key : stripe_session_id.presence
+  end
+
   def purchase_terms_accepted?
     return false unless has_attribute?(:purchase_terms_acceptance)
 
-    PurchaseTermsAcceptance.recorded?(purchase_terms_acceptance)
+    attempt_id = checkout_attempt_identifier
+    return false unless attempt_id
+
+    PurchaseTermsAcceptance.recorded?(purchase_terms_acceptance, attempt_id: attempt_id)
   end
 
   # A request with no returned session is uncertain, never proof of non-payment.
@@ -156,7 +169,8 @@ class CoursePurchase < ApplicationRecord
   validates :user_id,
     uniqueness: { scope: :cohort_id, conditions: -> { where(status: OPEN_ATTEMPT_STATUSES) } },
     if: -> { OPEN_ATTEMPT_STATUSES.include?(status) }
-  validate :purchase_terms_acceptance_is_valid, if: -> { has_attribute?(:purchase_terms_acceptance) && purchase_terms_acceptance.present? }
+  validate :purchase_terms_acceptance_is_valid,
+    if: -> { has_attribute?(:purchase_terms_acceptance) && will_save_change_to_purchase_terms_acceptance? && purchase_terms_acceptance.present? }
 
   private
 

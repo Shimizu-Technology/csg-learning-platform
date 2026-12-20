@@ -11,7 +11,7 @@ import { Button, LinkButton } from '../components/ui/Button'
 import { api } from '../lib/api'
 import { useAuthContext } from '../contexts/AuthContext'
 import { CourseCheckoutStatus } from '../components/courses/CourseCheckoutStatus'
-import { PurchaseTermsGate, type PurchaseTermsAcceptanceInput } from '../components/courses/PurchaseTermsAcceptance'
+import { classifyCourseCheckoutResponse, PurchaseTermsGate, type PurchaseTermsAcceptanceInput } from '../components/courses/PurchaseTermsAcceptance'
 import { CommunityStandardsGate } from '../components/auth/CommunityStandardsGate'
 import { courseAuthPath, offeringIdFrom, validOfferingSlug } from '../lib/courseIntent'
 import { SCHOOL_COURSES_URL } from '../lib/brand'
@@ -26,7 +26,7 @@ function CourseUnavailable() {
 }
 
 export function CourseCatalog() {
-  const { isSignedIn, user, enrollments, syncSession, signOut } = useAuthContext()
+  const { isSignedIn, isLoading: authLoading, user, enrollments, sessionError, syncSession, signOut } = useAuthContext()
   const location = useLocation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -38,6 +38,8 @@ export function CourseCatalog() {
   const [pendingCommunityCheckout, setPendingCommunityCheckout] = useState<{ cohortId: number; version: string; resumeAfterAccept?: boolean } | null>(null)
   const [refreshedTerms, setRefreshedTerms] = useState<{ cohortId: number; version: string; text: string } | null>(null)
   const [termsError, setTermsError] = useState<string | null>(null)
+  const [retryingSession, setRetryingSession] = useState(false)
+  const [openCheckoutNotice, setOpenCheckoutNotice] = useState<{ cohortId: number; message: string } | null>(null)
   const [notFound, setNotFound] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [pending, setPending] = useState<Array<{ id: number; cohort_id: number }> | null>(null)
@@ -105,6 +107,10 @@ export function CourseCatalog() {
   }, [isUnlistedOffering])
 
   useEffect(() => {
+    setOpenCheckoutNotice(null)
+  }, [slug, selectedId])
+
+  useEffect(() => {
     if (!isTermsStep) {
       setTermsError(null)
       setRefreshedTerms(null)
@@ -142,27 +148,28 @@ export function CourseCatalog() {
       const result = acceptance
         ? await api.startCourseCheckout(cohortId, acceptance)
         : await api.startCourseCheckout(cohortId)
-      if (result.data?.url) {
-        window.location.assign(result.data.url)
+      const outcome = classifyCourseCheckoutResponse(result, {
+        communityPolicyVersion: user?.community_policy?.version,
+        defaultTermsMessage: 'The course terms changed. Review the updated terms and confirm both boxes to continue.',
+        defaultErrorMessage: 'Checkout could not start. Please try again.',
+      })
+      if (outcome.kind === 'redirect') {
+        window.location.assign(outcome.url)
         return
       }
-      if (result.errorCode === 'community_terms_required') {
+      if (outcome.kind === 'community_terms') {
         setPendingCommunityCheckout({
           cohortId,
-          version: user?.community_policy?.version || '2026-08-17',
+          version: outcome.version,
           resumeAfterAccept: !acceptance,
         })
         return
       }
-      if (result.errorCode === 'purchase_terms_required') {
-        if (result.errorPurchaseTerms) {
-          setRefreshedTerms({
-            cohortId,
-            version: result.errorPurchaseTerms.version,
-            text: result.errorPurchaseTerms.text,
-          })
+      if (outcome.kind === 'purchase_terms') {
+        if (outcome.terms) {
+          setRefreshedTerms({ cohortId, version: outcome.terms.version, text: outcome.terms.text })
         }
-        setTermsError(result.error || 'The course terms changed. Review the updated terms and confirm both boxes to continue.')
+        setTermsError(outcome.message)
         if (!isTermsStep) {
           const next = new URLSearchParams(searchParams)
           next.set('checkout', 'terms')
@@ -171,10 +178,16 @@ export function CourseCatalog() {
         }
         return
       }
-      const message = result.error || 'Checkout could not start. Please try again.'
-      if (isTermsStep) setTermsError(message)
-      else setError(message)
-      if (result.status === 409) setReloadKey((key) => key + 1)
+      if (outcome.kind === 'already_open') {
+        setOpenCheckoutNotice({ cohortId, message: outcome.message })
+        setPending(null)
+        setPurchaseReloadKey((key) => key + 1)
+        if (isTermsStep) exitTermsStep()
+        return
+      }
+      if (isTermsStep) setTermsError(outcome.message)
+      else setError(outcome.message)
+      if (outcome.status === 409) setReloadKey((key) => key + 1)
     } finally {
       setCheckingOut(null)
     }
@@ -213,7 +226,8 @@ export function CourseCatalog() {
   }
 
   if (isTermsStep && isSignedIn) {
-    const waitingForSession = !user
+    const waitingForSession = Boolean((authLoading || retryingSession) && !user)
+    const sessionLoadFailed = Boolean(!authLoading && !retryingSession && !user)
     const waitingForPurchases = Boolean(user && !user.is_staff && pending === null && !purchaseError)
     if (loading || waitingForSession || waitingForPurchases) {
       return (
@@ -230,7 +244,12 @@ export function CourseCatalog() {
     }
 
     const targetTermsOffering = (slug ? offerings[0] : offerings.find((entry) => entry.id === selectedId)) ?? null
-    if (purchaseError || (!targetTermsOffering && error && !notFound)) {
+    if (sessionLoadFailed || purchaseError || (!targetTermsOffering && error && !notFound)) {
+      const loadErrorMessage = sessionLoadFailed
+        ? (sessionError || 'We couldn’t verify your account right now. Try again before starting checkout.')
+        : purchaseError
+          ? 'We couldn’t check your purchases right now. Try again before starting checkout.'
+          : error
       return (
         <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
           <PublicHeader />
@@ -238,10 +257,22 @@ export function CourseCatalog() {
             <section className="w-full max-w-2xl rounded-2xl border border-brand-line bg-surface-raised p-6 shadow-raised">
               <h1 className="font-display text-2xl font-medium">We couldn&apos;t load course terms</h1>
               <p role="alert" className="mt-3 text-sm leading-6 text-ink-secondary">
-                {purchaseError ? 'We couldn’t check your purchases right now. Try again before starting checkout.' : error}
+                {loadErrorMessage}
               </p>
               <div className="mt-5 flex flex-wrap gap-3">
-                <Button shape="brand" onClick={() => { setReloadKey((k) => k + 1); setPurchaseReloadKey((k) => k + 1) }}>Try again</Button>
+                <Button
+                  shape="brand"
+                  onClick={() => {
+                    if (sessionLoadFailed) {
+                      setRetryingSession(true)
+                      void Promise.resolve(syncSession()).finally(() => setRetryingSession(false))
+                    }
+                    if (!targetTermsOffering && error) setReloadKey((k) => k + 1)
+                    if (purchaseError) setPurchaseReloadKey((k) => k + 1)
+                  }}
+                >
+                  Try again
+                </Button>
                 <Button variant="secondary" shape="brand" onClick={exitTermsStep}>Back to course</Button>
               </div>
             </section>
@@ -380,6 +411,9 @@ export function CourseCatalog() {
             const offeringSlug = validOfferingSlug(offering.slug)
             const offeringAuthParams = new URLSearchParams({ offering_id: String(offering.id) })
             if (offeringSlug) offeringAuthParams.set('offering_slug', offeringSlug)
+            if (isTermsStep && (Boolean(slug) || selectedId === offering.id)) {
+              offeringAuthParams.set('checkout', 'terms')
+            }
             const signUpPath = `/sign-up?${offeringAuthParams}`
             const cardSignInPath = `/sign-in?${offeringAuthParams}`
             const returnCoursePath = offeringSlug ? `/courses/${offeringSlug}` : '/courses'
@@ -434,7 +468,16 @@ export function CourseCatalog() {
                 {user?.is_staff ? <p className="text-sm text-ink-secondary">Staff preview — students see the enrollment button here.</p>
                   : enrolled ? <LinkButton to={`/dashboard?cohort_id=${offering.id}`} size="lg" shape="brand">Open course <ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
                   : returning ? null
-                  : pendingPurchase && isCanceled ? <CourseCheckoutStatus purchaseId={String(pendingPurchase.id)} canceled slug={validatedSlug ?? offeringSlug ?? undefined} offeringId={offering.id} onRequireCommunityStandards={requireCommunityStandardsForCheckout} />
+                  : pendingPurchase && (isCanceled || openCheckoutNotice?.cohortId === offering.id) ? (
+                    <CourseCheckoutStatus
+                      purchaseId={String(pendingPurchase.id)}
+                      canceled
+                      notice={openCheckoutNotice?.cohortId === offering.id ? openCheckoutNotice.message : undefined}
+                      slug={validatedSlug ?? offeringSlug ?? undefined}
+                      offeringId={offering.id}
+                      onRequireCommunityStandards={requireCommunityStandardsForCheckout}
+                    />
+                  )
                   : pendingPurchase ? <LinkButton to={`${returnCoursePath}?checkout=return&purchase_id=${pendingPurchase.id}&offering_id=${offering.id}`} variant="secondary">Check enrollment confirmation</LinkButton>
                   : isSignedIn && (!pending || purchaseError) ? (
                     <div role="status" className="space-y-3 text-sm text-ink-secondary">

@@ -25,32 +25,38 @@ class PurchaseTermsAcceptance
     "#{VERSION_PREFIX}#{digest[0, 16]}"
   end
 
-  def self.build(cohort:, at: Time.current)
+  def self.build(cohort:, attempt_id:, at: Time.current)
     text = normalize_text(cohort.purchase_terms_text)
     version = cohort.purchase_terms_version.presence || version_for(text)
     raise ArgumentError, "Cohort has no purchase terms text" unless text && version
+    raise ArgumentError, "Checkout attempt identifier is required" unless attempt_id.is_a?(String) && attempt_id.present?
 
     {
       "version" => version,
       "text_sha256" => digest_for(text),
       "text" => text,
       "confirmed_adult" => true,
-      "accepted_at" => at.utc.iso8601
+      "accepted_at" => at.utc.iso8601,
+      "attempt_id" => attempt_id
     }
   end
 
-  def self.recorded?(payload)
+  def self.recorded?(payload, attempt_id: nil)
     return false unless payload.is_a?(Hash)
 
     text = payload["text"]
     version = payload["version"]
     digest = payload["text_sha256"]
+    recorded_attempt_id = payload["attempt_id"]
 
-    version.is_a?(String) && version.present? &&
+    return false unless version.is_a?(String) && version.present? &&
       text.is_a?(String) && text.present? &&
       digest.is_a?(String) && digest == Digest::SHA256.hexdigest(text) &&
       payload["confirmed_adult"] == true &&
-      valid_timestamp?(payload["accepted_at"])
+      valid_timestamp?(payload["accepted_at"]) &&
+      recorded_attempt_id.is_a?(String) && recorded_attempt_id.present?
+
+    attempt_id.nil? || recorded_attempt_id == attempt_id
   end
 
   def self.valid_timestamp?(value)
