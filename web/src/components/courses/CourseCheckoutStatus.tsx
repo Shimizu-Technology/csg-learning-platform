@@ -1,6 +1,6 @@
 import { mailtoHref } from '../../lib/mailto'
 import { publicBrand as brand } from '../../lib/brand'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../lib/api'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { validOfferingSlug } from '../../lib/courseIntent'
@@ -37,6 +37,13 @@ export function CourseCheckoutStatus({
   const [communityGateVersion, setCommunityGateVersion] = useState<string | null>(null)
   const [communityResumeAfterAccept, setCommunityResumeAfterAccept] = useState(true)
   const [requiredTerms, setRequiredTerms] = useState<{ version: string; text: string } | null>(null)
+
+  // A resume answer that arrives after the buyer has left must not redirect them.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   useEffect(() => {
     setAlreadyOpenNotice(null)
@@ -86,6 +93,7 @@ export function CourseCheckoutStatus({
       const response = acceptance
         ? await api.startCourseCheckout(cohortId, acceptance)
         : await api.startCourseCheckout(cohortId)
+      if (!mounted.current) return
       const outcome = classifyCourseCheckoutResponse(response, {
         communityPolicyVersion: user?.community_policy?.version,
         defaultTermsMessage: 'Review and accept the current course terms before continuing.',

@@ -223,7 +223,8 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
         post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
         assert_response :unprocessable_entity
         assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
-        assert_empty calls
+        assert_equal [ :session_retrieve ], calls # Stripe says expired, so this is a fresh start.
+        calls.clear
         assert_equal 0, @csg_self_paced.seats_taken
         assert_nil unaccepted_expired.reload.purchase_terms_acceptance
 
@@ -435,7 +436,8 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
       assert_equal v2, response.parsed_body.dig("purchase_terms", "version")
-      assert_empty calls
+      assert_equal [ :session_retrieve ], calls
+      calls.clear
       refute response.body.include?(attempt_a_key)
       refute response.body.include?(attempt_b_key)
 
@@ -489,7 +491,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
       assert_equal v1, response.parsed_body.dig("purchase_terms", "version")
-      assert_empty calls
+      assert_equal [ :session_retrieve ], calls.uniq
     end
 
     # If staff also clears the terms text, status does not crash and checkout stops with a contact-support message.
@@ -510,7 +512,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       assert_nil response.parsed_body["code"]
       assert_includes response.parsed_body.fetch("error"), "contact support"
-      assert_empty calls
+      assert_equal [ :session_retrieve ], calls.uniq
     end
 
     # Restoring the terms text lets the buyer accept and resume the open self-paced session.
@@ -524,6 +526,42 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_equal [ :session_retrieve ], calls
     end
     assert pending_purchase.reload.purchase_terms_accepted?
+  end
+
+  test "expired self-paced checkout does not block a guided purchase after the offering changes" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    headers = auth_headers(@buyer, school_slug: "csg")
+    purchase = @buyer.course_purchases.create!(
+      cohort: @csg_self_paced,
+      status: "pending",
+      stripe_price_id: @csg_self_paced.stripe_price_id,
+      price_cents: @csg_self_paced.public_price_cents,
+      stripe_session_id: "cs_old_self_paced",
+      checkout_url: "https://checkout.stripe.test/old-self-paced",
+      checkout_expires_at: 1.minute.ago
+    )
+    @csg_self_paced.update!(course_delivery: "guided", purchase_terms_text: nil)
+    assert purchase.reload.purchase_terms_required?
+
+    with_stripe_spy(retrieve_status: "expired") do |calls|
+      post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
+      assert_response :ok
+      assert_equal "https://checkout.stripe.test/spy", response.parsed_body.fetch("url")
+      assert_includes calls, :session_create
+    end
+    purchase.reload
+    assert_equal "cs_spy", purchase.stripe_session_id
+    assert_equal "guided", purchase.sold_terms[:course_delivery]
+    assert_nil purchase.purchase_terms_acceptance
+
+    # A paid session is never replaced, whatever the offering has become.
+    purchase.update!(stripe_session_id: "cs_paid", checkout_url: nil)
+    with_stripe_spy(retrieve_status: "complete", retrieve_payment_status: "paid") do |calls|
+      post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
+      assert_response :unprocessable_entity
+      assert_includes response.parsed_body.fetch("error"), "being confirmed"
+      assert_equal [ :session_retrieve ], calls
+    end
   end
 
   test "open purchase sold guided resumes without purchase terms after cohort switches to self-paced" do

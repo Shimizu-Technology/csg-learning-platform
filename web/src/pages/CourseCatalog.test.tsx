@@ -398,3 +398,40 @@ it('ignores a late resume answer for one purchase after the buyer opens another'
   expect(container.textContent).toContain('Reference #21')
   expect(container.textContent).not.toContain('Python course terms')
 })
+
+it('does not send the buyer to an earlier purchase when its resume answer arrives late', async () => {
+  window.location.hash = ''
+  state.auth.isSignedIn = true; state.auth.user = { id: 1 }
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { status: 'pending', can_continue: true, cohort: { id: 13, name: 'Python' } } })
+  let answer: (value: unknown) => void = () => {}
+  state.startCourseCheckout.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/courses?checkout=return&purchase_id=20&offering_id=13']}>
+      <Link to="/courses?checkout=return&purchase_id=21&offering_id=14">Other purchase</Link>
+      <CourseCatalog />
+    </MemoryRouter>,
+  ))
+  await act(async () => [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!.click())
+  await act(async () => [...container.querySelectorAll('a')].find(el => el.textContent === 'Other purchase')!.click())
+  // A hash URL is a redirect jsdom can follow, so the test can see it.
+  await act(async () => answer({ data: { url: '#earlier-checkout' } }))
+  expect(container.textContent).toContain('Reference #21')
+  expect(window.location.hash).toBe('')
+})
+
+it('shows terms the server asks for when the course changed after the page loaded', async () => {
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, purchase_terms_required: false }] } })
+  state.startCourseCheckout
+    .mockResolvedValueOnce({ data: null, errorCode: 'purchase_terms_required', error: 'Review the course terms.', errorPurchaseTerms: { version: 'pt-new', text: 'Placeholder new terms.' } })
+    .mockResolvedValueOnce({ data: null, error: 'Stubbed redirect check' })
+  await render('/courses?offering_id=13')
+  const button = (label: string) => [...container.querySelectorAll('button')].find(el => el.textContent?.includes(label))!
+  await act(async () => button('Continue to secure checkout').click())
+  expect(container.textContent).toContain('Placeholder new terms.')
+
+  for (const box of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
+  await act(async () => button('Continue to secure checkout').click())
+  expect(state.startCourseCheckout).toHaveBeenLastCalledWith(13, { purchaseTermsVersion: 'pt-new', confirmedAdult: true })
+})

@@ -287,6 +287,10 @@ export function CourseCatalog() {
       const pendingPurchase = pending?.find((purchase) => purchase.cohort_id === targetTermsOffering.id)
       const canEnterTerms = !enrolled && !pendingPurchase && targetTermsOffering.checkout_available && !targetTermsOffering.sold_out
 
+      // Terms the server just asked for count even if this page loaded before the course needed them.
+      const requestedTerms = refreshedTerms?.cohortId === targetTermsOffering.id ? refreshedTerms : null
+      const needsTerms = targetTermsOffering.purchase_terms_required || requestedTerms !== null
+
       if (canEnterTerms) {
         if (user.community_policy && !user.community_policy.accepted) {
           return (
@@ -296,7 +300,7 @@ export function CourseCatalog() {
               onSignOut={signOut}
               onAccepted={async () => {
                 const synced = await syncSession()
-                if (synced && !targetTermsOffering.purchase_terms_required) {
+                if (synced && !needsTerms) {
                   await runCheckout(targetTermsOffering.id)
                 }
               }}
@@ -304,13 +308,11 @@ export function CourseCatalog() {
           )
         }
 
-        if (targetTermsOffering.purchase_terms_required) {
-          const activeTerms =
-            refreshedTerms && refreshedTerms.cohortId === targetTermsOffering.id
-              ? refreshedTerms
-              : targetTermsOffering.purchase_terms_version && targetTermsOffering.purchase_terms_text
-                ? { version: targetTermsOffering.purchase_terms_version, text: targetTermsOffering.purchase_terms_text }
-                : null
+        if (needsTerms) {
+          const activeTerms = requestedTerms
+            ?? (targetTermsOffering.purchase_terms_version && targetTermsOffering.purchase_terms_text
+              ? { version: targetTermsOffering.purchase_terms_version, text: targetTermsOffering.purchase_terms_text }
+              : null)
 
           if (activeTerms) {
             return (

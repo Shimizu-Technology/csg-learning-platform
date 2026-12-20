@@ -113,21 +113,12 @@ class CourseCheckout
       raise Unavailable, "This course is already purchased" if purchase.status == "paid"
       raise Unavailable, "This purchase needs staff review" if %w[refunded disputed].include?(purchase.status)
       if purchase.status == "pending" && purchase.stripe_session_id.present?
-        needs_acceptance = purchase.purchase_terms_required? && !purchase.purchase_terms_accepted?
-        if needs_acceptance
-          verify_purchase_terms_acceptance!(
-            cohort: cohort,
-            terms_version: purchase_terms_version,
-            confirmed_adult: adult_confirmed,
-            required: true,
-            missing_terms_message: "Checkout needs a status check; contact support"
-          )
-        end
-
+        # Ask Stripe first. Only a session that is still open keeps the
+        # requirements it was sold under; an expired one starts over below.
         session = client.v1.checkout.sessions.retrieve(purchase.stripe_session_id)
         raise Unavailable, "Your payment is being confirmed" if session.payment_status == "paid"
         if session.status == "open" && session.url.present?
-          if needs_acceptance
+          if purchase.purchase_terms_required? && !purchase.purchase_terms_accepted?
             record_acceptance_for_open_purchase!(purchase: purchase, cohort: cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
           else
             verify_open_attempt_terms_match!(purchase: purchase, terms_version: purchase_terms_version)
