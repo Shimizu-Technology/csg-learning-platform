@@ -136,6 +136,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       assert_not_includes calls, :session_create
     end
+    assert_equal "expired", CoursePurchase.find_by!(user: @buyer, cohort: course).status
   end
 
   test "a purchase keeps the standard review it was sold with" do
