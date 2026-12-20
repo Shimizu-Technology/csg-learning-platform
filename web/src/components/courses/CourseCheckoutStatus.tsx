@@ -36,7 +36,9 @@ export function CourseCheckoutStatus({
   const { isSignedIn, isLoading, user, syncSession, signOut, schoolSlug, schoolSelectionRequired, selectSchool } = useAuthContext()
   const navigate = useNavigate()
   const [result, setResult] = useState<Status | null>(null)
-  const [checkedAt, setCheckedAt] = useState(0)
+  const [checking, setChecking] = useState(false)
+  // Keep what is on screen during a check that cannot lead to a second payment.
+  const keepResult = useRef(false)
   const [stopped, setStopped] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [resuming, setResuming] = useState(false)
@@ -56,6 +58,7 @@ export function CourseCheckoutStatus({
   useEffect(() => {
     setAlreadyOpenNotice(null)
     setResumeError('')
+    keepResult.current = false
   }, [purchaseId])
   useEffect(() => {
     if (isLoading || !isSignedIn || !purchaseId) return
@@ -63,8 +66,12 @@ export function CourseCheckoutStatus({
     let timer: ReturnType<typeof setTimeout>
     const deadline = Date.now() + 60_000
     setStopped(false)
-    setResult(null)
-    setRequiredTerms(null)
+    setChecking(true)
+    if (!keepResult.current) {
+      setResult(null)
+      setRequiredTerms(null)
+    }
+    keepResult.current = false
     const poll = async () => {
       try {
         const response = await api.getCourseCheckoutStatus(purchaseId)
@@ -76,8 +83,8 @@ export function CourseCheckoutStatus({
             if (!active) return
             setAlreadyOpenNotice(null)
           }
-          setCheckedAt(Date.now())
           setResult(response.data)
+          setChecking(false)
           if (canceled || !['pending', 'processing'].includes(response.data.status)) {
             clearTimeout(timeout)
             return
@@ -85,6 +92,7 @@ export function CourseCheckoutStatus({
         }
       } catch { /* Uncertain payments keep the safe confirmation state. */ }
       if (!active) return
+      setChecking(false)
       if (canceled) { clearTimeout(timeout); setStopped(true); return }
       if (Date.now() >= deadline) setStopped(true)
       else timer = setTimeout(() => void poll(), 2000)
@@ -97,10 +105,14 @@ export function CourseCheckoutStatus({
 
   const retryAt = result?.retry_at && Date.parse(result.retry_at)
   useEffect(() => {
-    if (!retryAt || retryAt <= checkedAt) return
-    const timer = setTimeout(() => setAttempt(value => value + 1), retryAt - Date.now())
-    return () => clearTimeout(timer)
-  }, [retryAt, checkedAt])
+    if (!retryAt) return
+    const refresh = () => { keepResult.current = true; setAttempt(value => value + 1) }
+    const wake = () => { if (document.visibilityState === 'visible') refresh() }
+    // The server decides when to retry. Bound the wait in case this clock is wrong.
+    const timer = setTimeout(refresh, Math.min(Math.max(retryAt - Date.now(), 30_000), 35 * 60_000))
+    document.addEventListener('visibilitychange', wake)
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', wake) }
+  }, [retryAt, attempt])
 
   const activeTerms = requiredTerms ?? result?.purchase_terms ?? null
   const policy = checkoutPolicy ?? user?.community_policy
@@ -134,7 +146,13 @@ export function CourseCheckoutStatus({
       }
       if (outcome.kind === 'purchase_terms') {
         if (outcome.terms) setRequiredTerms(outcome.terms)
-        setResumeError(outcome.message)
+        if (activeTerms || !outcome.terms) {
+          setResumeError(outcome.message)
+        } else {
+          // The terms are new to this buyer, so they are the next step, not an error.
+          keepResult.current = true
+          setAttempt(value => value + 1)
+        }
         return
       }
       if (outcome.kind === 'already_open') {
@@ -233,7 +251,7 @@ export function CourseCheckoutStatus({
     : soldOut ? 'Your last checkout ended and nothing was charged. Contact support to join the waitlist or ask about the next session.'
     : retryAt ? `Your last try is still being checked. You can try again at ${formatShortDateTime(new Date(Math.ceil(retryAt / 60_000) * 60_000), '', csgTimeZone)}.`
     : starting && canContinue ? 'Continue below to check your last try before you pay.'
-    : result?.checkout_expired ? 'Review the course terms below to start again.'
+    : result?.checkout_expired ? (activeTerms && !needsCommunityPolicy ? 'Review the course terms below to start again.' : 'Continue below to start again.')
     : bankFailed ? (canContinue ? 'Nothing was charged. Try again below.' : 'Nothing was charged. Contact support to try again.')
     : canContinue && !canceled && result?.status === 'pending'
       ? 'If you haven’t paid, continue below. If you already paid, wait here for confirmation or contact support.'
@@ -304,7 +322,7 @@ export function CourseCheckoutStatus({
               {canContinue && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Opening checkout…' : 'Continue checkout'}</Button>}
               {starting && result.can_resume && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Resuming…' : 'Resume checkout'}</Button>}
               {(retryAt || needsHelp || processing || ((stopped || problem) && !canContinue && isSignedIn && purchaseId)) &&
-                <Button variant="secondary" onClick={() => { setResumeError(''); setAttempt(value => value + 1) }}>Check status</Button>}
+                <Button variant="secondary" onClick={() => { keepResult.current = !canContinue; setResumeError(''); setAttempt(value => value + 1) }}>{checking ? 'Checking…' : 'Check status'}</Button>}
 
               <a className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={supportHref}>Contact support</a>
             </div>

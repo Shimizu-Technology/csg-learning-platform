@@ -315,6 +315,40 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  %w[expired paid].each do |state|
+    test "a late #{state} event answers the alert about a lost checkout" do
+      @course.update!(seat_limit: 1)
+      attempt = lost_response
+      travel_to(attempt.expires_at) do
+        searching([]) { assert_raises(CourseCheckout::Unavailable) { start } }
+        event = CoursePaymentEvent.unmatched.sole
+        object = payment(attempt)
+        object.merge!(payment_intent: nil, payment_status: "unpaid") if state == "expired"
+        deliver(object, "checkout.session.#{state == "paid" ? "completed" : "expired"}")
+        assert event.reload.resolved_at
+        assert_equal state, attempt.reload.outcome
+        state == "paid" ? assert(@buyer.enrollments.sole.active?) : assert_match(%r{https://}, start_again)
+      end
+    end
+  end
+
+  test "a bank payment confirmed after expiry blocks a second payment without holding the seat" do
+    @course.update!(seat_limit: 1)
+    attempt = checkout("cs_bank")
+    travel_to(attempt.expires_at + 1.minute) do
+      deliver(payment(attempt).merge(payment_intent: nil, payment_status: "unpaid"), "checkout.session.expired")
+      deliver(payment(attempt).merge(payment_status: "unpaid"))
+      assert_equal "processing", attempt.reload.outcome
+      assert_equal 0, @course.seats_taken
+      with_result(attempt, "paid") do |session, intent|
+        session.payment_status = "unpaid"
+        intent.status = "processing"
+        assert_equal CourseCheckout::CONFIRMING, assert_raises(CourseCheckout::Unavailable) { start }.message
+      end
+      assert_status(attempt, "processing")
+    end
+  end
+
   test "a returning buyer hears the class is full before any terms" do
     @course.update!(seat_limit: 1)
     attempt = checkout("cs_old")

@@ -48,6 +48,11 @@ class CoursePaymentMatch
       if @event[:id]
         @purchase.payment_events.unmatched.find_by(event_key: "unmatched-#{@event[:id]}")&.update!(
           resolved_at: Time.current, resolution_note: "Stripe retried the update successfully.", stripe_states: { attempt.reference => attempt.outcome })
+        # This event answers an alert about not finding the checkout.
+        if attempt.outcome != "pending"
+          @purchase.payment_events.unmatched.find_by(event_key: "unmatched-#{attempt.reference}")&.update!(
+            resolved_at: Time.current, resolution_note: "Stripe confirmed how checkout ended.", stripe_states: { attempt.reference => attempt.outcome })
+        end
       end
     end
   rescue Stripe::InvalidRequestError, Stripe::PermissionError, Stripe::AuthenticationError, ActiveRecord::ActiveRecordError => error

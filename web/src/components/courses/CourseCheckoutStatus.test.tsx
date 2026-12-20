@@ -442,6 +442,34 @@ it('shows the retry time even when the phone’s clock is fast', async () => {
   expect(container.textContent).toContain('You can try again at Jan 2, 2027, 12:00 AM ChST.')
   expect(container.textContent).toContain('Check status')
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledOnce()
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('starting').data, can_continue: true } })
+  await act(async () => vi.advanceTimersByTimeAsync(30_000))
+  expect(container.textContent).toContain('Continue checkout')
+})
+
+it('checks again when a sleeping tab wakes, without hiding the wait message', async () => {
+  vi.setSystemTime(new Date('2027-01-01T13:30:00Z'))
+  state.getCourseCheckoutStatus.mockResolvedValueOnce({ data: { ...response('starting').data, retry_at: '2027-01-01T14:00:00Z' } })
+  await render()
+  let finish: (value: unknown) => void = () => {}
+  state.getCourseCheckoutStatus.mockReturnValue(new Promise(resolve => { finish = resolve }))
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(state.getCourseCheckoutStatus).toHaveBeenCalledTimes(2)
+  expect(container.textContent).toContain('You can try again at')
+  await act(async () => finish({ data: { ...response('starting').data, can_continue: true } }))
+  expect(container.textContent).toContain('Continue checkout')
+})
+
+it('shows terms that appear after the last try is settled as the next step, not an error', async () => {
+  const terms = { version: 'current', text: 'Current terms' }
+  state.getCourseCheckoutStatus.mockResolvedValueOnce({ data: { ...response('starting').data, can_continue: true } })
+    .mockResolvedValue({ data: { ...response('failed').data, checkout_expired: true, can_continue: true, purchase_terms: terms } })
+  state.startCourseCheckout.mockResolvedValue({ error: 'Review and accept the terms.', errorCode: 'purchase_terms_required', errorPurchaseTerms: terms, status: 422 })
+  await render()
+  await act(async () => { [...container.querySelectorAll('button')].find(button => button.textContent === 'Continue checkout')?.click() })
+  expect(container.querySelector('h2')?.textContent).toBe('Your checkout ended')
+  expect(container.textContent).toContain('Current terms')
+  expect(container.querySelector('[role=alert]')).toBeNull()
 })
 
 it('tells a returning buyer the class is full instead of asking for terms', async () => {

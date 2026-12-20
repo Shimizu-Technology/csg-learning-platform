@@ -557,7 +557,7 @@ export function CourseCatalog() {
                   {checkingSeat
                     ? 'All seats are taken or held for checkout'
                     : soldOut
-                    ? `Class full · 0 of ${offering.seat_limit} seats remaining`
+                    ? `Class full · 0 of ${offering.seat_limit} ${offering.seat_limit === 1 ? 'seat' : 'seats'} remaining`
                     : `${offering.seats_remaining ?? 0} of ${offering.seat_limit} ${offering.seat_limit === 1 ? 'seat' : 'seats'} remaining`}
                 </p>
               )}
