@@ -130,6 +130,30 @@ class RecordRelatedTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "your work waits for review only when the course reviews that work" do
+    submit(@enrollment)
+    work = ->(**params) { rows_of(fetch(@student, "lesson", @lesson.id, **params)).fetch("your_work") }
+    assert_equal "awaiting_review", work.call.fetch("value"), "A course without a review offer reads as before"
+
+    @cohort.update!(review_offer: "none")
+    assert_nil work.call.fetch("value")
+    assert_equal 1, work.call.fetch("count")
+
+    @cohort.update!(review_offer: "project", review_response_time: "within 3 Guam business days")
+    assert_nil work.call.fetch("value"), "Unmarked work in a reviewed course"
+    @exercise.update!(course_review_work: true)
+    assert_equal "awaiting_review", work.call.fetch("value")
+    preview = fetch(@instructor, "lesson", @lesson.id, cohort_id: @cohort.id, student_id: @student.id)
+    assert_equal "awaiting_review", rows_of(preview).dig("your_work", "value")
+
+    @cohort.update!(review_offer: "check_card")
+    assert_equal "awaiting_review", work.call.fetch("value")
+    @cohort.update!(review_offer: "none")
+    assert_nil work.call.fetch("value"), "A mark from another course sharing the curriculum"
+    @enrollment.submissions.update_all(grade: "R", graded_at: Time.current)
+    assert_equal "redo_requested", work.call.fetch("value"), "A real redo request still shows"
+  end
+
   test "staff previewing one learner see that learner's rows only in cohorts they can access" do
     submit(@classmate_enrollment)
     preview = fetch(@instructor, "lesson", @lesson.id, cohort_id: @cohort.id, student_id: @classmate.id)

@@ -167,3 +167,18 @@ it('hides Still to do in a closed week when only exercises remain unfinished', a
     expect(page.host.querySelector('[data-testid="lesson-still-to-do"]')).toBeNull()
   } finally { page.close() }
 })
+
+it('only says the instructor will re-check work the course review covers', async () => {
+  const redo = (included: boolean) => [{ ...blocks[1], submission_type: 'manual_complete', learner_state: 'redo_requested', course_review_included: included, submissions: [{ id: 5, grade: 'R' }] }]
+  const offer = { review_offer: 'project', instructor_response_target: 'within 5 Guam business days', learner_status: 'redo' }
+  const uncovered = await open(lesson({ ...offer, content_blocks: redo(false) }), false)
+  try {
+    expect(uncovered.host.textContent).toContain('Read the feedback and update your work.')
+    expect(uncovered.host.textContent).not.toContain('your instructor will re-check')
+  } finally { uncovered.close() }
+
+  const covered = await open(lesson({ ...offer, content_blocks: redo(true) }), false)
+  try {
+    expect(covered.host.textContent).toContain('your instructor will re-check')
+  } finally { covered.close() }
+})

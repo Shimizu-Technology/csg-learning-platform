@@ -6,6 +6,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CohortProvider } from '../../contexts/CohortContext'
+import { ToastProvider } from '../../contexts/ToastContext'
 import { api } from '../../lib/api'
 import { clearRecordRelatedCache } from '../../lib/recordRelatedCache'
 import type { CohortDetail, CohortStudentView as CohortStudentViewData, StudentProgressResponse } from '../../types/api'
@@ -461,4 +462,42 @@ it('ignores a late previous-cohort preview and retries a failed load', async () 
   await act(async () => [...element.querySelectorAll('button')].find(button => button.textContent === 'Retry student view')!.click())
   expect(element.textContent).not.toContain('Could not load student view')
   await act(async () => view.unmount()); element.remove()
+})
+
+describe('review promise in the lesson preview', () => {
+  const closed = { submissions_closed: true, submissions_close_at: '2026-01-01T00:00:00Z', week_number: 1 }
+  const renderLesson = async (lesson: object, listed: object, query = '') => {
+    const element = document.createElement('div'); document.body.appendChild(element); const view = createRoot(element)
+    const modules = [{ id: 9, name: 'Week 1', module_type: 'live_class', position: 0, lessons: [{ id: 99, title: 'Build it', assigned: true, available: true, blocks: [], ...listed }] }]
+    vi.mocked(api.getCohortStudentView).mockResolvedValue({ data: { student_view: { ...studentView, dashboard: { ...studentView.dashboard, modules } } } as never, error: null })
+    vi.mocked(api.getCohort).mockResolvedValue({ data: { cohort }, error: null })
+    vi.mocked(api.getStudentProgress).mockResolvedValue({ data: { ...progress, modules } as never, error: null })
+    vi.mocked(api.getRecordRelated).mockResolvedValue({ data: null, error: 'none' } as never)
+    vi.mocked(api.getLesson).mockResolvedValue({ data: { lesson: {
+      id: 99, title: 'Build it', requires_submission: true, review_offer: 'project', instructor_response_target: 'within 5 Guam business days',
+      content_blocks: [{ id: 7, block_type: 'exercise', position: 0, title: 'Project', body: 'Share your repository', submission_type: 'repo_url_submission', course_review_included: true, submissions: [] }],
+      ...lesson,
+    } } as never, error: null })
+    const router = createMemoryRouter([{ path: '/admin/cohorts/:id/student-view/*', element: <ToastProvider><CohortStudentView /></ToastProvider> }], { initialEntries: [`/admin/cohorts/4/student-view/lessons/99${query}`] })
+    await act(async () => view.render(<RouterProvider router={router} />))
+    await vi.waitFor(() => expect(element.textContent).toContain('Share your repository'))
+    const text = element.textContent || ''
+    await act(async () => view.unmount()); element.remove()
+    return text
+  }
+  const promise = 'will review your project'
+
+  it('shows the promise while the student can still submit', async () => {
+    expect(await renderLesson({}, {}, '?student_id=12')).toContain(promise)
+    expect(await renderLesson({}, {})).toContain(promise)
+  })
+
+  it('promises nothing to a student who can no longer submit', async () => {
+    expect(await renderLesson({ capabilities: { read_only: true } }, {}, '?student_id=12')).not.toContain(promise)
+  })
+
+  it('promises nothing after the deadline, even when only the lesson list has it', async () => {
+    expect(await renderLesson({ submission_window: closed }, {}, '?student_id=12')).not.toContain(promise)
+    expect(await renderLesson({}, { submission_window: closed })).not.toContain(promise)
+  })
 })

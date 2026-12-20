@@ -58,6 +58,9 @@ module LessonSerialization
 
     feature_cohort = active_enrollment&.cohort || (student_preview ? preview_cohort : nil)
     feature_school = context ? FeatureSwitches.for_setting(current_school_setting) : nil
+    if feature_cohort
+      json.merge!(feature_cohort.course_review(setting: context ? current_school_setting : nil))
+    end
     if feature_cohort && context
       school = School.find_by(id: context.school_id)
       json[:ai_grading_notice_active] = Ai::LearnerNotices.grading_notice_active?(
@@ -129,7 +132,11 @@ module LessonSerialization
           block[:solution] = cb.solution
           block[:study_helper_setting] = cb.study_helper_setting if cb.exercise_like?
           block[:study_helper_final_project] = cb.study_helper_final_project if cb.exercise_like? || cb.study_helper_final_project
+          block[:course_review_work] = cb.course_review_work if cb.exercise_like? || cb.course_review_work
           block[:study_helper_check] = study_helper_checks[cb.id] if study_helper_checks.key?(cb.id)
+        elsif feature_cohort
+          block[:course_review_included] = cb.course_review_work && cb.exercise_like? &&
+            ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(submission_type) && %w[project check_card].include?(feature_cohort[:review_offer])
         end
 
         block[:study_helper_panel] = study_helper_panels[cb.id] if study_helper_panels.key?(cb.id)

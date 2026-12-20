@@ -2368,6 +2368,78 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/content_blocks/{id}/course_review_work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Mark, move, or unmark a block as its course's reviewed work
+         * @description Staff with lesson editing access. At most one block in a curriculum can carry the mark. Marking a second block returns 409 naming the currently marked block unless move is true. The lesson's version doesn't advance.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CourseReviewWorkMarkInput"];
+                };
+            };
+            responses: {
+                /** @description Successful response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CourseReviewWorkMarkResponse"];
+                    };
+                };
+                /** @description Staff member cannot edit lessons in this curriculum */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Another block in this curriculum is already marked as the course's reviewed work */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CourseReviewWorkMarkConflict"];
+                    };
+                };
+                /** @description Not an exercise or code challenge block, or marked/move isn't a boolean */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiValidationError"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/content_blocks/{id}/video_progress": {
         parameters: {
             query?: never;
@@ -14782,6 +14854,10 @@ export interface components {
             requires_submission: boolean;
             submission_type: string;
             content_blocks_count: number;
+            /** @description Present for learners and student previews from the learner's cohort. */
+            review_offer?: components["schemas"]["ReviewOffer"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            instructor_response_target?: string | null;
             archived_at: null | string;
             updated_at: string;
             objectives: components["schemas"]["LessonObjective"][];
@@ -14934,6 +15010,10 @@ export interface components {
             study_helper_setting?: "not_set" | "hints_on" | "no_ai_help";
             /** @description Present for staff readers on exercise and code_challenge blocks, and on any block carrying the mark. True when the block is marked as its course's final project for the AI study helper checks (set by the platform owner, or by a course package). */
             study_helper_final_project?: boolean;
+            /** @description Present for staff readers on exercise and code_challenge blocks, and on any block carrying the mark. True when the block is marked as the one piece of work a course's review covers. */
+            course_review_work?: boolean;
+            /** @description Present for learners and student previews. True only when this block carries the course review mark and the learner's own cohort includes a project or check-card review. */
+            course_review_included?: boolean;
             /**
              * @description Present on lesson reads for a learner, on exercise and code_challenge blocks, when the AI study helper is on for the learner's cohort. available: the helper panel may appear on the block now. unavailable: the block shows that the hint helper isn't available for it. Absent when the helper isn't on for the cohort, and for staff and observers. The server rechecks availability on every helper request, so this only decides what the page shows.
              * @enum {string}
@@ -16170,6 +16250,8 @@ export interface components {
             attendance_notify_observers?: boolean;
             attendance_inherited?: boolean;
             review_offer?: components["schemas"]["ReviewOffer"];
+            course_review_work_marked?: boolean;
+            course_review_work_block?: components["schemas"]["CourseReviewWorkBlockSummary"] | null;
         };
         ContentReportsResponse: {
             content_reports: components["schemas"]["ContentReport"][];
@@ -16514,6 +16596,7 @@ export interface components {
                 id: number;
                 name: string;
             };
+            course_review_work_block?: components["schemas"]["CourseReviewWorkBlockSummary"] | null;
             module: {
                 id: number;
                 name: string;
@@ -16680,6 +16763,10 @@ export interface components {
             requires_submission: boolean;
             submission_type: string;
             content_blocks_count: number;
+            /** @description Present for learners and student previews from the learner's cohort. */
+            review_offer?: components["schemas"]["ReviewOffer"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            instructor_response_target?: string | null;
             archived_at: string | null;
             updated_at: string;
             published?: boolean;
@@ -17561,6 +17648,8 @@ export interface components {
                 school_checkout_enabled: boolean;
                 review_response_time_set?: boolean;
             };
+            course_review_work_marked?: boolean;
+            course_review_work_block?: components["schemas"]["CourseReviewWorkBlockSummary"] | null;
             school_checkout: {
                 enabled: boolean;
                 stripe_configured: boolean;
@@ -18290,6 +18379,8 @@ export interface components {
                 pending_checkouts_count?: number;
                 review_offer?: components["schemas"]["ReviewOffer"];
                 instructor_response_target?: string | null;
+                course_review_work_marked?: boolean;
+                course_review_work_block?: components["schemas"]["CourseReviewWorkBlockSummary"] | null;
             };
         };
         StudentCommunicationMessage: {
@@ -20129,6 +20220,30 @@ export interface components {
             };
             /** @description Other blocks in the course whose final-project mark this request cleared. */
             cleared_block_ids: number[];
+        };
+        CourseReviewWorkBlockSummary: {
+            id: number;
+            title: string;
+            lesson_id: number;
+            lesson_title: string;
+        };
+        CourseReviewWorkMarkInput: {
+            marked: boolean;
+            move?: boolean;
+        };
+        CourseReviewWorkMarkResponse: {
+            content_block: {
+                id: number;
+                course_review_work: boolean;
+            };
+            /** @description Other blocks in the curriculum whose course review mark this request cleared. */
+            cleared_block_ids: number[];
+        };
+        CourseReviewWorkMarkConflict: {
+            error: string;
+            /** @enum {string} */
+            code: "course_review_work_already_marked";
+            current_block: components["schemas"]["CourseReviewWorkBlockSummary"];
         };
         /** @description The hint helper's first-use disclosure and whether this learner accepted the current version. */
         StudyHelperDisclosure: {

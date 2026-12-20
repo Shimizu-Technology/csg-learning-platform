@@ -558,13 +558,18 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
     requires_github?: boolean
     requires_submission?: boolean
     repository_name?: string | null
+    instructor?: { full_name?: string | null } | null
+    review_offer?: 'project' | 'check_card' | 'none' | null
+    instructor_response_target?: string | null
+    capabilities?: { read_only?: boolean } | null
     submission_window?: { submissions_closed?: boolean; submissions_close_at?: string | null; week_number?: number | null }
     content_blocks: ContentBlock[]
   } | null>(null)
   const [error, setError] = useState('')
   const location = useLocation()
   const module = (data.dashboard.modules || []).find((item) => item.lessons.some((entry) => entry.id === lessonId))
-  const available = module?.lessons.find((item) => item.id === lessonId)?.available
+  const listedLesson = module?.lessons.find((item) => item.id === lessonId)
+  const available = listedLesson?.available
   // As one enrolled student the related rows are that student's; the cohort template has no work or help to show.
   const params = new URLSearchParams(location.search)
   const studentId = Number(params.get('student_id')) || null
@@ -603,6 +608,8 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
   const rows = related.related ? relatedRows(related.related, { viewer: 'student', returnTo: `${location.pathname}${location.search}`, learnerLesson: previewLesson })
     .map((row) => row.key === 'recordings' ? { ...row, to: `${base}/recordings${studentQuery}` } : row.key === 'help' ? { ...row, onSelect: undefined } : row) : []
   const previewV2 = studentExperienceOn(data.cohort.features)
+  // Previewing the class rather than one student, only the lesson list carries the deadline.
+  const submissionWindow = lesson.submission_window ?? listedLesson?.submission_window
   return <StudentExperienceProvider v2={previewV2}>
     <section className="space-y-5">
       <RecordHeader
@@ -623,9 +630,12 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
           requiresGithub={lesson.requires_github}
           requiresSubmission={lesson.requires_submission}
           repositoryName={lesson.repository_name}
-          submissionsLocked={Boolean(lesson.submission_window?.submissions_closed)}
-          submissionsCloseAt={lesson.submission_window?.submissions_close_at}
-          submissionWeekNumber={lesson.submission_window?.week_number ?? undefined}
+          submissionsLocked={Boolean(submissionWindow?.submissions_closed)}
+          submissionsCloseAt={submissionWindow?.submissions_close_at}
+          submissionWeekNumber={submissionWindow?.week_number ?? undefined}
+          reviewerName={lesson.instructor?.full_name || undefined}
+          courseReview={lesson.review_offer !== undefined || lesson.instructor_response_target !== undefined ? { review_offer: lesson.review_offer, instructor_response_target: lesson.instructor_response_target } : undefined}
+          studentPreview={!lesson.capabilities?.read_only}
           readOnly
         />
       ))}

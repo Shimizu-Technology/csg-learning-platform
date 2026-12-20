@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_020000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1050,7 +1050,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_020000) do
     t.bigint "curriculum_id"
     t.integer "study_helper_setting", limit: 2, default: 0, null: false
     t.boolean "study_helper_final_project", default: false, null: false
+    t.boolean "course_review_work", default: false, null: false
     t.index ["block_type"], name: "index_content_blocks_on_block_type"
+    t.index ["curriculum_id"], name: "idx_content_blocks_one_course_review_work_per_curriculum", unique: true, where: "((course_review_work = true) AND (curriculum_id IS NOT NULL))"
     t.index ["lesson_id", "position"], name: "index_content_blocks_on_lesson_id_and_position"
     t.index ["lesson_id"], name: "index_content_blocks_on_lesson_id"
     t.index ["rubric_id"], name: "index_content_blocks_on_rubric_id"

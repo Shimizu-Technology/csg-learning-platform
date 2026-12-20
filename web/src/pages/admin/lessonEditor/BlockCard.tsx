@@ -23,6 +23,7 @@ import { STUDY_HELPER_SETTING_OPTIONS, normalizeStudyHelperSetting, studyHelperS
 import { StudyHelperPausedNotice } from './StudyHelperPausedNotice'
 import type { ShowUnderGroup } from './showUnder'
 import { FinalProjectMark } from './FinalProjectMark'
+import { CourseReviewWorkMark, type CourseReviewWorkBlockSummary } from './CourseReviewWorkMark'
 import { LiveUrlToggle, SubmissionTypeSelect } from './SubmissionTypeField'
 
 export function hasLearnerWork(activity?: BlockLearnerActivity) {
@@ -72,6 +73,13 @@ interface BlockCardProps {
   finalProject?: boolean
   /** Platform owner only: the mark saved on its own, outside the draft. */
   onFinalProjectMarked?: (result: { id: number; marked: boolean; clearedIds: number[] }) => void
+  /** The block is marked as the one piece of work a course's review covers. */
+  courseReviewWork?: boolean
+  /** Currently marked review block in this curriculum, if any. */
+  currentCourseReviewWorkBlock?: CourseReviewWorkBlockSummary | null
+  /** Course staff who can edit the block: the mark saved on its own, outside the draft. */
+  onCourseReviewWorkMarked?: (result: { id: number; marked: boolean; clearedIds: number[] }) => void
+  courseReviewWorkDisabled?: boolean
   /** Platform owner only: set this block to No AI help and save the lesson. */
   onSetNoAiHelp?: () => void
   setNoAiHelpDisabled?: boolean
@@ -84,7 +92,7 @@ interface BlockCardProps {
 export function BlockCard({
   block, lessonVideos = [], showUnder, solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
-  finalProject = false, onFinalProjectMarked, onSetNoAiHelp, setNoAiHelpDisabled, lessonDirty, studyHelperCheck,
+  finalProject = false, onFinalProjectMarked, courseReviewWork = false, currentCourseReviewWorkBlock, onCourseReviewWorkMarked, courseReviewWorkDisabled = false, onSetNoAiHelp, setNoAiHelpDisabled, lessonDirty, studyHelperCheck,
 }: BlockCardProps) {
   const id = useId()
   const bodyEditor = useRef<MarkdownEditorHandle | null>(null)
@@ -444,6 +452,16 @@ export function BlockCard({
             <p className="mt-1 text-xs text-ink-muted">{studyHelperSettingHint(block.study_helper_setting)}</p>
             <StudyHelperPausedNotice setting={block.study_helper_setting} check={studyHelperCheck} className="mt-1.5" />
           </div>
+        )}
+
+        {(isExercise || courseReviewWork) && onCourseReviewWorkMarked && (
+          <CourseReviewWorkMark
+            blockId={block.id}
+            marked={courseReviewWork}
+            currentMarkedBlock={currentCourseReviewWorkBlock}
+            disabled={readOnly || courseReviewWorkDisabled}
+            onMarked={onCourseReviewWorkMarked}
+          />
         )}
 
         {(isExercise || finalProject) && onFinalProjectMarked && (

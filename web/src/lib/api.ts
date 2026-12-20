@@ -295,6 +295,8 @@ export interface ApiResponse<T> {
   /** Blocks an error is about, e.g. the videos a save would reset watch progress on (confirm_watch_reset). */
   errorBlockIds?: number[];
   errorCompletionImpact?: components['schemas']['LessonCompletionImpact'];
+  /** Currently marked block when PATCH /content_blocks/:id/course_review_work returns 409. */
+  errorCurrentBlock?: components['schemas']['CourseReviewWorkBlockSummary'];
   /** The move's impact now, with code impact_changed (POST /lessons/:id/move). */
   errorImpact?: components['schemas']['LessonMoveImpact'];
   /** The refreshed skip-date preview when an apply returns 409 stale_preview. */
@@ -493,6 +495,9 @@ async function fetchApi<T>(
             : undefined,
           errorBlockIds: Array.isArray(errorBody.block_ids) ? errorBody.block_ids.filter((id: unknown): id is number => typeof id === 'number') : undefined,
           errorCompletionImpact: errorBody.completion_impact,
+          errorCurrentBlock: errorBody.current_block && typeof errorBody.current_block === 'object' && typeof errorBody.current_block.id === 'number'
+            ? errorBody.current_block as components['schemas']['CourseReviewWorkBlockSummary']
+            : undefined,
           errorImpact: errorBody.impact && typeof errorBody.impact === 'object' ? errorBody.impact : undefined,
           errorPreview: errorCode === 'stale_preview' && errorBody.preview && typeof errorBody.preview === 'object' ? errorBody.preview : undefined,
           errorCourseReview:
@@ -971,7 +976,7 @@ export const api = {
     }),
   getSubmissionAudit: () => fetchApi<components['schemas']['SubmissionAuditResponse']>('/api/v1/submission_audits', { cache: 'no-store' }),
   reviewSubmissionAudit: (id: number, content_digest: string) => fetchApi<components['schemas']['SubmissionAuditReviewResponse']>(`/api/v1/submission_audits/${id}`, { method: 'PATCH', body: JSON.stringify({ content_digest }) }),
-  getSetupReadiness: (id: number, data: Record<string, unknown> = {}) => fetchApi<{ readiness: Record<string, boolean>; school_checkout: { enabled: boolean; stripe_configured: boolean; webhook_configured: boolean }; errors: string[] }>(`/api/v1/cohorts/${id}/setup_readiness`, { method: 'POST', body: JSON.stringify(data), cache: 'no-store' }),
+  getSetupReadiness: (id: number, data: Record<string, unknown> = {}) => fetchApi<{ readiness: Record<string, boolean>; course_review_work_marked?: boolean; course_review_work_block?: components['schemas']['CourseReviewWorkBlockSummary'] | null; school_checkout: { enabled: boolean; stripe_configured: boolean; webhook_configured: boolean }; errors: string[] }>(`/api/v1/cohorts/${id}/setup_readiness`, { method: 'POST', body: JSON.stringify(data), cache: 'no-store' }),
   verifyOfferingPrice: (id: number) =>
     fetchApi<components['schemas']['OfferingPriceVerificationResponse']>(`/api/v1/cohorts/${id}/verify_offering_price`, { method: 'POST' }),
   bulkEnroll: async (id: number, rows: Array<{ email: string; first_name?: string; last_name?: string }>, sendInvite: boolean, onProgress?: (count: number, phase: 'enrolling' | 'inviting') => void, resume?: BulkEnrollmentState) => {
@@ -2292,6 +2297,11 @@ export const api = {
     fetchApi<components['schemas']['ExerciseCheckPolicyResponse']>(`/api/v1/content_blocks/${blockId}/check_policy`, { method: 'DELETE' }),
   setStudyHelperFinalProject: (blockId: number, marked: boolean) =>
     fetchApi<components['schemas']['StudyHelperFinalProjectMarkResponse']>(`/api/v1/content_blocks/${blockId}/study_helper_final_project`, { method: 'PATCH', body: JSON.stringify({ marked }) }),
+  setCourseReviewWork: (blockId: number, marked: boolean, options?: { move?: boolean }) =>
+    fetchApi<components['schemas']['CourseReviewWorkMarkResponse']>(`/api/v1/content_blocks/${blockId}/course_review_work`, {
+      method: 'PATCH',
+      body: JSON.stringify(options?.move ? { marked, move: true } : { marked }),
+    }),
   saveLessonBlockEditor: (id: number, lesson: LessonBlockEditorInput['lesson']) =>
     fetchApi<LessonBlockEditorResponse>(`/api/v1/lessons/${id}/block_editor`, {
       method: 'PUT',
