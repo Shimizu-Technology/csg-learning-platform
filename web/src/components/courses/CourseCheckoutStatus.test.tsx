@@ -419,3 +419,37 @@ it('waits for authentication before checking the first payment return', async ()
   await render()
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledOnce()
 })
+
+it('shows the next safe minute in Guam and refreshes at expiry without opening checkout', async () => {
+  vi.setSystemTime(new Date('2027-01-01T13:59:30Z'))
+  state.getCourseCheckoutStatus.mockResolvedValueOnce({ data: { ...response('starting').data, retry_at: '2027-01-01T14:00:15Z' } })
+    .mockResolvedValue({ data: { ...response('starting').data, can_continue: true } })
+  await render()
+  expect(container.textContent).toContain('Jan 2, 2027, 12:01 AM ChST (Guam time)')
+  expect(container.textContent).toContain('Check status')
+  expect(container.textContent).toContain('Contact support')
+  expect(container.textContent).not.toContain('Continue checkout')
+  await act(async () => vi.advanceTimersByTimeAsync(45_000))
+  expect(container.textContent).not.toContain('12:01 AM')
+  expect(container.textContent).toContain('Continue checkout')
+  expect(state.startCourseCheckout).not.toHaveBeenCalled()
+})
+
+it('never shows a retry time that passed while status was loading', async () => {
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('starting').data, retry_at: '2000-01-01T00:00:00Z' } })
+  await render()
+  expect(container.textContent).not.toContain('2000')
+  expect(container.textContent).toContain('Check status')
+})
+
+it('offers fresh unchecked terms after a confirmed expiry', async () => {
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: {
+    ...response('failed').data, checkout_expired: true, can_continue: true,
+    purchase_terms: { version: 'current', text: 'Current terms' },
+  } })
+  await render()
+  expect(container.textContent).toContain('Your checkout ended')
+  expect(container.textContent).toContain('Review the course terms below to start again.')
+  expect(container.querySelectorAll('input[type=checkbox]:not(:checked)')).toHaveLength(2)
+  expect(state.startCourseCheckout).not.toHaveBeenCalled()
+})

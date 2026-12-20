@@ -21703,6 +21703,9 @@ export interface components {
         CourseCheckoutStatusResponse: {
             /** @enum {string} */
             status: "pending" | "starting" | "setup_failed" | "fulfilled" | "failed" | "refunded" | "processing" | "needs_help";
+            checkout_expired?: boolean;
+            /** Format: date-time */
+            retry_at?: string;
             can_resume: boolean;
             can_continue: boolean;
             purchase_id: number;

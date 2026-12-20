@@ -494,8 +494,14 @@ class Cohort < ApplicationRecord
       .distinct.pluck(:user_id)
   end
 
+  def limited_csg_checkout?
+    seat_limit.present? && purchase_terms_required?
+  end
+
   def active_pending_purchase_user_ids(at: Time.current)
-    course_purchases.holding_seat(at: at).distinct.pluck(:user_id)
+    purchases = course_purchases
+    purchases = purchases.where(school_id: [ nil, school_id ]) if limited_csg_checkout?
+    purchases.holding_seat(at: at, use_saved_expiry: limited_csg_checkout?).distinct.pluck(:user_id)
   end
 
   def seats_taken(at: Time.current, excluding_user_id: nil)
@@ -520,8 +526,8 @@ class Cohort < ApplicationRecord
 
   def seat_capacity(at: Time.current, include_taken_when_unlimited: true, include_breakdown: false, context: nil)
     occupied_ids = occupied_enrollment_user_ids(at: at, context: context)
-    # Provider seat holds are wired to school-bound purchases in Wave 2 slice 9.
-    pending_ids = context ? [] : active_pending_purchase_user_ids(at: at)
+    include_pending = !context || (context.school_id == school_id && limited_csg_checkout?)
+    pending_ids = include_pending ? active_pending_purchase_user_ids(at: at) : []
     taken = (occupied_ids | pending_ids).size
     breakdown = include_breakdown ? { occupied_enrollments_count: occupied_ids.size, pending_checkouts_count: pending_ids.size } : {}
     if seat_limit.nil?

@@ -520,6 +520,7 @@ export function CourseCatalog() {
             const isGuided = offering.course_delivery === 'guided'
             const hasSeatCap = offering.seat_limit != null
             const soldOut = Boolean(offering.sold_out)
+            const checkingSeat = !isGuided && soldOut && pendingPurchase && !pendingPurchase.checkout_closed
             const offeringSlug = validOfferingSlug(offering.slug)
             const offeringAuthParams = new URLSearchParams({ offering_id: String(offering.id) })
             if (offeringSlug) offeringAuthParams.set('offering_slug', offeringSlug)
@@ -551,11 +552,13 @@ export function CourseCatalog() {
               <p className="mt-2 text-sm text-ink-secondary">{offering.description}</p>
               {offering.checkout_available && offering.price_cents && <p className="mt-3 text-2xl font-extrabold">${(offering.price_cents / 100).toFixed(2)} <span className="text-sm font-semibold text-ink-muted">USD one-time</span></p>}
               {hasSeatCap && (
-                <p className={`mt-3 inline-flex items-center gap-2 self-start rounded-md px-3 py-1.5 text-sm font-semibold ${soldOut ? 'border border-danger-line bg-danger-soft text-danger-ink' : 'border border-brand-line bg-brand-cream text-ink'}`}>
+                <p className={`mt-3 inline-flex items-center gap-2 self-start rounded-md px-3 py-1.5 text-sm font-semibold ${soldOut && !checkingSeat ? 'border border-danger-line bg-danger-soft text-danger-ink' : 'border border-brand-line bg-brand-cream text-ink'}`}>
                   <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {soldOut
+                  {checkingSeat
+                    ? 'All seats are taken or held for checkout'
+                    : soldOut
                     ? `Class full · 0 of ${offering.seat_limit} seats remaining`
-                    : `${offering.seats_remaining ?? 0} of ${offering.seat_limit} ${offering.seats_remaining === 1 ? 'seat' : 'seats'} remaining`}
+                    : `${offering.seats_remaining ?? 0} of ${offering.seat_limit} ${offering.seat_limit === 1 ? 'seat' : 'seats'} remaining`}
                 </p>
               )}
               <div className="mt-7 space-y-3 text-sm text-ink-secondary">

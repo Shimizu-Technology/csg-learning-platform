@@ -678,3 +678,14 @@ it('offers a retry when the account couldn’t load', async () => {
   await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Try again')!.click())
   expect(state.auth.syncSession).toHaveBeenCalledOnce()
 })
+
+it('does not tell a returning buyer the class is full when checkout may hold the last seat', async () => {
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1 }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, course_delivery: 'self_paced', sold_out: true, seat_limit: 3, seats_remaining: 0 }] } })
+  state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [{ id: 20, cohort_id: 13 }] } })
+  await render('/courses?offering_id=13')
+  expect(container.textContent).toContain('All seats are taken or held for checkout')
+  expect(container.textContent).not.toContain('Class full')
+  expect(container.textContent).toContain('Check enrollment confirmation')
+})

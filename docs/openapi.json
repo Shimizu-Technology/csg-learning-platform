@@ -48174,6 +48174,13 @@
               "needs_help"
             ]
           },
+          "checkout_expired": {
+            "type": "boolean"
+          },
+          "retry_at": {
+            "type": "string",
+            "format": "date-time"
+          },
           "can_resume": {
             "type": "boolean"
           },

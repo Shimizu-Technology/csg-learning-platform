@@ -1,3 +1,5 @@
+import { formatShortDateTime } from '../../lib/format'
+import { csgTimeZone } from '../../lib/schoolTime'
 import { courseReviewLine } from '../../lib/reviewCopy'
 import { mailtoHref } from '../../lib/mailto'
 import { publicBrand as brand } from '../../lib/brand'
@@ -34,6 +36,7 @@ export function CourseCheckoutStatus({
   const { isSignedIn, isLoading, user, syncSession, signOut, schoolSlug, schoolSelectionRequired, selectSchool } = useAuthContext()
   const navigate = useNavigate()
   const [result, setResult] = useState<Status | null>(null)
+  const [checkedAt, setCheckedAt] = useState(0)
   const [stopped, setStopped] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [resuming, setResuming] = useState(false)
@@ -73,6 +76,7 @@ export function CourseCheckoutStatus({
             if (!active) return
             setAlreadyOpenNotice(null)
           }
+          setCheckedAt(Date.now())
           setResult(response.data)
           if (canceled || !['pending', 'processing'].includes(response.data.status)) {
             clearTimeout(timeout)
@@ -90,6 +94,13 @@ export function CourseCheckoutStatus({
     void poll()
     return () => { active = false; clearTimeout(timer); clearTimeout(timeout) }
   }, [isLoading, isSignedIn, purchaseId, canceled, attempt, syncSession])
+
+  const retryAt = result?.retry_at && Date.parse(result.retry_at)
+  useEffect(() => {
+    if (!retryAt || retryAt <= checkedAt) return
+    const timer = setTimeout(() => setAttempt(value => value + 1), retryAt - Date.now())
+    return () => clearTimeout(timer)
+  }, [retryAt, checkedAt])
 
   const activeTerms = requiredTerms ?? result?.purchase_terms ?? null
   const policy = checkoutPolicy ?? user?.community_policy
@@ -133,8 +144,11 @@ export function CourseCheckoutStatus({
         return
       }
       setResumeError(outcome.message)
-      if (outcome.status === 422) setAttempt((value) => value + 1)
-    } catch { setResumeError('We couldn’t reopen checkout yet. Contact support before trying another payment.') }
+      if (outcome.status === 422 || (result?.status === 'starting' && (!outcome.status || outcome.status >= 500))) setAttempt((value) => value + 1)
+    } catch {
+      setResumeError('We lost the connection. Check your status before paying again.')
+      setAttempt(value => value + 1)
+    }
     finally { setResuming(false) }
   }
 
@@ -192,6 +206,7 @@ export function CourseCheckoutStatus({
     ? 'Sign in to confirm your enrollment'
     : processing ? 'Your payment is being confirmed'
     : needsHelp ? 'We need to check your last payment'
+    : result?.checkout_expired ? 'Your checkout ended'
     : bankFailed ? 'Your bank payment didn’t go through'
     : canContinue && canceled
       ? 'Checkout wasn’t finished'
@@ -212,15 +227,22 @@ export function CourseCheckoutStatus({
   const description = closed ? 'Checkout is unavailable. If you already paid, check back here for confirmation or contact support.' : !isSignedIn
     ? 'Sign in with the account you used at checkout so we can confirm your seat. Please check here before making another payment.'
     : processing ? 'Please don’t pay again. You can come back here to check your enrollment.'
-    : needsHelp ? 'Please contact support with the reference below before trying another payment.'
+    : needsHelp ? 'We couldn’t tell if you paid. Contact support with the reference below before trying again.'
+    : retryAt ? retryAt > checkedAt
+      ? `Your last try is still being checked. You can try again at ${formatShortDateTime(new Date(Math.ceil(retryAt / 60_000) * 60_000), '', csgTimeZone)} (Guam time).`
+      : 'Check your status to try again.'
+    : starting && canContinue ? 'Continue below to check your last try before you pay.'
+    : result?.checkout_expired ? 'Review the course terms below to start again.'
     : bankFailed ? (canContinue ? 'Nothing was charged. Try again below.' : 'Nothing was charged. Contact support to try again.')
+    : canContinue && !canceled && result?.status === 'pending'
+      ? 'If you haven’t paid, continue below. If you already paid, wait here for confirmation or contact support.'
     : canContinue
       ? 'Checkout wasn’t confirmed yet — if you already completed payment, give it a moment or contact support before trying again.'
       : setupFailed
         ? 'No checkout session was started. Return to your course to try again.'
         : starting
           ? result.can_resume
-            ? 'Your checkout didn’t finish opening. Resume it below or contact support before making another payment.'
+            ? 'Your checkout didn’t finish opening. You can resume it now or contact support.'
             : `Contact ${brand.schoolName} support so we can check your order before you make another payment.`
           : problem
             ? result.status === 'refunded'
@@ -280,7 +302,7 @@ export function CourseCheckoutStatus({
               {setupFailed && !closed && <LinkButton to={retrySlug ? `/courses/${retrySlug}` : `/courses?offering_id=${result.cohort.id}`}>Try checkout again</LinkButton>}
               {canContinue && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Opening checkout…' : 'Continue checkout'}</Button>}
               {starting && result.can_resume && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Resuming…' : 'Resume checkout'}</Button>}
-              {(needsHelp || processing || ((stopped || problem) && !canContinue && isSignedIn && purchaseId)) &&
+              {(retryAt || needsHelp || processing || ((stopped || problem) && !canContinue && isSignedIn && purchaseId)) &&
                 <Button variant="secondary" onClick={() => { setResumeError(''); setAttempt(value => value + 1) }}>Check status</Button>}
 
               <a className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={supportHref}>Contact support</a>

@@ -7,10 +7,11 @@ class CoursePaymentMatch
     @intent_id = intent_id || object[:payment_intent]
     metadata = object[:metadata].to_h.stringify_keys
     @reference = metadata["course_attempt"]
+    @reference ||= object[:client_reference_id] if !@intent && object[:client_reference_id].to_s.start_with?("csg-course-")
     @purchase_id = metadata[@intent ? "course_purchase_id" : "purchase_id"].to_s
   end
 
-  def with_attempt
+  def with_attempt(expected: nil)
     identity = @intent ? { stripe_payment_intent_id: @intent_id } : { stripe_session_id: @session_id }
     return unmatched unless identity.values.first.present?
 
@@ -23,6 +24,8 @@ class CoursePaymentMatch
       target = CoursePaymentAttempt.find_by(reference: @reference)
       @purchase = target&.course_purchase
     end
+    return if expected && target != expected
+
     @purchase ||= purchase_from_metadata
     return unmatched unless @purchase
 
@@ -119,8 +122,9 @@ class CoursePaymentMatch
       return @object[:id] == @intent_id || (!tracked && !@object[:id])
     end
 
+    return false if attempt.request&.[]("limited_seats") && @reference.present? && @reference != attempt.reference
     return false if @purchase_id.present? && @purchase_id != @purchase.id.to_s
-    return false if @object[:client_reference_id] && @object[:client_reference_id] != @purchase.id.to_s
+    return false if @object[:client_reference_id] && ![ @purchase.id.to_s, attempt.reference ].include?(@object[:client_reference_id])
     paid = @object[:payment_status] == "paid"
     return false if (tracked || @object[:mode]) && @object[:mode] != "payment"
     return false if (tracked || @object[:amount_total]) && @object[:amount_total] != attempt.price_cents
@@ -161,7 +165,7 @@ class CoursePaymentMatch
   def bind!(attempt)
     attempt.stripe_session_id ||= @session_id
     attempt.stripe_payment_intent_id ||= @intent_id
-    attempt.expires_at = Time.at(@object[:expires_at]) if !@intent && @object[:expires_at]
+    attempt.expires_at = Time.at(@object[:expires_at]) if !@intent && @object[:expires_at] && !attempt.request&.[]("limited_seats")
     attempt.save! if attempt.changed?
     if attempt.current? && @purchase.status == "pending" && @purchase.stripe_session_id.nil? && @session_id
       @purchase.update!(stripe_session_id: @session_id, checkout_expires_at: attempt.expires_at)
