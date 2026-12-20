@@ -190,6 +190,7 @@ module Api
             lock_cohort_for_update!(extra_recipient_ids:, baseline_curriculum_id:)
             @cohort.assign_attributes(authorized_cohort_params)
             sales = CourseSales.new(@cohort)
+            sales.close_for_new_delivery!
             if params.key?(:test_student_email) || params.key?(:sales_revision)
               require_school_provider_binding! unless @cohort.checkout_provider_available?(current_school_context)
               sales.assign!(params, students: checkout_students)

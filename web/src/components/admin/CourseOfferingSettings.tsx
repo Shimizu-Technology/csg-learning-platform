@@ -131,6 +131,8 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
     }, 250)
     return () => { active = false; clearTimeout(timer) }
   }, [cohort.id, courseDelivery, isGuided, price, priceCents, stripePrice, instructor, marketing, purchaseTerms, verification, reviewChanged, retry])
+  // Checkout availability was checked for the previous delivery.
+  useEffect(() => { setSchoolCheckout(null) }, [courseDelivery])
   const checkoutEnabled = schoolCheckout?.enabled === true
   // Self-paced courses open and close in Course sales, including one switched to self-paced but not saved yet.
   const usesSales = Boolean(sales) || (Boolean(onSalesChange) && showsPurchaseTerms)

@@ -1218,8 +1218,8 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     course = @csg_self_paced
     tester = create_user("tester", :student)
     @csg.school_memberships.create!(user: tester, role: :student, state: :active)
-    [ { public_checkout_enabled: false }, { checkout_test_student: tester } ].each_with_index do |change, index|
-      course.reload.update!(public_checkout_enabled: true, checkout_test_student: nil)
+    [ { public_checkout_enabled: false }, { checkout_test_student: tester }, { status: :archived } ].each_with_index do |change, index|
+      course.reload.update!(public_checkout_enabled: true, checkout_test_student: nil, status: :active)
       expired = []
       with_stripe_spy(session_id: "cs_late_#{index}") do
         sessions = CourseCheckout.client.v1.checkout.sessions
@@ -1230,7 +1230,9 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
         # The answer stays the same when Stripe can't expire the session right away.
         sessions.define_singleton_method(:expire) do |id|
           expired << id
-          raise Stripe::APIConnectionError if index.positive?
+          raise Stripe::APIConnectionError if index == 1
+
+          OpenStruct.new(id: id, status: "expired")
         end
         post "/api/v1/course_checkouts", params: { cohort_id: course.id, confirmed_adult: true, purchase_terms_version: course.purchase_terms_version },
           headers: auth_headers(@buyer, school_slug: "csg"), as: :json
@@ -1239,7 +1241,8 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_equal({ "error" => "Not open yet" }, response.parsed_body)
       assert_equal [ "cs_late_#{index}" ], expired
       purchase = course.course_purchases.sole
-      assert_equal [ "pending", "cs_late_#{index}" ], [ purchase.status, purchase.stripe_session_id ]
+      assert_equal [ index == 1 ? "pending" : "expired", "cs_late_#{index}" ], [ purchase.status, purchase.stripe_session_id ]
+      assert_equal index == 1 ? 1 : 0, course.reload.seats_taken
       purchase.update!(status: "expired", checkout_url: nil)
     end
   end
@@ -1263,6 +1266,18 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     patch path, params: { public_checkout_enabled: false }, headers: headers, as: :json
     assert_response :ok
     refute course.reload.public_checkout_enabled?
+  end
+
+  test "switching an open course to self-paced closes its sales until staff open them again" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    course = @csg_guided
+    assert course.public_checkout_enabled?
+    patch "/api/v1/cohorts/#{course.id}", params: { course_delivery: "self_paced", purchase_terms_text: TERMS_V1 },
+      headers: auth_headers(@admin, school_slug: "csg"), as: :json
+    assert_response :ok
+    assert course.reload.self_paced?
+    refute course.public_checkout_enabled?
+    assert_equal false, course.feature_switch_changes.last.after["public_checkout_enabled"]
   end
 
   test "choosing a test student locks their account before the course" do

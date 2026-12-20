@@ -188,18 +188,26 @@ class CourseCheckout
     # Staff may have closed sales while Stripe was answering. The session is
     # saved by now, so its expiry or a payment still finds this purchase.
     unless cohort.reload.checkout_open_to?(user)
-      expire_session(session_id) if session_id
+      expire_session!(purchase, session_id) if session_id
       raise Unavailable, "Not open yet"
     end
     url
   end
 
-  def self.expire_session(session_id)
-    client.v1.checkout.sessions.expire(session_id)
+  # Frees the seat right away once Stripe confirms. If Stripe can't be reached,
+  # the attempt stays open on its agreed terms until it expires or is paid.
+  def self.expire_session!(purchase, session_id)
+    return unless client.v1.checkout.sessions.expire(session_id).status == "expired"
+
+    purchase.with_lock do
+      if purchase.status == "pending" && purchase.stripe_session_id == session_id
+        purchase.update!(status: "expired", checkout_url: nil, checkout_expires_at: nil)
+      end
+    end
   rescue Stripe::StripeError => error
     Rails.logger.warn("Could not expire checkout session after sales closed: #{error.class}")
   end
-  private_class_method :expire_session
+  private_class_method :expire_session!
 
   def self.prepare_attempt!(purchase, user, cohort, terms_version:, confirmed_adult:)
     verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
