@@ -228,7 +228,9 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       searching([ open ]) do
         assert_equal CourseCheckout::REVIEW, assert_raises(CourseCheckout::Unavailable) { start }.message
         CourseCheckout.client.v1.checkout.sessions.define_singleton_method(:retrieve) { |_| open }
-        refute CoursePaymentReview.new(CoursePaymentEvent.unmatched.sole).check[:can_resolve]
+        result = CoursePaymentReview.new(CoursePaymentEvent.unmatched.sole).check
+        refute result[:can_resolve]
+        assert_match(/#{open.id} · Checkout may still accept a payment/, result[:findings].sole)
       end
     end
   end
@@ -282,20 +284,23 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  %w[expired paid failed refunded unclear waiting].each do |state|
+  %w[expired paid processing failed refunded unclear waiting].each do |state|
     test "the staff check looks up a lost checkout that is #{state}" do
       @course.update!(seat_limit: 1)
       attempt = lost_response
       event = CoursePaymentEvent.unmatched!(attempt.course_purchase, attempt.reference, "Check payment.")
       travel_to(attempt.expires_at - (state == "waiting" ? 1.minute : 0)) do
         with_result(attempt, state == "refunded" ? "refunded" : "paid") do |session, intent|
-          session.payment_status = "unpaid" if state.in?(%w[expired failed])
+          session.payment_status = "unpaid" if state.in?(%w[expired processing failed])
+          intent.status = "processing" if state == "processing"
           session.status = "expired" if state == "expired"
           session.payment_intent = nil if state == "expired"
           intent.status = "requires_payment_method" if state == "failed"
           CourseCheckout.client.v1.checkout.sessions.define_singleton_method(:list) do |_|
             raise "searched early" if state == "waiting"
-            OpenStruct.new(data: state == "unclear" ? [ session, session ] : [ session ], has_more: false)
+            # The list can lag behind the checkout itself.
+            listed = state == "expired" ? OpenStruct.new(session.to_h.merge(status: "open")) : session
+            OpenStruct.new(data: state == "unclear" ? [ session, session ] : [ listed ], has_more: false)
           end
           review = CoursePaymentReview.new(event)
           result = review.check
@@ -306,6 +311,10 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
             release.call
             assert_equal [ state, session.id ], attempt.reload.values_at(:outcome, :stripe_session_id)
             assert_equal state, attempt.course_purchase.reload.status
+            if state == "failed"
+              get "/api/v1/course_checkouts/#{attempt.course_purchase_id}/status", headers: auth_headers(@buyer, school_slug: "csg")
+              assert response.parsed_body["bank_failed"]
+            end
           else
             assert_raises(CoursePaymentReview::Unconfirmed, &release)
             assert_equal "pending", attempt.reload.outcome

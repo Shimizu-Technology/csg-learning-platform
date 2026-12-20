@@ -98,8 +98,9 @@ class CoursePaymentMatch
       return unless sessions && sessions.data.one? && !sessions.has_more
 
       session = sessions.data.first
-      return unless session.client_reference_id.in?([ @purchase.id.to_s, @purchase.checkout_attempt_identifier ])
       known = @purchase.payment_attempts.find_by(stripe_session_id: session.id)
+      reference = known ? known.reference : @purchase.checkout_attempt_identifier
+      return unless session.client_reference_id.in?([ @purchase.id.to_s, reference ])
       return known if known
       return unless @purchase.stripe_session_id == session.id || @purchase.stripe_session_id.nil?
       if @purchase.stripe_session_id.nil?

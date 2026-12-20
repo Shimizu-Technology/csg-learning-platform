@@ -42,7 +42,7 @@ class CourseCheckoutRecovery
       false
     end
     CourseCheckout.explain!(attempt) if settled && !purchase.unmatched_payment?
-    raise CourseCheckout::Unavailable, closing ? CourseCheckout::CHECKING : CourseCheckout::REVIEW
+    raise CourseCheckout::Unavailable, closing && !settled ? CourseCheckout::CHECKING : CourseCheckout::REVIEW
   end
 
   # :found with the session, :none after a complete empty search, otherwise

@@ -461,9 +461,9 @@ it('checks again when a sleeping tab wakes, without hiding the wait message', as
 })
 
 it('shows terms that appear after the last try is settled as the next step, not an error', async () => {
-  const terms = { version: 'current', text: 'Current terms' }
+  const terms = { version: 'current', text: 'Old terms' }
   state.getCourseCheckoutStatus.mockResolvedValueOnce({ data: { ...response('starting').data, can_continue: true } })
-    .mockResolvedValue({ data: { ...response('failed').data, checkout_expired: true, can_continue: true, purchase_terms: terms } })
+    .mockResolvedValue({ data: { ...response('failed').data, checkout_expired: true, can_continue: true, purchase_terms: { version: 'newer', text: 'Current terms' } } })
   state.startCourseCheckout.mockResolvedValue({ error: 'Review and accept the terms.', errorCode: 'purchase_terms_required', errorPurchaseTerms: terms, status: 422 })
   await render()
   await act(async () => { [...container.querySelectorAll('button')].find(button => button.textContent === 'Continue checkout')?.click() })

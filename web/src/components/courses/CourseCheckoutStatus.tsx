@@ -84,6 +84,7 @@ export function CourseCheckoutStatus({
             setAlreadyOpenNotice(null)
           }
           setResult(response.data)
+          if (response.data.purchase_terms) setRequiredTerms(null)
           setChecking(false)
           if (canceled || !['pending', 'processing'].includes(response.data.status)) {
             clearTimeout(timeout)

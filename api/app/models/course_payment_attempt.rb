@@ -68,7 +68,8 @@ class CoursePaymentAttempt < ApplicationRecord
 
     update!(outcome: state, expire_required: false)
     if current? && course_purchase.status.in?(%w[pending expired])
-      course_purchase.update!(status: state, checkout_url: nil, checkout_expires_at: nil)
+      course_purchase.update!(status: state, checkout_url: nil, checkout_expires_at: nil,
+        stripe_session_id: course_purchase.stripe_session_id || stripe_session_id)
     end
   end
 end

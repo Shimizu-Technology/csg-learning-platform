@@ -64,6 +64,9 @@ class CoursePaymentReview
       end
       @sessions[intent] = session if intent
       safe, message = session_result(session)
+      if session.status == "expired" && session.payment_status == "unpaid"
+        @expired.concat(attempts.select { |a| a.stripe_session_id == id && a.stripe_session_id_changed? })
+      end
       record(id, safe, message, status: session.status, payment_status: session.payment_status, payment_intent: intent)
     end
     (payments | @sessions.keys).each do |id|
@@ -98,7 +101,6 @@ class CoursePaymentReview
     when :found
       # Saved only if staff clear the alert.
       attempt.stripe_session_id = session.id
-      @expired << attempt if session.status == "expired" && session.payment_status == "unpaid"
     when :none
       @failed << attempt
       record(attempt.reference, true, "Stripe has no checkout with this reference. Saving this check lets the buyer try again.")
