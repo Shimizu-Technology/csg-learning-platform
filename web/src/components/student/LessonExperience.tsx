@@ -221,16 +221,15 @@ export function LessonExperience({
             {completion ? completionLabel : `Course complete: You’ve finished ${outline?.course_title || 'your course'}.`}
           </h1>
           {completion
-            ? <p className="text-ink-secondary">{completion.course_completed ? 'You’ve finished the required work. You can return to your lessons while you have access.' : completion.all_work_handed_in ? 'Your instructor will confirm completion after reviewing your work.' : 'View the certificate issued by your school.'}</p>
+            ? <p className="text-ink-secondary">{completion.course_completed ? 'You’ve finished the required work. You can return to your lessons while you have access.' : completion.all_work_handed_in ? (lesson.review_offer === 'none' ? 'You’ve handed in all required work in this course.' : 'Your instructor will confirm completion after reviewing your work.') : 'View the certificate issued by your school.'}</p>
             : <p className="text-ink-secondary">
-              {navigation?.counts.completed_lessons} of {navigation?.counts.total_lessons} lessons finished. Any work
-              waiting for review will still receive instructor feedback.
+              {navigation?.counts.completed_lessons} of {navigation?.counts.total_lessons} lessons finished.{lesson.review_offer === 'none' ? '' : ' Any work waiting for review will still receive instructor feedback.'}
             </p>}
           {lesson.instructor && lesson.cohort_id && lesson.capabilities?.support_mode === 'guided_help' && lesson.capabilities?.features?.help_requests === true && (
             <PersonActions person={lesson.instructor} cohortId={lesson.cohort_id} />
           )}
           <LinkButton to={`/materials?cohort_id=${lesson.cohort_id}`} variant="secondary">
-            Review your course
+            {lesson.review_offer === 'none' ? 'Back to your course' : 'Review your course'}
           </LinkButton>
           <LinkButton to={`/dashboard?cohort_id=${lesson.cohort_id}`} variant="quiet">
             Back to Today

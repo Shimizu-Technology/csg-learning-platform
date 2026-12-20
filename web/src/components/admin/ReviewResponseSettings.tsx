@@ -19,6 +19,8 @@ export function ReviewResponseSettings({ cohortId, onDraftChange, savedResponse,
   const [offer, setOffer] = useState<Offer>(null)
   const [saved, setSaved] = useState<ReviewDraft>({})
   const [fallback, setFallback] = useState('')
+  const [reviewWorkMarked, setReviewWorkMarked] = useState<boolean | undefined>(undefined)
+  const [reviewWorkBlock, setReviewWorkBlock] = useState<FeatureSettingsData['course_review_work_block']>(null)
   const [loaded, setLoaded] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
@@ -34,6 +36,8 @@ export function ReviewResponseSettings({ cohortId, onDraftChange, savedResponse,
       setOffer(review)
       setSaved({ review_offer: review, review_response_time: time || null })
       setFallback(r.data.review_response_time_default || 'usually reviewed within 2 days')
+      setReviewWorkMarked(r.data.course_review_work_marked)
+      setReviewWorkBlock(r.data.course_review_work_block ?? null)
       setLoaded(true)
     }).catch(() => { if (active) setMessage('Could not load review settings.') })
     return () => { active = false }
@@ -98,6 +102,17 @@ export function ReviewResponseSettings({ cohortId, onDraftChange, savedResponse,
         <span className="font-semibold">Catalog preview</span><br />
         {courseReviewLine({ review_offer: offer, instructor_response_target: value.trim() || (offer ? null : fallback) })}
       </p>}
+      {cohortId && needsTime && reviewWorkMarked === false && (
+        <div role="status" data-testid="missing-course-review-work" className="rounded-xl border border-warning-line bg-warning-soft px-3.5 py-2.5 text-sm text-warning-ink">
+          <p className="font-semibold">No work is marked for review yet</p>
+          <p className="mt-1">Open a published lesson in this course’s curriculum and mark the one exercise or code challenge this review covers. Until one is marked, students won’t see a review promise in lessons.</p>
+        </div>
+      )}
+      {cohortId && needsTime && reviewWorkMarked === true && reviewWorkBlock && (
+        <p className="text-sm text-ink-secondary [overflow-wrap:anywhere]">
+          <span className="font-semibold">Reviewed work:</span> “{reviewWorkBlock.title}” in “{reviewWorkBlock.lesson_title}”.
+        </p>
+      )}
       {!onDraftChange && <Button disabled={!changes || saving || (!cohortId && !value.trim())} variant="secondary" onClick={() => void save()}>{saving ? 'Saving…' : cohortId ? 'Save review settings' : 'Save response time'}</Button>}
     </>}
     {children}

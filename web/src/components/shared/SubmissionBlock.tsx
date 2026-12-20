@@ -2,7 +2,7 @@ import { ViewerTimeText } from './ViewerTimeText'
 import { CheckCircle2, ChevronDown, ChevronUp, Code, History, Lock, RotateCcw, Send } from 'lucide-react'
 import { activeRunnerChecks, CODE_RUNNER_TIMEOUT_MS } from '../../lib/codeRunner'
 import { formatShortDate, formatViewerDateTime } from '../../lib/format'
-import { reviewTiming } from '../../lib/reviewCopy'
+import { lessonReviewPromise, lessonWaitingReviewText } from '../../lib/reviewCopy'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { Button } from '../ui/Button'
 import { CodeBlock } from './CodeBlock'
@@ -15,14 +15,28 @@ import { MarkdownRenderer } from './MarkdownRenderer'
 import type { ContentBlockController } from './useContentBlockController'
 
 export function SubmissionBlock({ controller, ...props }: ContentBlockRendererProps & { controller: ContentBlockController }) {
-  const { v2, setRevisionOpen, reviewResponseTime, submissions, latestSubmission, hasRedoRequest, canEditSubmission, submissionText, setSubmissionText, repoUrl, setRepoUrl, prUrl, setPrUrl, liveUrl, setLiveUrl, branchName, setBranchName, commitSha, setCommitSha, submissionNotes, setSubmissionNotes, showAdvancedRepoFields, setShowAdvancedRepoFields, isSubmitting, isSubmissionCheckpoint, isWorkBlock, detectedLang, runnerConfig, writtenSubmission, submissionType, usesGithubSyncSubmission, usesTextSubmission, usesRepoArtifactSubmission, requiresLiveUrl, workLocked, latestStatus, editAnswer, lockCopy, handleDraftChange, handleSubmit, submissionArtifacts, submissionStatusMessage } = controller
+  const { v2, setRevisionOpen, reviewMode, reviewResponseTime, submissions, latestSubmission, hasRedoRequest, canEditSubmission, submissionText, setSubmissionText, repoUrl, setRepoUrl, prUrl, setPrUrl, liveUrl, setLiveUrl, branchName, setBranchName, commitSha, setCommitSha, submissionNotes, setSubmissionNotes, showAdvancedRepoFields, setShowAdvancedRepoFields, isSubmitting, isSubmissionCheckpoint, isWorkBlock, detectedLang, runnerConfig, writtenSubmission, submissionType, usesGithubSyncSubmission, usesTextSubmission, usesRepoArtifactSubmission, requiresLiveUrl, workLocked, latestStatus, editAnswer, lockCopy, handleDraftChange, handleSubmit, submissionArtifacts, submissionStatusMessage } = controller
   const { submissionTextRevision, resetStarterCode } = controller
-  const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName, aiGradingNoticeActive } = props
+  const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName, courseReview, aiGradingNoticeActive } = props
   const starterCode = runnerConfig.enabled ? runnerConfig.starterCode ?? '' : ''
   // Only before the first submission: later attempts start from the student's own work.
   const canResetStarter = Boolean(starterCode) && !latestSubmission && submissionText !== starterCode && !workLocked && !isSubmitting
   const isNewRepoAttempt = v2 && hasRedoRequest
-  const aiGradingDisclosure = aiGradingNoticeActive && !readOnly && isWorkBlock && submissionType !== 'manual_complete' ? (
+  const unreviewed = reviewMode === 'unreviewed'
+  const preSubmitReviewPromise = !isStaff && !readOnly && reviewMode === 'included' && courseReview && latestStatus !== 'awaiting_review' && canEditSubmission && isWorkBlock && submissionType !== 'manual_complete'
+    ? lessonReviewPromise(courseReview, { reviewerName: v2 ? reviewerName : undefined })
+    : null
+  const waitingReview = latestStatus === 'awaiting_review'
+    ? lessonWaitingReviewText({
+        course: courseReview,
+        courseReviewIncluded: block.course_review_included,
+        v2,
+        reviewerName,
+        legacyResponseTime: reviewResponseTime,
+        canUpdate: !workLocked && (usesTextSubmission || usesRepoArtifactSubmission),
+      })
+    : null
+  const aiGradingDisclosure = aiGradingNoticeActive && !unreviewed && !readOnly && isWorkBlock && submissionType !== 'manual_complete' ? (
     <p data-testid="ai-grading-disclosure" className="text-xs leading-5 text-ink-muted">
       Your instructor may use AI assistance when reviewing submissions.{' '}
       <a
@@ -53,10 +67,15 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
               </div>
             </div>
           )}
-          {latestStatus === 'awaiting_review' && (
+          {waitingReview && (
             <div className={v2 ? 'flex items-start gap-2 rounded-xl border border-success-line bg-success-soft px-4 py-3 text-sm text-success-ink' : 'flex items-start gap-2 rounded-xl border border-line bg-surface-sunken px-4 py-3 text-sm text-ink-secondary'} role="status">
-              {v2 ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> : <History className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
-              <p><span className="font-semibold">{v2 ? 'Waiting for review.' : 'Submitted · waiting for review.'}</span> {v2 && reviewerName ? reviewerName : 'Your instructor'} will review it — {reviewTiming(reviewResponseTime)}. Feedback will appear here.{!workLocked && (usesTextSubmission || usesRepoArtifactSubmission) && ' You can still update this submission before they review it.'}</p>
+              {v2 || !waitingReview.waitingForReview ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> : <History className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
+              <p className={reviewMode === 'legacy' ? undefined : '[overflow-wrap:anywhere]'}><span className="font-semibold">{waitingReview.heading}</span>{waitingReview.body ? ` ${waitingReview.body}` : ''}</p>
+            </div>
+          )}
+          {preSubmitReviewPromise && (
+            <div data-testid="course-review-notice" className="rounded-xl border border-line bg-surface-sunken/70 px-4 py-3 text-sm text-ink-secondary [overflow-wrap:anywhere]">
+              {preSubmitReviewPromise}
             </div>
           )}
           {v2 && submissions.length > 0 && <div className="min-w-0 space-y-2">{submissions.map((sub, index) => <details key={sub.id} className="min-w-0 rounded-xl border border-line bg-surface-raised">
@@ -132,12 +151,16 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 <span className="font-semibold text-ink">{repositoryName || 'exercises'}</span> repository on GitHub.
               </p>}
               <p className="text-sm text-ink-muted">
-                {workLocked ? (readOnly ? 'This lesson is available for review. GitHub sync is disabled.' : 'GitHub sync is disabled after the submission window closes.') : 'Your instructor will sync and review your code from GitHub.'}
+                {workLocked
+                  ? (readOnly ? 'This lesson is available for review. GitHub sync is disabled.' : 'GitHub sync is disabled after the submission window closes.')
+                  : unreviewed
+                    ? 'Push your code to GitHub to save your work.'
+                    : 'Your instructor will sync and review your code from GitHub.'}
               </p>
               {aiGradingDisclosure}
             </div>
           ) : submissionType === 'manual_complete' ? null : !canEditSubmission ? (
-            <p className="text-sm text-ink-secondary">Exercise reviewed. Your work and feedback are above.</p>
+            <p className="text-sm text-ink-secondary">{unreviewed ? 'Your work and feedback are above.' : 'Exercise reviewed. Your work and feedback are above.'}</p>
           ) : !editAnswer ? null : usesTextSubmission ? (
             <div className="space-y-3 rounded-xl border border-line bg-surface-sunken/60 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -252,7 +275,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   onChange={(e) => handleDraftChange(() => setSubmissionNotes(e.target.value))}
                   disabled={workLocked || isSubmitting}
                   rows={4}
-                  placeholder="Anything your instructor should know about this submission."
+                  placeholder={unreviewed ? 'Optional notes about your submission.' : 'Anything your instructor should know about this submission.'}
                   className="app-control w-full"
                 />
               </label>
@@ -317,9 +340,13 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
               {submissionStatusMessage}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-ink-muted">
-                  {requiresLiveUrl
-                    ? 'Share the repo and deployed app you want reviewed.'
-                    : 'Share the repo you want reviewed. Notes are optional.'}
+                  {unreviewed
+                    ? (requiresLiveUrl
+                      ? 'Share your repository and deployed app links.'
+                      : 'Share your repository link. Notes are optional.')
+                    : (requiresLiveUrl
+                      ? 'Share the repo and deployed app you want reviewed.'
+                      : 'Share the repo you want reviewed. Notes are optional.')}
                 </p>
                 <Button
                   onClick={() => void handleSubmit()}

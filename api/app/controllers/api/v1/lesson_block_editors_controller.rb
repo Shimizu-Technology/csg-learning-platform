@@ -111,8 +111,10 @@ module Api
         visible_ids = cohort_scope.visible_ids(curriculum.id)
         submissions = Submission.where(content_block_id: block_ids, enrollment_id: school_enrollments.where(cohort_id: visible_ids).select(:id))
         weeks = [ mod.week_count, @lesson.release_day / 7 + 1 ].max + 1
+        review_work_block = curriculum.course_review_work_any_block
         {
           curriculum: CurriculumName.new(current_user, context: current_school_context).ref(curriculum),
+          course_review_work_block: review_work_block && CourseReviewWorkMark::Conflict.block_payload(review_work_block),
           module: {
             id: mod.id,
             name: mod.name,

@@ -38,6 +38,7 @@ class ContentBlock < ApplicationRecord
   validate :submission_runner_is_valid
   validate :study_helper_setting_allowed_for_block_type
   validate :study_helper_final_project_allowed_for_block_type
+  validate :course_review_work_allowed_for_block_type
   before_validation :clear_replaced_video_version_duration
   before_validation :establish_video_version_duration
   validate :video_versions_are_valid
@@ -54,6 +55,7 @@ class ContentBlock < ApplicationRecord
   after_update :deactivate_check_policies_if_non_exercise, if: :saved_change_to_block_type?
   after_save :audit_study_helper_setting_change, if: :saved_change_to_study_helper_setting?
   after_save :audit_study_helper_final_project_change, if: :saved_change_to_study_helper_final_project?
+  after_save :audit_course_review_work_change, if: :saved_change_to_course_review_work?
 
   WATCH_RESET_REQUIRED_MESSAGE = "Students have watched this video. Replace it from the web lesson editor, which asks before resetting their watch time.".freeze
 
@@ -72,6 +74,10 @@ class ContentBlock < ApplicationRecord
   # Every block marked as a course's final project, in any lesson state.
   scope :study_helper_final_project_in, ->(curriculum_id) {
     joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id }, study_helper_final_project: true)
+  }
+  # Every block marked as a course's reviewed work, in any lesson state.
+  scope :course_review_work_in, ->(curriculum_id) {
+    joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id }, course_review_work: true)
   }
 
   # Runs before the dependent destroys above, so a block that holds learner
@@ -640,5 +646,16 @@ class ContentBlock < ApplicationRecord
 
   def audit_study_helper_final_project_change
     SchoolAuditLedger.content_block_study_helper_final_project_saved(self)
+  end
+
+  def course_review_work_allowed_for_block_type
+    return unless course_review_work && will_save_change_to_course_review_work?
+    return if exercise_like?
+
+    errors.add(:course_review_work, "can only mark an exercise or code challenge block")
+  end
+
+  def audit_course_review_work_change
+    SchoolAuditLedger.content_block_course_review_work_saved(self)
   end
 end

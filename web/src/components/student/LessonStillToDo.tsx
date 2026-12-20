@@ -73,6 +73,7 @@ export function LessonStillToDo({
   onJump,
   showFinished = false,
   submissionsClosed = false,
+  reviewExpected = true,
 }: {
   blocks: LessonStepBlock[]
   status: LearnerStatus | undefined
@@ -81,6 +82,8 @@ export function LessonStillToDo({
   showFinished?: boolean
   /** When true, only unfinished reading and video steps are listed as actionable. */
   submissionsClosed?: boolean
+  /** False when submitted work in this lesson is not covered by a course review. */
+  reviewExpected?: boolean
 }) {
   if (!status) return null
   const allLeft = lessonStepsLeft(blocks)
@@ -92,7 +95,8 @@ export function LessonStillToDo({
 
   if (allLeft.length === 0) {
     if (!showFinished || (status !== 'done' && status !== 'awaiting_review')) return null
-    const waiting = status === 'awaiting_review'
+    const waiting = status === 'awaiting_review' && reviewExpected
+    const submittedWithoutReview = status === 'awaiting_review' && !reviewExpected
     return (
       <p
         role="status"
@@ -103,7 +107,7 @@ export function LessonStillToDo({
           ? <Clock3 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
         <span>
-          <span className="font-semibold">{LEARNER_STATUS[status].label}.</span>{' '}
+          <span className="font-semibold">{submittedWithoutReview ? 'Submitted.' : `${LEARNER_STATUS[status].label}.`}</span>{' '}
           {waiting ? 'Nothing else to do in this lesson until your instructor reviews it.' : 'Nothing left to do in this lesson.'}
         </span>
       </p>

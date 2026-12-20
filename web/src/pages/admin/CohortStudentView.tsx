@@ -558,6 +558,9 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
     requires_github?: boolean
     requires_submission?: boolean
     repository_name?: string | null
+    instructor?: { full_name?: string | null } | null
+    review_offer?: 'project' | 'check_card' | 'none' | null
+    instructor_response_target?: string | null
     submission_window?: { submissions_closed?: boolean; submissions_close_at?: string | null; week_number?: number | null }
     content_blocks: ContentBlock[]
   } | null>(null)
@@ -626,6 +629,8 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
           submissionsLocked={Boolean(lesson.submission_window?.submissions_closed)}
           submissionsCloseAt={lesson.submission_window?.submissions_close_at}
           submissionWeekNumber={lesson.submission_window?.week_number ?? undefined}
+          reviewerName={lesson.instructor?.full_name || undefined}
+          courseReview={lesson.review_offer !== undefined || lesson.instructor_response_target !== undefined ? { review_offer: lesson.review_offer, instructor_response_target: lesson.instructor_response_target } : undefined}
           readOnly
         />
       ))}

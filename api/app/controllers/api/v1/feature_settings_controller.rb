@@ -273,10 +273,15 @@ module Api
       def payload(school = settings_for_payload)
         defaults = FeatureSwitches.for_setting(school)
         review = cohort&.course_review(setting: school)
+        review_work_block = cohort&.course_review_work_block(context: current_school_context)
         { review_response_time: review ? review[:instructor_response_target] : school.review_response_time,
           review_offer: review&.fetch(:review_offer),
           review_response_time_override: cohort&.review_response_time,
           review_response_time_default: school.review_response_time,
+          **(cohort ? {
+            course_review_work_marked: review_work_block.present?,
+            course_review_work_block: review_work_block && CourseReviewWorkMark::Conflict.block_payload(review_work_block)
+          } : {}),
           features: FeatureSwitches.for(cohort: cohort, school: defaults), defaults: defaults,
           overrides: (cohort&.settings&.dig("features") || {}).slice(*FeatureSwitches::KEYS).except(*FeatureSwitches::NON_OVERRIDABLE_AT_COHORT),
           cohort: cohort && { id: cohort.id, name: cohort.name }, public_catalog_mode: school.public_catalog_mode,

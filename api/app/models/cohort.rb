@@ -574,6 +574,33 @@ class Cohort < ApplicationRecord
     content.exists?
   end
 
+  # The published marked piece of work inside this cohort's selected modules,
+  # when the course's review covers one piece of work. Used to show staff a
+  # clear readiness note without blocking checkout.
+  def course_review_work_block(context: SchoolContext.current)
+    return nil unless curriculum
+
+    modules = teaching_modules(context: context)
+    selected_ids = if content_defaults.nil?
+      modules.ids
+    else
+      content_defaults.filter_map { |id, defaults| id if defaults["assigned"] }
+    end
+    blocks = ContentBlock.joins(lesson: :curriculum_module)
+      .includes(:lesson)
+      .where(modules: { id: selected_ids, curriculum_id: curriculum_id }, course_review_work: true)
+      .merge(Lesson.active)
+    if context
+      blocks = blocks.merge(context.scope(Lesson).where(curriculum_id: curriculum_id))
+        .merge(context.scope(ContentBlock).where(curriculum_id: curriculum_id))
+    end
+    blocks.order(:id).first
+  end
+
+  def course_review_work_marked?(context: SchoolContext.current)
+    course_review_work_block(context: context).present?
+  end
+
   def valid_support_instructor?
     if SchoolContext.enabled?
       return false unless school_id && support_instructor_id
