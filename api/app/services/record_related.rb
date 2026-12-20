@@ -209,6 +209,7 @@ class RecordRelated
     work_blocks = blocks.select(&:gradable_work_block?)
     latest = latest_submissions(enrollment, blocks.map(&:id))
     review = LessonReviewStatus.for(lesson, latest)
+    review = nil if review == LessonReviewStatus::AWAITING_REVIEW && !awaiting_course_review?(cohort, enrollment, work_blocks, latest)
 
     items = [
       item("your_work", count: latest.size, value: review, content_block_id: work_blocks.first&.id, work_count: work_blocks.size)
@@ -223,6 +224,19 @@ class RecordRelated
     end
 
     result("lesson", lesson.id, items, cohort: cohort, lesson: lesson, view: "learner")
+  end
+
+  # A course with an explicit review offer waits only on its marked work, the
+  # same rule the lesson copy follows. Courses without an offer read as before.
+  def awaiting_course_review?(cohort, enrollment, work_blocks, latest)
+    offer = cohort[:review_offer] if cohort.has_attribute?(:review_offer)
+    return true if offer.blank?
+    return false unless %w[project check_card].include?(offer)
+
+    work_blocks.any? do |block|
+      block.course_review_work && block.exercise_like? && latest[block.id] && latest[block.id].grade.nil? &&
+        ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(block.submission_type_for(enrollment))
+    end
   end
 
   def staff_lesson_related(lesson)

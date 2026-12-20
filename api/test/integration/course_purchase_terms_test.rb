@@ -131,6 +131,15 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_equal "https://checkout.stripe.test/still-open", response.parsed_body.fetch("url")
       assert_equal [ :session_retrieve ], calls
     end
+    course.update!(review_response_time: "within 3 Guam business days", public_price_cents: course.public_price_cents + 100)
+    with_stripe_spy(retrieve_status: "expired") do |calls|
+      post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
+      assert_response :unprocessable_entity
+      assert_not_includes calls, :session_create
+    end
+    assert_equal "pending", CoursePurchase.find_by!(user: @buyer, cohort: course).status, "An unverified price refuses as before"
+    course.update!(review_response_time: nil, public_price_cents: course.public_price_cents - 100)
+
     with_stripe_spy(retrieve_status: "expired") do |calls|
       post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
       assert_response :unprocessable_entity

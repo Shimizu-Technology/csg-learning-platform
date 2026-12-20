@@ -184,6 +184,7 @@ class CourseCheckout
     end
 
     raise CohortFull, "This cohort is full" if cohort.full_for_checkout?(user: user)
+    raise Unavailable, "Course checkout is not available" unless cohort.offering_price_verification.present?
     raise ReviewTimeRequired, "Course checkout is not available" unless cohort.ready_for_new_checkout?
 
     captured_price_id = cohort.stripe_price_id
