@@ -235,7 +235,9 @@ it.each([
   const target = review_offer === 'none' ? null : review_offer ? 'within 3 Guam business days' : course.instructor_response_target
   state.api.getCourseOffering.mockResolvedValue({ data: { offering: { ...course, review_offer, instructor_response_target: target } } })
   await render()
-  expect(host.textContent).toContain(line)
+  expect(host.textContent).toContain('Study on your schedule')
+  expect(host.querySelector('article')?.textContent).toContain(line)
+  if (review_offer) expect(host.querySelector('h1 + p')?.textContent).toContain(line)
   if (review_offer) expect(host.textContent).not.toContain('usually within 2 days')
   if (review_offer === 'none') expect(host.textContent).not.toContain('get feedback')
 })
