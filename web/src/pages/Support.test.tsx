@@ -27,8 +27,9 @@ it('shows the platform support contact and public policy links', () => {
   expect(mainText).not.toContain('Privacy & account')
 
   const footerNav = page.querySelector('footer nav[aria-label="Footer"]')
-  expect(footerNav?.className).toContain('grid-cols-3')
+  expect(footerNav?.className).toContain('sm:flex-nowrap')
   expect(footerNav?.className).not.toContain('overflow-x-auto')
+  expect(footerNav?.querySelector('a')?.className).toContain('w-full')
   for (const link of Array.from(footerNav?.querySelectorAll('a') ?? [])) {
     expect(link.className).toContain('min-h-11')
   }

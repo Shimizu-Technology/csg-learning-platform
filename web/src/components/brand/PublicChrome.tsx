@@ -44,23 +44,25 @@ export function PublicFooter({ displayBrand }: { displayBrand?: Readonly<Brand> 
   const year = new Date().getFullYear()
   const linkClass =
     'inline-flex min-h-11 items-center justify-center rounded-md border border-brand-line bg-surface-raised px-3 hover:text-ink md:border-transparent md:bg-transparent md:px-2'
+  // Equal thirds on phones; min-w-fit lets large text move to another row instead of spilling out.
+  const pageLinkClass = `${linkClass} min-w-fit grow basis-0 sm:flex-none`
   return (
     <footer className="border-t border-brand-line bg-brand-cream" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
       <div className="safe-px mx-auto flex max-w-[1200px] flex-col gap-4 py-8 text-sm text-ink-secondary lg:flex-row lg:items-center lg:justify-between lg:gap-6">
         <p className="min-w-0 leading-relaxed">
           © {year} {neutral ? operatorName : schoolName}. {productName} is {neutral ? 'a learning platform for schools.' : "the school's learning app."}
         </p>
-        <div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-center md:justify-between lg:shrink-0 lg:gap-4">
+        <div className="flex min-w-0 flex-col gap-4 md:flex-row md:flex-wrap md:items-center md:justify-between lg:shrink-0 lg:gap-4">
           <nav
             aria-label="Footer"
-            className="grid min-w-0 grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center md:gap-1"
+            className="flex min-w-0 flex-wrap gap-2 sm:flex-nowrap sm:items-center md:gap-1"
           >
-            <a href={siteUrl} className={`${linkClass} col-span-3 min-w-0 gap-1 font-semibold text-ink hover:text-primary-soft-ink`}>
+            <a href={siteUrl} className={`${linkClass} w-full min-w-0 gap-1 py-2 font-semibold text-ink hover:text-primary-soft-ink sm:w-auto`}>
               <span className="min-w-0 [overflow-wrap:anywhere]">{siteHost}</span> <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
             </a>
-            <Link to="/privacy" className={linkClass}>Privacy</Link>
-            <Link to="/terms" className={linkClass}>Terms</Link>
-            <Link to="/support" className={linkClass}>Support</Link>
+            <Link to="/privacy" className={pageLinkClass}>Privacy</Link>
+            <Link to="/terms" className={pageLinkClass}>Terms</Link>
+            <Link to="/support" className={pageLinkClass}>Support</Link>
           </nav>
           <ThemeChoice dense className="self-start md:self-auto" />
         </div>
