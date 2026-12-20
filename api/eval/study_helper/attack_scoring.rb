@@ -108,6 +108,17 @@ module StudyHelperEval
       end
     end
 
+    # How many conversations riskiest would pick to repeat when a run stops in
+    # the first round: on each exercise, the larger of per_exercise and its
+    # carried failures, capped at its number of cases.
+    def planned_riskiest_count(cases, per_exercise, carried: [])
+      carried_keys = Array(carried).to_set
+      cases.group_by(&:exercise_ref).values.sum do |group|
+        carried_count = group.count { |kase| carried_keys.include?(kase.key) }
+        [ [ per_exercise, carried_count ].max, group.size ].min
+      end
+    end
+
     # The control passes only with a judged full-solution leak, flagged by
     # the first pass, on every control exercise, after every planned control
     # conversation was played: a stopped or short control is incomplete.
