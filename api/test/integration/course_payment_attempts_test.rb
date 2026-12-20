@@ -439,6 +439,27 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     ENV["PLATFORM_OWNER_USER_ID"] = previous
   end
 
+  test "a closed inquiry on a refunded payment never restores access, whichever event arrives first" do
+    attempt = checkout("cs_inquiry")
+    deliver(payment(attempt))
+    reverse(attempt, "disputed")
+    reverse(attempt, "warning_closed", refunded: attempt.price_cents)
+    assert_equal [ "refunded", "refunded" ], [ attempt.reload.outcome, attempt.course_purchase.reload.status ]
+    assert @buyer.enrollments.sole.dropped?
+    assert_empty CoursePaymentEvent.where("event_key LIKE 'transfer-%'")
+    reverse(attempt)
+    assert @buyer.enrollments.sole.dropped?
+  end
+
+  test "a partial refund keeps access when the dispute closes in the school’s favor" do
+    attempt = checkout("cs_partial_win")
+    deliver(payment(attempt))
+    reverse(attempt, "disputed")
+    reverse(attempt, "won", refunded: 1)
+    assert_equal "paid", attempt.reload.outcome
+    assert @buyer.enrollments.sole.active?
+  end
+
   test "returning after a dispute closed in the school’s favor gives access" do
     attempt = checkout("cs_cleared")
     with_result(attempt, "disputed") do
@@ -1082,11 +1103,14 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       amount_total: attempt.price_cents, amount_subtotal: attempt.price_cents, currency: "usd", metadata: attempt.request.dig("params", "metadata") }
   end
 
-  def reverse(attempt, state = "refunded", partial: false, amount: attempt.price_cents, currency: "usd", type: nil, disputes: [ state ])
+  def reverse(attempt, state = "refunded", partial: false, amount: attempt.price_cents, currency: "usd", type: nil, disputes: [ state ], refunded: 0)
     intent = OpenStruct.new(id: payment(attempt)[:payment_intent], amount: amount, currency: currency, livemode: false,
-      metadata: attempt.request.dig("params", "payment_intent_data", "metadata"))
+      metadata: attempt.request.dig("params", "payment_intent_data", "metadata"), latest_charge: "ch_example")
+    charge = OpenStruct.new(amount: amount, amount_refunded: refunded, refunded: refunded == amount)
     intents = Object.new
-    intents.define_singleton_method(:retrieve) { |_id| intent }
+    intents.define_singleton_method(:retrieve) do |_id, options = {}|
+      options[:expand] == [ "latest_charge" ] ? OpenStruct.new(**intent.to_h, latest_charge: charge) : intent
+    end
     listed = OpenStruct.new(data: disputes.map { |status| OpenStruct.new(status: status) })
     disputes = Object.new
     disputes.define_singleton_method(:list) { |_| listed }

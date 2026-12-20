@@ -15,7 +15,11 @@ class CoursePurchaseFulfillment
           unless intent.amount == attempt.price_cents && intent.currency == "usd"
             raise ActiveRecord::RecordNotSaved, "Payment total does not match"
           end
-          status = "paid"
+          # The refund event may arrive after this one, so read the charge itself.
+          charge = CourseCheckout.client.v1.payment_intents.retrieve(payment_intent_id, { expand: [ "latest_charge" ] }).latest_charge
+          raise ActiveRecord::RecordNotSaved, "Charge is unavailable" if charge.nil? || charge.is_a?(String)
+
+          status = CourseCheckout.fully_refunded?(charge) ? "refunded" : "paid"
         end
       end
       next if attempt.outcome == status
