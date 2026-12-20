@@ -5,6 +5,7 @@ class CourseCheckout
   class PriceChanged < Unavailable; end
   class PurchaseTermsRequired < Unavailable; end
   class CheckoutAlreadyOpen < Unavailable; end
+  class ReviewTimeRequired < Unavailable; end
 
   def self.enabled?
     !!(ActiveModel::Type::Boolean.new.cast(ENV["COURSE_CHECKOUT_ENABLED"]) &&
@@ -148,7 +149,7 @@ class CourseCheckout
       else
         begin
           prepare_attempt!(purchase, user, cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
-        rescue CohortFull, PriceChanged, PurchaseTermsRequired => error
+        rescue CohortFull, PriceChanged, PurchaseTermsRequired, ReviewTimeRequired => error
           if purchase.status == "pending" && purchase.stripe_session_id.present?
             purchase.update!(status: "expired", checkout_url: nil, checkout_expires_at: nil)
           end
@@ -219,7 +220,8 @@ class CourseCheckout
     end
 
     raise CohortFull, "This cohort is full" if cohort.full_for_checkout?(user: user)
-    raise Unavailable, "Course checkout is not available" unless cohort.ready_for_new_checkout?
+    raise Unavailable, "Course checkout is not available" unless cohort.offering_price_verification.present?
+    raise ReviewTimeRequired, "Course checkout is not available" unless cohort.ready_for_new_checkout?
 
     captured_price_id = cohort.stripe_price_id
     captured_price_cents = cohort.public_price_cents
