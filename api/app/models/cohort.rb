@@ -188,10 +188,20 @@ class Cohort < ApplicationRecord
   before_save :assign_public_slug
   validates :public_slug, uniqueness: true, format: { with: /\A[a-z0-9]+(?:-[a-z0-9]+)*\z/ }, allow_nil: true
   validate :public_slug_is_stable
+  validates :review_offer, inclusion: { in: %w[project check_card none] }, allow_nil: true, if: -> { has_attribute?(:review_offer) }
   validates :public_duration, :review_response_time, length: { maximum: 200 }
   before_validation :sync_purchase_terms
   validates :purchase_terms_text, length: { maximum: PurchaseTermsAcceptance::MAX_TEXT_LENGTH }, allow_nil: true,
     if: -> { has_attribute?(:purchase_terms_text) }
+
+  def course_review(setting: nil)
+    offer = self[:review_offer]
+    target = case offer
+    when nil then effective_review_response_time(setting: setting)
+    when "project", "check_card" then review_response_time.presence
+    end
+    { review_offer: offer, instructor_response_target: target }
+  end
 
   def effective_review_response_time(setting: nil)
     review_response_time.presence ||
@@ -419,12 +429,19 @@ class Cohort < ApplicationRecord
     current_purchase_terms
   end
 
-  def purchase_ready?(at: Time.current, require_verified_price: true, require_purchase_terms: true)
+  # What a fresh checkout needs beyond an open offering. A checkout that is
+  # already open keeps what it was sold under.
+  def ready_for_new_checkout?
+    offering_price_verification.present? && offering_readiness[:review_response_time_set] != false
+  end
+
+  def purchase_ready?(at: Time.current, require_verified_price: true, require_purchase_terms: true, require_review_time: true)
     return false unless checkout_eligible_delivery? && public_checkout_enabled? && guided_access_window_open?(at: at)
 
     readiness = offering_readiness
     readiness.delete(:price_verified) unless require_verified_price
     readiness.delete(:purchase_terms_set) unless require_purchase_terms
+    readiness.delete(:review_response_time_set) unless require_review_time
     readiness.values.all?
   end
 
@@ -534,6 +551,7 @@ class Cohort < ApplicationRecord
       published_content: published_selected_content?(context: context),
       cohort_active: active?
     }
+    readiness[:review_response_time_set] = review_response_time.present? if %w[project check_card].include?(self[:review_offer])
     readiness[:purchase_terms_set] = purchase_terms_present? if purchase_terms_required?
     readiness
   end

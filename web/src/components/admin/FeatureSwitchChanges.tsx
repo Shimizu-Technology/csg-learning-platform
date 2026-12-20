@@ -15,6 +15,9 @@ function formatSwitchValue(value: boolean | string | null): string {
   if (value === 'automatic') return 'Automatic'
   if (value === 'always') return 'Always show'
   if (value === 'hidden') return 'Hidden'
+  if (value === 'project') return 'Project review'
+  if (value === 'check_card') return 'One written reply to a check card'
+  if (value === 'none') return 'No project review'
   return String(value)
 }
 

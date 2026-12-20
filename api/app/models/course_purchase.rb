@@ -37,7 +37,9 @@ class CoursePurchase < ApplicationRecord
       "guided_access_ends_at" => cohort.guided? ? cohort.guided_access_ends_at&.iso8601 : nil,
       "guided_support_ends_at" => cohort.guided? ? cohort.guided_support_ends_at&.iso8601 : nil,
       "guided_access_months" => cohort.guided? ? cohort.guided_access_months : nil,
-      "guided_support_weeks" => cohort.guided? ? cohort.guided_support_weeks : nil
+      "guided_support_weeks" => cohort.guided? ? cohort.guided_support_weeks : nil,
+      # The review promised at sale, kept with the purchase.
+      **(cohort.has_attribute?(:review_offer) ? cohort.course_review.transform_keys(&:to_s) : {})
     }
   end
 

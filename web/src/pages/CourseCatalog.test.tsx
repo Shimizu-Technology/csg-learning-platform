@@ -150,6 +150,7 @@ it('shows public description and image without the internal curriculum label', a
 it('walks a buyer through Community Guidelines then unticked purchase terms and handles terms version updates', async () => {
   const selfPacedOffering = {
     ...offering,
+    review_offer: 'none',
     purchase_terms_required: true,
     purchase_terms_version: 'pt-version1',
     purchase_terms_text: 'Placeholder terms v1: refund rule and access period.',
@@ -188,6 +189,7 @@ it('walks a buyer through Community Guidelines then unticked purchase terms and 
 
   // Step 2: Purchase terms with two unticked boxes.
   expect(container.textContent).toContain('Review course terms')
+  expect(container.textContent).toContain('No project review')
   expect(container.textContent).toContain('Placeholder terms v1: refund rule and access period.')
   const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
   expect(checkboxes).toHaveLength(2)
@@ -472,6 +474,22 @@ it('still opens checkout after the community guidelines when the buyer stays on 
   window.location.hash = ''
 })
 
+it('shows the course’s current review with terms the server sends back', async () => {
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, purchase_terms_required: true, purchase_terms_version: 'pt-old', purchase_terms_text: 'Placeholder old terms.', review_offer: 'project', instructor_response_target: 'within 5 Guam business days' }] } })
+  state.startCourseCheckout.mockResolvedValueOnce({ data: null, errorCode: 'purchase_terms_required', error: 'Review the course terms.',
+    errorPurchaseTerms: { version: 'pt-new', text: 'Placeholder new terms.' }, errorCourseReview: { review_offer: 'none', instructor_response_target: null } })
+  await render('/courses?offering_id=13&checkout=terms')
+  expect(container.textContent).toContain('Your instructor will review your project within 5 Guam business days.')
+  const button = (label: string) => [...container.querySelectorAll('button')].find(el => el.textContent?.includes(label))!
+  for (const box of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
+  await act(async () => button('Continue to secure checkout').click())
+  expect(container.textContent).toContain('Placeholder new terms.')
+  expect(container.textContent).toContain('No project review')
+  expect(container.textContent).not.toContain('review your project')
+})
+
 it('shows terms the server asks for when the course changed after the page loaded', async () => {
   state.auth.isSignedIn = true
   state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }
@@ -487,6 +505,21 @@ it('shows terms the server asks for when the course changed after the page loade
   for (const box of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
   await act(async () => button('Continue to secure checkout').click())
   expect(state.startCourseCheckout).toHaveBeenLastCalledWith(13, { purchaseTermsVersion: 'pt-new', confirmedAdult: true })
+})
+
+it('describes each review separately in a mixed catalog', async () => {
+  const offers = [null, 'project', 'check_card', 'none']
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: offers.map((review_offer, id) => ({
+    ...offering, id, review_offer, instructor_response_target: 'within 5 Guam business days',
+  })) } })
+  await render()
+  expect(container.textContent).not.toContain('get feedback from a real instructor')
+  const cards = container.querySelectorAll('article')
+  expect(cards[0].textContent).toContain('Your instructor will review your work — within 5 Guam business days.')
+  expect(cards[1].textContent).toContain('Your instructor will review your project within 5 Guam business days.')
+  expect(cards[2].textContent).toContain('One written reply to your check card within 5 Guam business days.')
+  expect(cards[3].textContent).toContain('No project review')
+  expect(cards[3].textContent).not.toContain('business days')
 })
 
 it.each([

@@ -30,7 +30,7 @@ it('stages response edits for the cohort save instead of exposing an independent
   await act(async () => root.render(<ReviewResponseSettings cohortId={13} onDraftChange={draft} />))
   const field = host.querySelector('input')!
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'usually reviewed within 3 days'); field.dispatchEvent(new Event('input', { bubbles: true })) })
-  expect(draft).toHaveBeenLastCalledWith('usually reviewed within 3 days')
+  expect(draft).toHaveBeenLastCalledWith({ review_response_time: 'usually reviewed within 3 days' })
   expect(host.querySelector('button')).toBeNull()
   expect(api.saveFeatureSettings).not.toHaveBeenCalled()
 })
@@ -39,14 +39,38 @@ it('acknowledges an accepted save without overwriting a later edit', async () =>
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   const draft = vi.fn()
   api.getFeatureSettings.mockResolvedValue({ data: { review_response_time_override: 'usually reviewed within 2 days' } })
-  const render = (savedResponse?: { cohortId: number; value: string }) => act(async () => root.render(<ReviewResponseSettings cohortId={13} onDraftChange={draft} savedResponse={savedResponse} />))
+  const render = (savedResponse?: { cohortId: number; changes: { review_response_time: string } }) => act(async () => root.render(<ReviewResponseSettings cohortId={13} onDraftChange={draft} savedResponse={savedResponse} />))
   await render()
   const field = host.querySelector('input')!
   const edit = async (value: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value); field.dispatchEvent(new Event('input', { bubbles: true })) })
   await edit('usually reviewed within 4 days')
-  await render({ cohortId: 13, value: 'usually reviewed within 3 days' })
+  await render({ cohortId: 13, changes: { review_response_time: 'usually reviewed within 3 days' } })
   expect(field.value).toBe('usually reviewed within 4 days')
-  expect(draft).toHaveBeenLastCalledWith('usually reviewed within 4 days')
+  expect(draft).toHaveBeenLastCalledWith({ review_response_time: 'usually reviewed within 4 days' })
   await edit('usually reviewed within 2 days')
-  expect(draft).toHaveBeenLastCalledWith('usually reviewed within 2 days')
+  expect(draft).toHaveBeenLastCalledWith({ review_response_time: 'usually reviewed within 2 days' })
+})
+
+it('stages the promised review and its own reply time together', async () => {
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  const draft = vi.fn()
+  api.getFeatureSettings.mockResolvedValue({ data: { review_offer: null, review_response_time_default: 'within a week' } })
+  await act(async () => root.render(<ReviewResponseSettings cohortId={13} onDraftChange={draft} />))
+  const select = host.querySelector('select')!
+  const choose = (value: string) => act(async () => {
+    select.value = value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await choose('check_card')
+  expect(host.textContent).toContain('before enabling checkout')
+  expect(host.textContent).not.toContain('within a week')
+  const input = host.querySelector('input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'within 3 Guam business days')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(draft).toHaveBeenLastCalledWith({ review_offer: 'check_card', review_response_time: 'within 3 Guam business days' })
+  await choose('none')
+  expect(host.querySelector('input')).toBeNull()
+  expect(draft).toHaveBeenLastCalledWith({ review_offer: 'none' })
 })

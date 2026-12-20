@@ -6,6 +6,10 @@ import { EmailSupportButton } from '../ui/EmailSupportButton'
 import { publicBrand as brand } from '../../lib/brand'
 import { mailtoHref } from '../../lib/mailto'
 import type { api } from '../../lib/api'
+import type { components } from '../../types/api.generated'
+
+/** The review shown beside the terms. */
+export type CourseReview = components['schemas']['CourseReview']
 
 export interface PurchaseTermsAcceptanceInput {
   purchaseTermsVersion: string
@@ -18,7 +22,7 @@ export const CHECKOUT_ALREADY_OPEN_MESSAGE =
 export type CourseCheckoutOutcome =
   | { kind: 'redirect'; url: string }
   | { kind: 'community_terms'; version: string }
-  | { kind: 'purchase_terms'; terms: { version: string; text: string } | null; message: string }
+  | { kind: 'purchase_terms'; terms: { version: string; text: string; review?: CourseReview } | null; message: string }
   | { kind: 'already_open'; message: string }
   | { kind: 'error'; message: string; status?: number }
 
@@ -37,7 +41,7 @@ export function classifyCourseCheckoutResponse(
   if (result.errorCode === 'purchase_terms_required') {
     return {
       kind: 'purchase_terms',
-      terms: result.errorPurchaseTerms ?? null,
+      terms: result.errorPurchaseTerms ? { ...result.errorPurchaseTerms, review: result.errorCourseReview } : null,
       message: result.error || options.defaultTermsMessage,
     }
   }
@@ -199,6 +203,7 @@ export function PurchaseTermsPanel({
 
 interface PurchaseTermsGateProps {
   courseName: string
+  reviewLine?: string
   priceCents?: number | null
   accountEmail?: string | null
   termsVersion: string
@@ -212,6 +217,7 @@ interface PurchaseTermsGateProps {
 
 export function PurchaseTermsGate({
   courseName,
+  reviewLine,
   priceCents,
   accountEmail,
   termsVersion,
@@ -258,6 +264,7 @@ export function PurchaseTermsGate({
                 {courseName}
                 {typeof priceCents === 'number' && priceCents > 0 ? ` · $${(priceCents / 100).toFixed(2)} USD one-time` : ''}
               </p>
+              {reviewLine && <p className="mt-2 text-sm text-ink-secondary [overflow-wrap:anywhere]">{reviewLine}</p>}
             </div>
             <div className="space-y-4 px-5 py-4 sm:px-8 sm:py-5">
               {accountEmail && (

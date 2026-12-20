@@ -83,7 +83,7 @@ describe('automatic public catalog availability', () => {
     seat_limit: null, seats_taken: null, seats_remaining: null, sold_out: false,
     description: 'Public copy', image_url: null, outcomes: null, duration: null, prerequisites: null, preview: null, slug: `course-${id}`, syllabus: [], lesson_count: 0, id, name: 'Sample course', curriculum_name: 'Foundations', checkout_available,
     price_cents: 14900, currency: 'USD', access_months: 12, instructor_message_weeks: 6,
-    instructor_response_target: '2 Guam business days', includes_private_meetings: false,
+    review_offer: null, instructor_response_target: '2 Guam business days', includes_private_meetings: false,
     includes_individual_project_review: false,
     purchase_terms_required: true, purchase_terms_version: null, purchase_terms_text: null,
   })) } })
