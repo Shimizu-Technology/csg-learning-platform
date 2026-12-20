@@ -266,6 +266,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
         assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
         assert_equal current_version, response.parsed_body.dig("purchase_terms", "version")
         assert_equal TERMS_V1, response.parsed_body.dig("purchase_terms", "text")
+        assert_equal @csg_self_paced.course_review.stringify_keys, response.parsed_body.fetch("course_review")
         assert_empty calls
         assert_equal 0, @csg_self_paced.seats_taken
         assert_equal 0, CoursePurchase.count
