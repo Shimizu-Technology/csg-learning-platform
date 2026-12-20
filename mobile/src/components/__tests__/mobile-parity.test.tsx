@@ -235,3 +235,13 @@ test.each([null, 'none', 'check_card'])('Today separates submitted and waiting w
   if (review_offer === 'none') expect(screen.queryByText(/Waiting on|will send/)).toBeNull();
   else expect(screen.getAllByText('Your instructor will send one written reply to your check card.').length).toBeGreaterThan(0);
 });
+
+test('Today shows no waiting card when none of the listed work gets a review', () => {
+  const item = { submission_id: 1, lesson_title: 'First', course_review_included: false };
+  const dashboard = {
+    cohort: { id: 3 }, modules: [],
+    student_today: { review_offer: 'project', needs_you: { items: [], count: 0 }, waiting: { count: 6, items: [item] } },
+  } as unknown as StudentDashboard;
+  const screen = withQuery(<StudentTodayV2 dashboard={dashboard} githubApp={false} refresh={jest.fn()} />);
+  expect(screen.queryByText(/Waiting on/)).toBeNull();
+});

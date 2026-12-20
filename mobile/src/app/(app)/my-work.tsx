@@ -151,16 +151,17 @@ export default function MyWork() {
             </View>
           )}
 
-          <View style={styles.segmented} accessibilityRole="tablist">
+          <View style={[styles.segmented, !legacy && styles.wrappedSegments]} accessibilityRole="tablist">
             {tabs.map((tab) => {
               const active = activeTab === tab.key;
               const count = lists[tab.key].length;
-              const label = legacy ? tab.label : tab.key === 'graded' ? 'Graded' : tab.key === 'waiting' ? 'Waiting for review' : tab.label;
+              const label = !legacy && tab.key === 'graded' ? 'Graded' : tab.label;
               return (
                 <PressableScale
                   key={tab.key}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: active }}
+                  accessibilityLabel={legacy ? undefined : `${label}${tab.key === 'waiting' ? ' for review' : ''}, ${count}`}
                   onPress={() => {
                     if (!active) haptic('selection');
                     setSelectedTab(tab.key);
@@ -233,7 +234,7 @@ export default function MyWork() {
                       style={styles.itemTap}
                     >
                       <View style={styles.itemTop}>
-                        <View style={[styles.statusTile, item.status === 'redo' ? styles.warningTile : item.status === 'graded' ? styles.successTile : null]}>
+                        <View style={[styles.statusTile, item.status === 'redo' ? styles.warningTile : isSubmitted || item.status === 'graded' ? styles.successTile : null]}>
                           {isSubmitted ? (
                             <ClipboardCheck color={c.status.success.fg} size={16} />
                           ) : item.status === 'redo' ? (
@@ -255,7 +256,7 @@ export default function MyWork() {
                       </View>
                     </PressableScale>
                     {activeTab === 'waiting' && !item.expected_review_on && !legacy && (
-                      <Text style={styles.expectedReview}>{homeReviewPromise(work, work.reviewer?.full_name?.split(' ')[0])}</Text>
+                      <Text style={styles.expectedReview}>{homeReviewPromise(work, work.reviewer?.full_name?.trim().split(/\s+/)[0])}</Text>
                     )}
                     {activeTab === 'waiting' && !!item.expected_review_on && (
                       <Text style={styles.expectedReview}>
@@ -354,7 +355,9 @@ const useStyles = makeStyles(({ colors: c, radius }) => StyleSheet.create({
     gap: 6,
     paddingHorizontal: 8,
   },
-  stackedSegment: { flexDirection: 'column', paddingHorizontal: 0, gap: 2 },
+  // Each tab keeps its words whole. With large text the tabs use a second row.
+  wrappedSegments: { flexWrap: 'wrap' },
+  stackedSegment: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto', flexDirection: 'column', paddingVertical: 6, gap: 2 },
   segmentActive: {
     backgroundColor: c.surface.raised,
     borderWidth: StyleSheet.hairlineWidth,

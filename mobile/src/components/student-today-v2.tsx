@@ -95,7 +95,8 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
   const rows = today.waiting?.items ?? [];
   const waitingItems = rows.filter(item => waitsForReview(course, item));
   // Today lists at most five items. Keep the server total for the other pages.
-  const waitingCount = courseReviewMode(course) === 'unreviewed' ? 0 : (today.waiting?.count ?? 0) - rows.length + waitingItems.length;
+  const waitingCount = courseReviewMode(course) === 'unreviewed' || (!legacy && !waitingItems.length) ? 0
+    : Math.max((today.waiting?.count ?? 0) - rows.length, 0) + waitingItems.length;
   const workCopy = legacy ? 'Submissions, redos, and instructor feedback'
     : today.submitted_count ? `Submitted (${today.submitted_count})` : 'Open My work to see what you’ve submitted.';
   const questionItems = today.questions?.items ?? [];
@@ -227,7 +228,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
           {coursePercent !== null && counts && (
             <View style={styles.progressBlock}>
               <View style={styles.progressHeader}>
-                <Text style={styles.meta}>
+                <Text style={[styles.meta, styles.flex]}>
                   {counts.completed_lessons} of {counts.total_lessons} lessons {legacy ? 'completed' : 'done or submitted'}
                 </Text>
                 <Text style={styles.progressPercent}>{coursePercent}%</Text>
@@ -441,7 +442,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
           </View>
           <Text style={styles.meta}>
             {legacy ? `${waitingCount} waiting for review${today.review_response_time ? ` · ${today.review_response_time}` : ''}`
-              : homeReviewPromise(course, today.reviewer?.full_name?.split(' ')[0])}
+              : homeReviewPromise(course, today.reviewer?.full_name?.trim().split(/\s+/)[0])}
           </Text>
           <View style={styles.list}>
             {waitingItems.map((item, idx) => {

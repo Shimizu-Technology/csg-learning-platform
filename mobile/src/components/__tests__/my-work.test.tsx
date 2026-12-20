@@ -146,6 +146,7 @@ describe('MyWork screen', () => {
       else {
         expect(view.getByText('Your instructor will review your project.')).toBeTruthy();
         expect(view.queryByText('Second')).toBeNull();
+        expect(view.getByRole('tab', { name: 'Waiting for review, 1' })).toBeTruthy();
       }
       fireEvent.press(view.getByRole('tab', { name: /Submitted/ }));
       expect(view.getByLabelText('Open Second, Submitted')).toBeTruthy();

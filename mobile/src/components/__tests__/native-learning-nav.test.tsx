@@ -360,12 +360,14 @@ test.each([null, 'none', 'project'])('Today, Learn and the module agree on hande
   const lesson = { ...openLesson, completed: true, learner_status: 'awaiting_review', submitted_without_review: review_offer === 'project' };
   const lessons = [lesson, { ...lesson, id: 79, title: 'Second', submitted_without_review: false }];
   dashboard.mockResolvedValue({ dashboard: {
-    ...demoDashboard, review_offer, continue_lesson: null, action_items: [], recently_graded: [],
+    ...demoDashboard, review_offer, continue_lesson: null, action_items: [],
+    recently_graded: [{ submission_id: 5, lesson_id: 78, lesson_title: 'Loops', grade: 'A' }],
     modules: [{ ...moduleFixture, lessons }],
   } });
   const home = mount(<TodayScreen />);
   await home.findByText(review_offer === 'project' ? 'Your instructor will review your project.'
     : review_offer === 'none' ? 'You’re caught up' : 'Your instructor is reviewing 2 pieces of work.');
+  expect(home.getByText(review_offer ? /^Graded · / : /^Reviewed · /)).toBeTruthy();
   home.unmount();
 
   const submitted = review_offer === 'none' ? 2 : review_offer ? 1 : 0;
