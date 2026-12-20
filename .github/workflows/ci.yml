@@ -206,7 +206,8 @@ jobs:
             max_prepared: 0
           - prepared: true
             max_prepared: 100
-    timeout-minutes: 60
+    # Usually 36 to 56 minutes, but a slow runner has passed 60.
+    timeout-minutes: 90
     # Ruby 3.3.7 has a prebuilt toolchain on this pinned runner image.
     runs-on: ubuntu-24.04
 
