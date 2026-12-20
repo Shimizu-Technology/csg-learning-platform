@@ -1,10 +1,11 @@
 export type ReviewStatus = 'awaiting_review' | 'redo_requested' | 'reviewed' | null | undefined
 
-export type LearnerStatus = 'done' | 'awaiting_review' | 'redo' | 'in_progress' | 'open' | 'upcoming' | 'closed'
+export type LearnerStatus = 'submitted' | 'done' | 'awaiting_review' | 'redo' | 'in_progress' | 'open' | 'upcoming' | 'closed'
 
 export type StatusTone = 'success' | 'pending' | 'warning' | 'neutral' | 'quiet'
 
 export const LEARNER_STATUS: Record<LearnerStatus, { label: string; shortLabel: string; tone: StatusTone }> = {
+  submitted: { label: 'Submitted', shortLabel: 'Submitted', tone: 'success' },
   done: { label: 'Done', shortLabel: 'Done', tone: 'success' },
   awaiting_review: { label: 'Submitted · waiting for review', shortLabel: 'Waiting for review', tone: 'pending' },
   redo: { label: 'Redo requested', shortLabel: 'Redo', tone: 'warning' },
@@ -24,7 +25,7 @@ interface LessonStatusInput {
 
 /**
  * One truthful status for a lesson. Review outcomes win over the stored
- * completion flag: submitted work is not "done" until an instructor reviews it,
+ * completion flag: covered work waits for feedback,
  * and a redo is open work even though the learner already submitted once.
  */
 export function learnerLessonStatus({ completed, available = true, submissionsClosed, reviewStatus, partial }: LessonStatusInput): LearnerStatus {
@@ -44,6 +45,7 @@ export function learnerLessonStatus({ completed, available = true, submissionsCl
  * older servers omit it, so the shared local rule above stays as the fallback.
  */
 export function lessonStatus(lesson: {
+  submitted_without_review?: boolean
   learner_status?: LearnerStatus | null
   completed?: boolean
   available?: boolean
@@ -51,6 +53,7 @@ export function lessonStatus(lesson: {
   completed_blocks?: number
   submission_window?: { submissions_closed?: boolean } | null
 }): LearnerStatus {
+  if (lesson.submitted_without_review) return 'submitted'
   if (lesson.learner_status) return lesson.learner_status
   return learnerLessonStatus({
     completed: lesson.completed,
@@ -62,7 +65,8 @@ export function lessonStatus(lesson: {
 }
 
 /** Weekly-plan items carry the server's learner status, or (older payloads) the coarse state plus the additive review status. */
-export function weeklyItemStatus(item: { state: string; review_status?: ReviewStatus; learner_status?: LearnerStatus | null }): LearnerStatus {
+export function weeklyItemStatus(item: { submitted_without_review?: boolean; state: string; review_status?: ReviewStatus; learner_status?: LearnerStatus | null }): LearnerStatus {
+  if (item.submitted_without_review) return 'submitted'
   if (item.learner_status) return item.learner_status
   return learnerLessonStatus({
     completed: item.state === 'completed',

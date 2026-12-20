@@ -523,3 +523,34 @@ it('shows no deadline on Today for a self-paced cohort without submission window
   await render('/dashboard?cohort_id=9', <TodayRoute />)
   expect(text()).not.toContain('Submission deadline:')
 })
+
+it.each([null, 'none', 'project', 'check_card'])('shows the course promise on welcome, Today, Start here and Dashboard (%s)', async offer => {
+  const review = { review_offer: offer, instructor_response_target: offer === 'none' ? null : 'within 5 Guam business days' }
+  const expected = offer === 'project' ? 'will review your project within 5 Guam business days.'
+    : offer === 'check_card' ? 'will send one written reply to your check card within 5 Guam business days.' : null
+  for (const v2 of [true, false]) {
+    state.cohort = { ready: true, selectedCohort: cohort(9, v2), selectedCohortId: 9, error: null }
+    for (const first of [true, false]) {
+      const waiting = !first && offer !== 'none'
+      const today = studentToday({
+        ...review, first_run: first, next_lesson: null, needs_you: { count: 0, items: [] },
+        reviewer: person(2, 'Taylor Example'), waiting: { count: waiting ? 1 : 0, items: waiting ? [work(2, 'waiting')] : [] },
+        support: { mode: 'course_question', support_expires_at: '2031-03-03T14:00:00Z', ended: false },
+      })
+      const base = onDashboard(today)
+      const dashboard = {
+        ...base, ...review, start_here: first, action_items: [], continue_lesson: null,
+        course_access: { support_expires_at: '2031-03-03T14:00:00Z' },
+        modules: base.modules.map(mod => ({ ...mod, lessons: mod.lessons.map(lesson => ({
+          ...lesson, completed: true, learner_status: waiting && lesson.id === 11 ? 'awaiting_review' : 'done',
+        })) })),
+      }
+      mocks.getDashboard.mockResolvedValue({ data: { dashboard } })
+      await render('/dashboard', <TodayRoute />)
+      expect(text()).toContain(first ? v2 ? 'Welcome,' : 'Start here' : v2 ? 'Your instructor' : 'Welcome back')
+      if (offer === 'none') expect(text()).not.toMatch(/review|business days|within 2 days/i)
+      if (expected) expect(text()).toContain(expected)
+      if (first || v2) expect(text()).toContain('Mar 4, 2031, 12:00 AM ChST')
+    }
+  }
+})

@@ -283,3 +283,14 @@ it('labels a personal-pace end date "Final project due" only for a chosen pace w
   expect(container.textContent).toContain('Plan ends Sun, Dec 20')
   expect(container.textContent).not.toContain('Final project due')
 })
+
+it('shows submitted work and a conditional question deadline before the first open', async () => {
+  const outline = program()
+  outline.review_offer = 'none'
+  outline.support_expires_if_opened_now = '2031-03-03T14:00:00Z'
+  outline.modules[0].groups[1].lessons[0].submitted_without_review = true
+  await render(outline)
+  expect(container.textContent).toContain('Submitted')
+  expect(container.textContent).toContain('If you open it now, it ends on Mar 4, 2031, 12:00 AM ChST.')
+  expect(container.textContent).not.toMatch(/waiting for review/i)
+})

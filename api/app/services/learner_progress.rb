@@ -507,6 +507,31 @@ class LearnerProgress
       .sort_by { |submission| [ submission.created_at, submission.id ] }
   end
 
+  # Staff still see every ungraded attempt. Only the learner's waiting
+  # list and lesson labels depend on what the course includes.
+  def student_waiting
+    @student_waiting ||= awaiting_review_submissions.select do |submission|
+      block = submission.content_block
+      !@cohort[:review_offer] || (block.course_review_work && block.course_review_included?(@cohort, block.submission_type_for(enrollment)))
+    end
+  end
+
+  def submitted_without_review?(entry)
+    return false unless @cohort[:review_offer] && entry.review_status == LessonReviewStatus::AWAITING_REVIEW
+
+    @waiting_lesson_ids ||= student_waiting.map { |submission| submission.content_block.lesson_id }.to_set
+    !@waiting_lesson_ids.include?(entry.lesson.id)
+  end
+
+  # Keep the existing status vocabulary for installed clients.
+  def student_fields(entry, key: :learner_status)
+    submitted = submitted_without_review?(entry)
+    fields = { key => submitted && entry.completed ? Status::DONE : entry.status }
+    fields[:review_status] = submitted ? nil : entry.review_status if key == :learner_status
+    fields[:submitted_without_review] = true if submitted && entry.completed
+    fields
+  end
+
   # Latest attempts with a final grade, newest first, plus Redo on work that
   # isn't reviewed (past feedback, not work to do). Together with the redo and
   # awaiting lists this is every latest attempt the learner has graded or not.

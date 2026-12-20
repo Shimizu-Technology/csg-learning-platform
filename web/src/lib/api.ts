@@ -1056,6 +1056,7 @@ export const api = {
       `/api/v1/course_outline${queryString({
         cohort_id: cohortId,
         student_id: studentId,
+        include_question_period: 'true',
         include_unassigned: options?.includeUnassigned ? 'true' : undefined,
       })}`,
     ),

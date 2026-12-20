@@ -4,7 +4,8 @@ import { TERMS } from '../../lib/glossary'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../../lib/api'
-import { formatShortDate } from '../../lib/format'
+import { formatShortDateTime } from '../../lib/format'
+import { helpPeriodText } from '../../lib/helpPeriod'
 import { prefillCourseQuestion } from '../../lib/courseQuestion'
 import { useAuthContext } from '../../contexts/AuthContext'
 import type { LearnerCapabilities } from '../../types/api'
@@ -47,11 +48,17 @@ export function CourseSupport({ capabilities, cohortId, contextLabel, contextPat
     }
   }
 
+  const period = capabilities?.support_expires_at
+    ? capabilities.support_mode === 'course_question'
+      ? `You can ask for help until ${formatShortDateTime(capabilities.support_expires_at)}.`
+      : `${TERMS.helpPeriod} end date: ${formatShortDateTime(capabilities.support_expires_at)}.`
+    : helpPeriodText(capabilities)
   if (capabilities?.features?.help_requests === false) return null
 
   return <div className="space-y-2 text-sm text-ink-secondary">
     {active ? <Button variant="secondary" disabled={opening} onClick={() => void openQuestion()}>{opening ? 'Opening conversation…' : buttonLabel}</Button>
-      : <p>{capabilities?.support_expires_at ? `${TERMS.helpPeriod} end date: ${formatShortDate(capabilities.support_expires_at)}.` : 'Asking an instructor for help isn’t available for this course.'}</p>}
+      : !period && <p>Asking an instructor for help isn’t available for this course.</p>}
+    {period && <p>{period}</p>}
     {error && <p role="alert" className="text-danger-ink">{error}</p>}
     {!active || error ? <AnchorButton variant="quiet" size="sm" href={mailtoHref(brand.supportEmail, `${brand.productName} account support`)}>{TERMS.contactSchool}</AnchorButton> : null}
   </div>

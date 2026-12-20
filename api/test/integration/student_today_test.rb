@@ -1,4 +1,5 @@
 require "test_helper"
+require_relative "../support/legacy_csg_stamp"
 require_relative "../support/query_counter"
 
 # W8 PR 8.2: the redesigned Today (`dashboard.today`) and My work. Statuses,
@@ -6,6 +7,7 @@ require_relative "../support/query_counter"
 # student experience off gets today's payload unchanged.
 class StudentTodayTest < ActionDispatch::IntegrationTest
   include QueryCounter
+  include LegacyCsgStamp
 
   ZONE = Time.find_zone!("Pacific/Guam")
   # Wednesday of week 7 for a cohort that started Monday, Oct 5.
@@ -361,7 +363,131 @@ class StudentTodayTest < ActionDispatch::IntegrationTest
     assert_nil fetch_today["continue_watching"]
   end
 
+  [ nil, "none", "project", "check_card" ].each do |offer|
+    test "home and work lists reflect #{offer || 'existing'} course feedback" do
+      prepare_course_school
+      @cohort.update!(review_offer: offer, review_response_time: "within 5 Guam business days")
+      covered, other, redo_lesson = @weeks[1]
+      covered.content_blocks.last.update!(course_review_work: true)
+      assert_empty fetch_work["waiting"]
+      submit(other)
+      assert_equal offer ? 0 : 1, fetch_today.dig("waiting", "count")
+      submit(covered)
+      submit(redo_lesson, grade: "R", feedback: "Explain the last step.")
+      submit(@weeks[2].first, grade: "A", feedback: "Clear steps.")
+      work = fetch_work
+      today = fetch_today
+      dashboard = response.parsed_body["dashboard"]
+      expected = { nil => 2, "none" => 0 }.fetch(offer, 1)
+      [ work, today, dashboard ].each do |payload|
+        assert_equal [ offer, %w[project check_card].include?(offer) ? "within 5 Guam business days" : nil ], payload.values_at("review_offer", "instructor_response_target")
+        assert_equal offer == "none" ? "" : "within 5 Guam business days", payload["review_response_time"]
+      end
+      assert_equal expected, work.dig("counts", "waiting")
+      assert_equal expected, today.dig("waiting", "count")
+      assert_equal 2 - expected, today["submitted_count"] if offer
+      assert_equal 2 - expected, Array(work["submitted"]).size
+      assert_equal "Explain the last step.", work.dig("needs_you", 0, "feedback")
+      assert_equal "Clear steps.", today.dig("recently_graded", 0, "feedback")
+      assert_equal [ covered.id ], work["waiting"].pluck("lesson_id") if expected == 1
+      rows = dashboard["modules"].flat_map { |mod| mod["lessons"] }.index_by { |row| row["id"] }
+      assert_equal offer ? "done" : "awaiting_review", rows[other.id]["learner_status"]
+      assert_equal offer == "none" ? "done" : "awaiting_review", rows[covered.id]["learner_status"]
+      assert_equal "redo", rows[redo_lesson.id]["learner_status"]
+      assert_equal 2, LearnerProgress.new(@enrollment).awaiting_review_submissions.size
+      get "/api/v1/course_outline", params: { cohort_id: @cohort.id }, headers: headers(@student)
+      assert_response :success
+      outline = response.parsed_body.fetch("outline")
+      lessons = outline["modules"].flat_map { |mod| mod["groups"] }.flat_map { |group| group["lessons"] }.index_by { |row| row["id"] }
+      assert_equal rows[other.id]["learner_status"], lessons[other.id]["status"]
+      assert_equal !!offer, !!lessons[other.id]["submitted_without_review"]
+      get "/api/v1/records/lesson/#{other.id}/related", params: { cohort_id: @cohort.id }, headers: headers(@student)
+      assert_response :success
+      row = response.parsed_body.dig("related", "items").find { |item| item["key"] == "your_work" }
+      assert_equal !offer, row["value"] == "awaiting_review"
+
+      @enrollment.update!(status: :paused, paused_at: NOW)
+      past = fetch_work
+      assert past["read_only"]
+      assert_equal expected, past.dig("counts", "waiting")
+      assert_not past.dig("needs_you", 0, "can_resubmit")
+      assert_equal "Explain the last step.", past.dig("needs_you", 0, "feedback")
+    end
+  end
+
+  test "weekly and personal plans count only the promised reply, even with no time set" do
+    prepare_course_school
+    @cohort.update!(review_offer: "check_card", review_response_time: nil)
+    covered, other = @weeks[7]
+    covered.content_blocks.last.update!(course_review_work: true)
+    [ covered, other ].each do |lesson|
+      complete(lesson)
+      submit(lesson)
+    end
+    get "/api/v1/weekly_plan", params: { cohort_id: @cohort.id }, headers: headers(@student)
+    assert_response :success
+    week = response.parsed_body.fetch("weekly_plan")
+    assert_equal "check_card", week["review_offer"]
+    assert_nil week["instructor_response_target"]
+    required = week.fetch("required").index_by { |row| row["lesson_id"] }
+    assert_equal "awaiting_review", required.fetch(covered.id)["learner_status"]
+    assert required.fetch(other.id)["submitted_without_review"]
+    LearningPlan.create!(enrollment: @enrollment, title: "Finish the exercises", target_date: NOW.to_date + 1.week,
+      milestones: [ { "title" => "Practice", "due_on" => (NOW.to_date + 1.week).iso8601, "lesson_ids" => [ covered.id, other.id ] } ])
+    fetch_today
+    assert_equal 1, response.parsed_body.dig("dashboard", "personal_plan", "awaiting_review_count")
+    @cohort.update!(review_offer: "none")
+    fetch_today
+    assert_equal 0, response.parsed_body.dig("dashboard", "personal_plan", "awaiting_review_count")
+  end
+
+  test "the question period is conditional before opening, capped by access, and ends at Guam midnight" do
+    @cohort.update!(course_delivery: "self_paced", end_date: nil)
+    prepare_course_school
+    midnight = NOW.tomorrow.beginning_of_day
+    @enrollment.update!(access_expires_at: midnight)
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, include_question_period: true }, headers: headers(@student)
+    assert_response :success
+    assert_equal midnight, Time.iso8601(response.parsed_body.dig("outline", "support_expires_if_opened_now"))
+    assert_nil @enrollment.reload.first_opened_at
+    support = fetch_today.fetch("support")
+    assert_equal midnight, Time.iso8601(support.fetch("support_expires_at"))
+    assert_not support["ended"]
+    @enrollment.reload.update!(access_expires_at: midnight + 1.week)
+    travel_to midnight
+    assert fetch_today.dig("support", "ended")
+  end
+
+  test "two enrollments sharing lessons use their own offer and time" do
+    @cohort.update!(review_offer: "project", review_response_time: "2 days")
+    other = Cohort.create!(curriculum: @curriculum, name: "Another course", start_date: NOW.to_date, status: :active, review_offer: "none")
+    enrollment = other.enrollments.create!(user: @student, status: :active)
+    enrollment.module_assignments.create!(curriculum_module: @course)
+    prepare_course_school
+    get "/api/v1/session", headers: headers(@student)
+    assert_response :success
+    courses = response.parsed_body.fetch("enrollments").pluck("cohort").index_by { |row| row["id"] }
+    assert_equal [ "project", "2 days" ], courses.fetch(@cohort.id).values_at("review_offer", "instructor_response_target")
+    assert_equal [ "none", nil ], courses.fetch(other.id).values_at("review_offer", "instructor_response_target")
+    [ @cohort, other, @cohort ].each do |course|
+      get "/api/v1/dashboard", params: { cohort_id: course.id }, headers: headers(@student)
+      assert_response :success
+      assert_equal course.review_offer, response.parsed_body.dig("dashboard", "review_offer")
+    end
+  end
+
   private
+
+  def prepare_course_school
+    return unless SchoolContext.enabled?
+
+    stamp_csg!
+    SchoolSetting.current.update!(school_id: School::CSG_ID)
+    @cohort.reload
+    @enrollment.reload
+    @weeks.values.flatten.each(&:reload)
+    Progress.where(enrollment: @enrollment).update_all(school_id: @cohort.school_id, curriculum_id: @curriculum.id)
+  end
 
   def fetch_work
     get "/api/v1/my_work", params: { cohort_id: @cohort.id }, headers: headers(@student)

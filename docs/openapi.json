@@ -6809,7 +6809,18 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "include_question_period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Include the self-paced question deadline or its estimate if the learner opens the course now."
+          }
+        ]
       }
     },
     "/api/v1/my_work": {
@@ -17704,6 +17715,10 @@
               "null",
               "number"
             ]
+          },
+          "support_expires_if_opened_now": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -23039,6 +23054,17 @@
                   "string",
                   "null"
                 ]
+              },
+              "review_offer": {
+                "$ref": "#/components/schemas/ReviewOffer",
+                "description": "Present for learners and student previews from the learner's cohort."
+              },
+              "instructor_response_target": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Present for learners and student previews from the learner's cohort."
               }
             },
             "required": [
@@ -27031,6 +27057,9 @@
           },
           "learner_status": {
             "$ref": "#/components/schemas/LearnerLessonStatus"
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -27120,6 +27149,17 @@
             "items": {
               "$ref": "#/components/schemas/PersonalLearningPlanRequirementChangesItem"
             }
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
           }
         },
         "required": [
@@ -27218,6 +27258,9 @@
           },
           "learner_status": {
             "$ref": "#/components/schemas/LearnerLessonStatus"
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -27327,6 +27370,9 @@
                       "learner_status": {
                         "$ref": "#/components/schemas/LearnerLessonStatus",
                         "description": "Included when projected from a personal learning plan."
+                      },
+                      "submitted_without_review": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -27472,6 +27518,17 @@
               "$ref": "#/components/schemas/WeeklyPlanRecordingCatchUpItem"
             },
             "description": "Included when the learner has an accessible enrollment."
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
           }
         },
         "required": [
@@ -27835,6 +27892,17 @@
           "course_completion": {
             "$ref": "#/components/schemas/CourseCompletionResponse",
             "description": "Legacy dashboard completion summary for courses using certificates."
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
           }
         },
         "required": [
@@ -28278,6 +28346,9 @@
           },
           "kind": {
             "$ref": "#/components/schemas/LessonKind"
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -32490,6 +32561,9 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "submitted_without_review": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -32579,6 +32653,20 @@
           },
           "attendance": {
             "$ref": "#/components/schemas/AttendanceSummary"
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "review_response_time": {
+            "type": "string"
           }
         },
         "required": [
@@ -38054,6 +38142,9 @@
           "assigned": {
             "type": "boolean",
             "description": "Present on staff course outline reads with include_unassigned=true. False when the lesson is in the cohort curriculum but not assigned to this learner."
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -38484,6 +38575,27 @@
             ],
             "additionalProperties": false,
             "description": "Included only when the cohort has learner-chosen pace on (W9.1): the learner's own start, chosen pace and firm final date."
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "support_expires_at": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "support_expires_if_opened_now": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -38649,7 +38761,8 @@
             "enum": [
               "redo",
               "waiting",
-              "graded"
+              "graded",
+              "submitted"
             ]
           },
           "cohort_id": {
@@ -38772,6 +38885,9 @@
             "type": "string",
             "format": "date-time",
             "description": "End of the target business day in Guam."
+          },
+          "course_review_included": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -38882,6 +38998,23 @@
               }
             ],
             "description": "Someone the learner can message about the course now (StaffContact): the reviewer if reachable, else another current instructor. Null hides message actions."
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "submitted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MyWorkItem"
+            }
           }
         },
         "required": [
@@ -39037,6 +39170,9 @@
               }
             ],
             "description": "Who Ask about this feedback messages: the grader while reachable, else the cohort contact. Null (and always null while waiting) means no action."
+          },
+          "course_review_included": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -39184,6 +39320,9 @@
           },
           "status": {
             "$ref": "#/components/schemas/LearnerLessonStatus"
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -39557,6 +39696,16 @@
               },
               "ended": {
                 "type": "boolean"
+              },
+              "support_expires_at": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "support_expires_if_opened_now": {
+                "type": "string",
+                "format": "date-time"
               }
             },
             "required": [
@@ -39639,6 +39788,21 @@
           "course_completion": {
             "$ref": "#/components/schemas/CourseCompletionResponse",
             "description": "Present when the course has certificates enabled or the enrollment has an active certificate."
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "submitted_count": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -45887,6 +46051,9 @@
           },
           "available": {
             "type": "boolean"
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -46104,6 +46271,9 @@
                   },
                   "status": {
                     "$ref": "#/components/schemas/LearnerLessonStatus"
+                  },
+                  "submitted_without_review": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -46176,6 +46346,17 @@
                 "type": "null"
               }
             ]
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
           }
         },
         "required": [

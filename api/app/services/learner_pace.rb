@@ -114,6 +114,7 @@ class LearnerPace
     revision = plan && plan.revisions.order(created_at: :desc, id: :desc).includes(:author).first
     changes_left = chosen ? [ MAX_LEARNER_CHANGES - plan.pace_changes_count, 0 ].max : MAX_LEARNER_CHANGES
     {
+      **(@cohort[:review_offer] ? @cohort.course_review : {}),
       enrollment_id: @enrollment.id,
       available: available?,
       options: options,
@@ -175,7 +176,7 @@ class LearnerPace
 
     json.merge(lessons: milestone[:lessons].map do |lesson|
       entry = progress.lesson_progress(lesson)
-      { id: lesson.id, title: lesson.title, kind: LessonKind.for(lesson), status: entry.status, available: entry.available }
+      { id: lesson.id, title: lesson.title, kind: LessonKind.for(lesson), **progress.student_fields(entry, key: :status), available: entry.available }
     end)
   end
 
@@ -190,7 +191,7 @@ class LearnerPace
     return nil unless plan&.learner_pace? && plan.target_date
 
     lesson = self.class.final_project_lesson(progress)
-    lesson && { lesson_id: lesson.id, title: lesson.title, due_on: effective_final_date(plan, progress), status: progress.lesson_progress(lesson).status }
+    lesson && { lesson_id: lesson.id, title: lesson.title, due_on: effective_final_date(plan, progress), **progress.student_fields(progress.lesson_progress(lesson), key: :status) }
   end
 
   # Why a chosen pace runs past the weeks chosen: some planned lessons open

@@ -821,6 +821,7 @@ export interface StudentProgressBlock {
 }
 
 export interface StudentProgressLesson {
+  submitted_without_review?: boolean;
   review_status?: 'awaiting_review' | 'redo_requested' | 'reviewed' | null;
   submission_window?: SubmissionWindowStatus;
   id: number;
@@ -861,6 +862,9 @@ export type StudentCommunication = components['schemas']['StudentCommunicationRe
 
 /** Compatibility view model; the complete current wire contract is StudentWorkspaceProgressResponse. */
 export interface StudentProgressResponse {
+  review_offer?: components['schemas']['ReviewOffer'];
+  instructor_response_target?: string | null;
+  review_response_time?: string;
   course_certificate?: components['schemas']['StaffCourseCertificate'];
   can_message?: boolean
   weekly_plan?: WeeklyPlan | null;

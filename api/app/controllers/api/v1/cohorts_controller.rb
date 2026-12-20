@@ -663,6 +663,7 @@ module Api
         continue_lesson = dashboard_modules.flat_map { |mod| mod[:lessons] }.find { |lesson| lesson[:available] }
 
         {
+          **(cohort[:review_offer] ? cohort.learner_review : {}),
           enrolled: true,
           user: { id: 0, full_name: "Student Preview", role: "student" },
           cohort: {

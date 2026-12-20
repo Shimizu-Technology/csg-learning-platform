@@ -133,7 +133,7 @@ export function CohortStudentView() {
     )
   }, [data, id, location.pathname, location.search, navigate])
 
-  if (loading) return <LoadingSpinner message="Loading cohort student view..." />
+  if (loading || (data && (data.cohort.id !== Number(id) || (selectedStudent?.user_id ?? null) !== studentId))) return <LoadingSpinner message="Loading cohort student view..." />
 
   if (error || !data) {
     return (
@@ -312,8 +312,9 @@ function mergeStudentProgress(view: CohortStudentViewData, progress: StudentProg
       id: lesson.id, title: lesson.title, lesson_type: lesson.lesson_type, required: lesson.required,
       release_day: lesson.release_day, available: lesson.available, unlock_date: lesson.unlock_date,
       completed: lesson.completed, total_blocks: lesson.total_blocks, completed_blocks: lesson.completed_blocks,
-      review_status: lesson.review_status, submission_window: lesson.submission_window,
-      learner_status: lesson.learner_status ?? undefined,
+      submitted_without_review: lesson.submitted_without_review,
+      review_status: lesson.submitted_without_review ? null : lesson.review_status, submission_window: lesson.submission_window,
+      learner_status: lesson.submitted_without_review ? 'done' as const : lesson.learner_status ?? undefined,
     }))
     return { id: module.id, name: module.name, module_type: module.module_type, position: module.position,
       progress_percentage: module.progress_percentage, completed_blocks: module.completed_blocks, total_blocks: module.total_blocks,
@@ -334,6 +335,10 @@ function mergeStudentProgress(view: CohortStudentViewData, progress: StudentProg
     weekly_plan: progress.weekly_plan ?? view.weekly_plan,
     dashboard: {
       ...view.dashboard,
+      ...(progress.review_offer !== undefined ? {
+        review_offer: progress.review_offer, instructor_response_target: progress.instructor_response_target,
+        review_response_time: progress.review_response_time,
+      } : {}),
       enrollment_status: progress.enrollment.status,
       personal_plan: progress.personal_plan,
       capabilities: progress.weekly_plan?.capabilities ?? view.dashboard.capabilities,

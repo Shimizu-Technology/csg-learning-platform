@@ -232,6 +232,26 @@ describe('CohortStudentView routing', () => {
     expect(props.previewData.action_items).toEqual([expect.objectContaining({ type: 'redo', submission_id: 5, lesson_id: 3, content_block_title: 'Ownership check', feedback: 'Check both users', submissions_closed: false })])
   })
 
+  it('shows submitted work in student view while the staff queue still awaits grading', async () => {
+    const actual: StudentProgressResponse = {
+      ...progress, review_offer: 'none', instructor_response_target: null, review_response_time: '',
+      modules: [{
+        id: 9, name: 'Basics', module_type: 'live_class', position: 0, total_blocks: 1, completed_blocks: 1, progress_percentage: 100,
+        lessons: [{
+          id: 42, title: 'Build a page', lesson_type: 'exercise', position: 0, release_day: 0, required: true,
+          assigned: true, available: true, unlock_date: null, total_blocks: 1, completed_blocks: 1, completed: true,
+          blocks: [], lesson_assignment: null, learner_status: 'awaiting_review', review_status: 'awaiting_review', submitted_without_review: true,
+        }],
+      }],
+    }
+    vi.mocked(api.getStudentProgress).mockResolvedValue({ data: actual, error: null })
+    const router = createMemoryRouter([{ path: '/admin/cohorts/:id/student-view/*', element: <CohortStudentView /> }], { initialEntries: ['/admin/cohorts/4/student-view?student_id=12'] })
+    await act(async () => { root.render(<RouterProvider router={router} />) })
+    const props = JSON.parse(container.querySelector('[data-testid="dashboard-props"]')!.textContent!)
+    expect(props.previewData.review_offer).toBe('none')
+    expect(props.previewData.modules[0].lessons[0]).toMatchObject({ learner_status: 'done', review_status: null, submitted_without_review: true })
+  })
+
   it('builds a selected enrollment from actual lesson-only assignments absent from the template', async () => {
     const task = { lesson_id: 42, module_id: 9, title: 'Individual project', required: true, available: true, completed: false }
     const personal = { title: 'My individual path', description: null, target_date: '2026-12-05', next_check_in_on: null, updated_at: '', required_count: 1, completed_count: 0, awaiting_review_count: 0, milestones: [], next_lesson: task, requirement_changes: [] }

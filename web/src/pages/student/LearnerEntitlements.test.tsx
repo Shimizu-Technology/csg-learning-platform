@@ -248,7 +248,7 @@ describe('support identity and entitlements', () => {
   })
   it('shows expired support, account recovery and prior responses without a send/cancel action', async () => {
     await render(<ContextualHelp capabilities={{ ...capabilities, support_mode: 'none', support_expires_at: '2026-10-01T00:00:00Z' }} cohortId={4} contextType="lesson" contextId={42} contextLabel="Lists" requests={[request({ status: 'resolved', staff_response: 'Try a slice.' })]} requestsLoading={false} />)
-    expect(container.textContent).toContain('Help period end date:')
+    expect(container.textContent).toContain('Help period end date: Oct 1, 2026, 10:00 AM ChST.')
     expect(container.querySelector('a')?.href).toContain('mailto:codeschoolofguam@gmail.com')
     await click('View previous help')
     expect(container.textContent).toContain('Try a slice.')
@@ -378,4 +378,12 @@ it('On opens new help on the current lesson when nothing is open, with compact c
   const pills = Array.from(container.querySelectorAll<HTMLInputElement>('input[name="help-category"]'))
   expect(pills.map((pill) => pill.closest('label')!.textContent)).toEqual(['Concept', 'Technical issue', 'Instructions', 'Feedback', 'Something else'])
   expect(container.textContent).toContain('I need the idea explained another way.')
+})
+
+it('shows the exact end of self-paced access and questions in Learn and the student preview', async () => {
+  const course_access = { course_delivery: 'self_paced', access_expires_at: '2031-04-03T14:00:00Z', support_expires_at: '2031-03-03T14:00:00Z' }
+  const dashboard = { enrolled: true, user: state.user, course_access, capabilities, modules: [], review_offer: 'none' }
+  await render(<Materials previewData={dashboard as never} />, '/materials')
+  expect(container.textContent).toContain('Self-paced lesson access ends on Apr 4, 2031, 12:00 AM ChST.')
+  expect(container.textContent).toContain('Your help period ends on Mar 4, 2031, 12:00 AM ChST.')
 })

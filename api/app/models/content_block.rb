@@ -267,6 +267,11 @@ class ContentBlock < ApplicationRecord
     end
   end
 
+  def course_review_included?(cohort, type)
+    course_review_work && exercise_like? && REVIEW_REQUIRED_SUBMISSION_TYPES.include?(type) &&
+      %w[project check_card].include?(cohort[:review_offer])
+  end
+
   def submission_type_for(enrollment, school: nil)
     config = (enrollment&.cohort&.settings || {}).dig("module_github_config", lesson.module_id.to_s) || {}
     effective_submission_type(requires_github: config["requires_github"] || false, feature_cohort: enrollment&.cohort, school: school)
