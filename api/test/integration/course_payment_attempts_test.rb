@@ -119,6 +119,8 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
   end
 
   test "an unrelated checkout is ignored and an unmatched course event retries until the inbox saves" do
+    previous = ENV["PLATFORM_OWNER_USER_ID"]
+    ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
     attempt = lost_response
     session = payment(attempt)
     deliver(session.merge(metadata: {}, client_reference_id: "other"))
@@ -130,6 +132,8 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_empty CoursePaymentEvent.all
     2.times { deliver(unknown, id: "evt_same") }
     assert Notification.exists?(user: @admin, notifiable: CoursePaymentEvent.sole)
+  ensure
+    ENV["PLATFORM_OWNER_USER_ID"] = previous
   end
 
   test "a refusal after a lost response never authorizes a replacement" do
@@ -771,7 +775,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_match(/cannot be sold/, CoursePaymentEvent.unmatched.sole.message)
     assert_equal [ "Paid checkout needs attention" ], Notification.where(notifiable: purchase).distinct.pluck(:title)
     assert_equal "needs_attention", purchase.reload.checkout_state
-    get "/api/v1/course_checkouts/#{purchase.id}", headers: auth_headers(@buyer)
+    get "/api/v1/course_checkouts/#{purchase.id}/status", headers: auth_headers(@buyer, school_slug: "csg")
     assert_equal "needs_help", response.parsed_body["status"]
   end
 
