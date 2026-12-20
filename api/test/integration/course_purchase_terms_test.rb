@@ -878,7 +878,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     assert_nil open_unaccepted.reload.purchase_terms_acceptance
   end
 
-  test "guided CSG offers and other schools do not require purchase terms" do
+  test "guided CSG offers do not require terms and other schools cannot use CSG checkout" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,other-terms"
 
     with_stripe_spy(session_id: "cs_guided_ok", session_url: "https://checkout.stripe.test/guided") do
@@ -890,14 +890,13 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     end
     assert_nil CoursePurchase.find_by!(user: @buyer, cohort: @csg_guided).purchase_terms_acceptance
 
-    with_stripe_spy(session_id: "cs_other_ok", session_url: "https://checkout.stripe.test/other") do
-      post "/api/v1/course_checkouts",
-        params: { cohort_id: @other_self_paced.id },
+    with_stripe_spy do |calls|
+      post "/api/v1/course_checkouts", params: { cohort_id: @other_self_paced.id },
         headers: auth_headers(@buyer, school_slug: "other-terms"), as: :json
-      assert_response :ok
-      assert_equal "https://checkout.stripe.test/other", response.parsed_body.fetch("url")
+      assert_response :not_found
+      assert_empty calls
     end
-    assert_nil CoursePurchase.find_by!(user: @buyer, cohort: @other_self_paced).purchase_terms_acceptance
+    refute CoursePurchase.exists?(user: @buyer, cohort: @other_self_paced)
   end
 
   test "a copied course starts closed without the original test student" do
@@ -1121,7 +1120,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     course.update!(checkout_test_student: tester)
     headers = auth_headers(@buyer, school_slug: "csg")
     get "/api/v1/course_checkouts", headers: headers
-    assert_equal({ "purchases" => [] }, response.parsed_body)
+    assert_equal({ "purchases" => [] }, response.parsed_body.except("buyer"))
     with_stripe_spy do |calls|
       [ nil, "pending", "expired", "failed", "starting" ].each do |status|
         if status

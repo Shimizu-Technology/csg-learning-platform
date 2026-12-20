@@ -2,6 +2,7 @@ import { courseReviewLine } from '../../lib/reviewCopy'
 import { mailtoHref } from '../../lib/mailto'
 import { publicBrand as brand } from '../../lib/brand'
 import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { api } from '../../lib/api'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { validOfferingSlug } from '../../lib/courseIntent'
@@ -12,6 +13,7 @@ import { Button, LinkButton } from '../ui/Button'
 type Status = NonNullable<Awaited<ReturnType<typeof api.getCourseCheckoutStatus>>['data']>
 
 interface CourseCheckoutStatusProps {
+  checkoutPolicy?: { accepted: boolean; version: string }
   purchaseId: string
   canceled?: boolean
   notice?: string | null
@@ -22,13 +24,15 @@ interface CourseCheckoutStatusProps {
 
 export function CourseCheckoutStatus({
   purchaseId,
+  checkoutPolicy,
   canceled = false,
   notice = null,
   slug,
   offeringId = null,
   onRequireCommunityStandards,
 }: CourseCheckoutStatusProps) {
-  const { isSignedIn, user, syncSession, signOut } = useAuthContext()
+  const { isSignedIn, isLoading, user, syncSession, signOut, schoolSlug, schoolSelectionRequired, selectSchool } = useAuthContext()
+  const navigate = useNavigate()
   const [result, setResult] = useState<Status | null>(null)
   const [stopped, setStopped] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -51,7 +55,7 @@ export function CourseCheckoutStatus({
     setResumeError('')
   }, [purchaseId])
   useEffect(() => {
-    if (!isSignedIn || !purchaseId) return
+    if (isLoading || !isSignedIn || !purchaseId) return
     let active = true
     let timer: ReturnType<typeof setTimeout>
     const deadline = Date.now() + 60_000
@@ -83,10 +87,11 @@ export function CourseCheckoutStatus({
     const timeout = setTimeout(() => { if (active) setStopped(true) }, 60_000)
     void poll()
     return () => { active = false; clearTimeout(timer); clearTimeout(timeout) }
-  }, [isSignedIn, purchaseId, canceled, attempt, syncSession])
+  }, [isLoading, isSignedIn, purchaseId, canceled, attempt, syncSession])
 
   const activeTerms = requiredTerms ?? result?.purchase_terms ?? null
-  const needsCommunityPolicy = Boolean(user?.community_policy && !user.community_policy.accepted)
+  const policy = checkoutPolicy ?? user?.community_policy
+  const needsCommunityPolicy = Boolean(policy && !policy.accepted)
 
   async function runResumeCheckout(cohortId: number, acceptance?: PurchaseTermsAcceptanceInput) {
     setResuming(true); setResumeError('')
@@ -96,7 +101,7 @@ export function CourseCheckoutStatus({
         : await api.startCourseCheckout(cohortId)
       if (!mounted.current) return
       const outcome = classifyCourseCheckoutResponse(response, {
-        communityPolicyVersion: user?.community_policy?.version,
+        communityPolicyVersion: policy?.version,
         defaultTermsMessage: 'Review and accept the current course terms before continuing.',
         defaultErrorMessage: 'We couldn’t reopen checkout yet. Contact support before trying another payment.',
       })
@@ -133,13 +138,13 @@ export function CourseCheckoutStatus({
 
   async function resumeCheckout() {
     if (!result || resuming) return
-    if (needsCommunityPolicy && user?.community_policy) {
+    if (needsCommunityPolicy && policy) {
       const resumeDirect = !activeTerms
       if (onRequireCommunityStandards) {
-        onRequireCommunityStandards(result.cohort.id, user.community_policy.version, resumeDirect)
+        onRequireCommunityStandards(result.cohort.id, policy.version, resumeDirect)
       } else {
         setCommunityResumeAfterAccept(resumeDirect)
-        setCommunityGateVersion(user.community_policy.version)
+        setCommunityGateVersion(policy.version)
       }
       return
     }
@@ -227,7 +232,20 @@ export function CourseCheckoutStatus({
 
   return <section className="mt-8 rounded-2xl border border-line bg-surface-raised p-6" aria-live="polite">
     <h2 className="text-xl font-bold">{heading}</h2>
-    {fulfilled ? <LinkButton className="mt-4" to={`/dashboard?cohort_id=${result.cohort.id}`}>Open {result.cohort.name || 'Self-paced course'}</LinkButton>
+    {fulfilled ? <>
+      <LinkButton className="mt-4" to={`/dashboard?cohort_id=${result.cohort.id}`} onClick={async event => {
+        if (!selectSchool || (!schoolSelectionRequired && (!schoolSlug || schoolSlug === 'csg'))) return
+        event.preventDefault()
+        try {
+          if (await selectSchool('csg')) {
+            navigate(`/dashboard?cohort_id=${result.cohort.id}`)
+            return
+          }
+        } catch { /* Let the buyer retry after refreshing their schools. */ }
+        setResumeError('Reload this page and open your course again, or contact support.')
+      }}>Open {result.cohort.name || 'Self-paced course'}</LinkButton>
+      {resumeError && <p role="alert" className="mt-3 text-sm text-danger-ink">{resumeError} <a className="app-link underline" href={supportHref}>Contact support</a></p>}
+    </>
       : <>
         {openCheckoutMessage && (
           <p className="mt-2 rounded-xl border border-brand-line bg-brand-cream px-4 py-3 text-sm font-medium text-ink">

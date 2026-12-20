@@ -89,7 +89,9 @@ function AccessDeniedCard() {
   const [checking, setChecking] = useState(false)
   const email = user?.primaryEmailAddress?.emailAddress
 
-  const heading = sessionErrorCode === 'identity_unverified'
+  const heading = sessionErrorCode === 'course_signup_closed'
+    ? 'Course sign-up is closed'
+    : sessionErrorCode === 'identity_unverified'
     ? 'We couldn’t verify your email'
     : sessionErrorCode === 'identity_conflict'
       ? 'We couldn’t match this sign-in to your account'
@@ -97,7 +99,9 @@ function AccessDeniedCard() {
         ? 'This account is inactive'
         : 'This account isn’t on the class list'
 
-  const guidance = sessionErrorCode === 'identity_unverified'
+  const guidance = sessionErrorCode === 'course_signup_closed'
+    ? 'Use a different account if you already have one, or contact support for help.'
+    : sessionErrorCode === 'identity_unverified'
     ? 'Verify your email address or try signing in with Google, or contact support for help.'
     : sessionErrorCode === 'identity_conflict'
       ? `Sign out to try another account, or email ${SCHOOL_NAME} support so we can link your account safely.`

@@ -253,7 +253,10 @@ module ClerkAuthenticatable
 
     return create_local_user(issuer: issuer, clerk_id: clerk_id, profile: profile) if allow_open_signup? || (User.count.zero? && allow_auth_bootstrap?)
 
-    @authentication_denial_reason = "account_not_authorized"
+    course_signup = Rails.env.production? && SchoolContext.active_slugs.include?(School::CSG_SLUG) &&
+      (controller_path == "api/v1/course_checkouts" || (controller_path == "api/v1/sessions" && !school_invitation_token &&
+        (school_selector.nil? || school_selector == School::CSG_SLUG)))
+    @authentication_denial_reason = course_signup ? "course_signup_closed" : "account_not_authorized"
     nil
   end
 
@@ -420,6 +423,8 @@ module ClerkAuthenticatable
 
   def access_denial_message(reason)
     case reason
+    when "course_signup_closed"
+      "Course sign-up is closed. Sign in with an existing account or contact CSG support."
     when "account_archived"
       "This #{SchoolBrand.current.abbreviation} account has been deactivated. Contact #{SchoolBrand.current.short_name} support if you believe this is a mistake."
     when "identity_conflict"

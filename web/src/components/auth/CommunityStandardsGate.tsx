@@ -14,6 +14,7 @@ import { useUploadActivity } from '../../contexts/UploadContext'
 import { SchoolSwitchDialog, UPLOAD_SWITCH_MESSAGE } from './SchoolPicker'
 
 interface CommunityStandardsGateProps {
+  checkout?: boolean
   version: string
   onAccepted: () => Promise<unknown>
   accountEmail?: string | null
@@ -23,9 +24,9 @@ interface CommunityStandardsGateProps {
 const policyLink = 'app-link inline-flex min-h-11 items-center underline decoration-2'
 
 /** A school's own header on its learners' first sign-in; CSG keeps the public header. */
-function GateHeader() {
+function GateHeader({ checkout }: { checkout?: boolean }) {
   const brand = useSchoolBrand()
-  if (brand.source !== 'school') return <PublicHeader displayBrand={hostPublicBrand} />
+  if (checkout || brand.source !== 'school') return <PublicHeader displayBrand={hostPublicBrand} />
   return (
     <header className="border-b border-brand-line bg-brand-cream" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
       <div className="safe-px mx-auto flex min-h-[72px] max-w-[1200px] items-center gap-3 py-2 sm:py-0">
@@ -36,11 +37,12 @@ function GateHeader() {
   )
 }
 
-export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSignOut }: CommunityStandardsGateProps) {
-  const brand = useSchoolBrand()
+export function CommunityStandardsGate({ checkout, version, onAccepted, accountEmail, onSignOut }: CommunityStandardsGateProps) {
+  const schoolBrand = useSchoolBrand()
+  const brand = checkout ? hostPublicBrand : schoolBrand
   const { schools } = useAuthContext()
   const { active: uploadActive, isActive } = useUploadActivity()
-  const canSwitchSchools = Boolean(schools && schools.length > 1)
+  const canSwitchSchools = Boolean(!checkout && schools && schools.length > 1)
   const [switchingSchool, setSwitchingSchool] = useState(false)
   const [agree, setAgree] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -52,7 +54,7 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
     setSaving(true)
     setError('')
     try {
-      const result = await api.acceptCommunityPolicy(version)
+      const result = await (checkout ? api.acceptCheckoutGuidelines(version) : api.acceptCommunityPolicy(version))
       if (!result.data) {
         setError(result.error || 'Could not save your acceptance. Try again.')
         return
@@ -77,7 +79,7 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
 
   return (
     <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
-      <GateHeader />
+      <GateHeader checkout={checkout} />
       <main className="safe-px flex flex-1 items-center justify-center py-4 sm:py-6">
         <div className="w-full max-w-2xl">
           <section aria-labelledby="community-gate-title" className="w-full overflow-hidden rounded-2xl border border-brand-line bg-surface-raised shadow-raised">

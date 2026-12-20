@@ -54,10 +54,10 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/course_checkouts", headers: auth(@buyer, @actualize)
     assert_response :ok
-    assert_equal '{"purchases":[]}', response.body
-    [ "#{purchase.id}/status", "#{purchase.stripe_session_id}/status", "#{purchase.id}/receipt" ].each do |path|
+    assert_equal purchase.id, response.parsed_body.fetch("purchases").sole.fetch("id")
+    [ "#{purchase.id}/status", "#{purchase.stripe_session_id}/status" ].each do |path|
       get "/api/v1/course_checkouts/#{path}", headers: auth(@buyer, @actualize)
-      assert_response :not_found
+      assert_response :ok
     end
     get "/api/v1/course_checkouts/#{purchase.id}/status", headers: auth(@buyer, @csg)
     assert_response :ok

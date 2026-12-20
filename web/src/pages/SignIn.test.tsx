@@ -119,3 +119,17 @@ it('says "Welcome back" once: on the page, not again in the Clerk card (S-19)', 
   expect(count(page)).toBe(1)
   expect(count(clerkCard)).toBe(0)
 })
+
+it.each(['', '#/verify-email-address'])('keeps the same course through account creation and email confirmation %s', step => {
+  withMode('public')
+  const markup = render('/sign-up?offering_slug=course-python&offering_id=13&checkout=terms&redirect_url=https%3A%2F%2Foutside.test' + step)
+  expect(markup).toContain('data-return="/courses/course-python?offering_id=13&amp;checkout=terms"')
+  expect(markup).not.toContain('outside.test')
+})
+
+it('drops an external course destination on email confirmation', () => {
+  withMode('public')
+  const markup = render('/sign-up?offering_slug=%2F%2Foutside.test&redirect_url=%2F%2Foutside.test#/verify-email-address')
+  expect(markup).not.toContain('outside.test')
+  expect(markup).not.toContain('data-return=')
+})

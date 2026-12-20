@@ -180,6 +180,7 @@ class CoursePurchaseFulfillment
           return flag_for_attention!(purchase, intent_id, "buyer_membership_unavailable")
         end
         membership ||= purchase.user.school_memberships.create!(school: school, role: :student, state: :active)
+        CheckoutGuidelineReceipt.copy_to_membership!(membership)
         context = SchoolContext.from_membership(membership)
       end
       # Never refuse or drop a paid learner if a late/expired session or

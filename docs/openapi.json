@@ -9776,6 +9776,47 @@
         }
       }
     },
+    "/api/v1/course_checkouts/accept_guidelines": {
+      "post": {
+        "operationId": "acceptCheckoutGuidelines",
+        "summary": "Accept the current CSG guidelines for checkout",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "accepted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "version",
+                  "accepted"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Guidelines accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityPolicyResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/course_checkouts": {
       "post": {
         "operationId": "createCourseCheckout",
@@ -35203,6 +35244,9 @@
           "curriculum_name": {
             "type": "string"
           },
+          "signup_open": {
+            "type": "boolean"
+          },
           "checkout_available": {
             "type": "boolean"
           },
@@ -53063,6 +53107,39 @@
       "CourseCheckoutList": {
         "type": "object",
         "properties": {
+          "buyer": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "email": {
+                "type": "string"
+              },
+              "community_policy": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "accepted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "version",
+                  "accepted"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "community_policy"
+            ],
+            "additionalProperties": false
+          },
           "purchases": {
             "type": "array",
             "items": {

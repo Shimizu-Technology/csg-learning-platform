@@ -35,6 +35,7 @@ class PublicCourseSerializer
       outcomes: cohort.public_outcomes, duration: cohort.public_duration,
       prerequisites: cohort.public_prerequisites, preview: cohort.public_preview,
       lesson_count: outline.sum { |section| section[:lessons].length }, syllabus: outline,
+      **(SchoolContext.enabled? ? { signup_open: !!ActiveModel::Type::Boolean.new.cast(ENV["OPEN_COURSE_SIGNUPS"]) } : {}),
       checkout_available: cohort.checkout_open_to?(nil) && CourseCheckout.enabled? && cohort.purchase_ready?,
       price_cents: cohort.public_price_cents, currency: "USD",
       access_months: access_months,

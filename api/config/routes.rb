@@ -130,6 +130,7 @@ Rails.application.routes.draw do
       post "sessions", to: "sessions#create"
       get "course_offerings/:slug", to: "course_offerings#show"
       get "course_offerings", to: "course_offerings#index"
+      post "course_checkouts/accept_guidelines", to: "course_checkouts#accept_guidelines"
       get "course_checkouts", to: "course_checkouts#index"
       get "course_checkouts/:id/receipt", to: "course_checkouts#receipt"
       get "course_checkouts/:id/status", to: "course_checkouts#status"

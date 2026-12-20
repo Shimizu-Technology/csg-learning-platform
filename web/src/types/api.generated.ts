@@ -10303,6 +10303,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/course_checkouts/accept_guidelines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept the current CSG guidelines for checkout */
+        post: operations["acceptCheckoutGuidelines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/course_checkouts": {
         parameters: {
             query?: never;
@@ -18696,6 +18713,7 @@ export interface components {
             description: string | null;
             image_url: string | null;
             curriculum_name: string;
+            signup_open?: boolean;
             checkout_available: boolean;
             price_cents: number | null;
             currency: string;
@@ -22871,6 +22889,14 @@ export interface components {
         /** @enum {string|null} */
         ReviewOffer: "project" | "check_card" | "none" | null;
         CourseCheckoutList: {
+            buyer?: {
+                id: number;
+                email: string;
+                community_policy: {
+                    version: string;
+                    accepted: boolean;
+                };
+            };
             purchases: {
                 id: number;
                 cohort_id: number;
@@ -24288,6 +24314,33 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    acceptCheckoutGuidelines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: string;
+                    accepted: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Guidelines accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommunityPolicyResponse"];
+                };
             };
         };
     };

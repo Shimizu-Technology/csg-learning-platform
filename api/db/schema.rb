@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_050000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_20_060000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -502,6 +502,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_050000) do
     t.index ["workspace_id", "name"], name: "index_channels_on_workspace_id_and_name", unique: true
     t.index ["workspace_id", "status", "position"], name: "index_channels_on_workspace_id_and_status_and_position"
     t.index ["workspace_id"], name: "index_channels_on_workspace_id"
+  end
+
+  create_table "checkout_guideline_receipts", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "version", limit: 32, null: false
+    t.datetime "accepted_at", null: false
+    t.index ["user_id", "version"], name: "index_checkout_guideline_receipts_on_user_id_and_version", unique: true
   end
 
   create_table "class_templates", force: :cascade do |t|
@@ -3383,6 +3390,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_050000) do
   add_foreign_key "channels", "workspaces", column: ["school_id", "cohort_id", "workspace_id"], primary_key: ["school_id", "cohort_id", "id"], name: "fk_channels_workspace_cohort_school", validate: false
   add_foreign_key "channels", "workspaces", column: ["school_id", "workspace_id"], primary_key: ["school_id", "id"], name: "fk_channels_workspace_school", validate: false
   add_foreign_key "channels", "workspaces", column: ["workspace_id", "legacy_workspace_key"], primary_key: ["id", "legacy_school_key"], name: "fk_channels_legacy_workspace", deferrable: :immediate, validate: false
+  add_foreign_key "checkout_guideline_receipts", "users"
   add_foreign_key "class_templates", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"]
   add_foreign_key "class_templates", "schools"
   add_foreign_key "class_templates", "users", column: "created_by_id"
