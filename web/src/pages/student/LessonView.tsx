@@ -26,6 +26,7 @@ import { ContextualHelp } from '../../components/student/ContextualHelp'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { LessonTitle } from '../../components/shared/LessonTitle'
 import { formatLessonTitle } from '../../lib/lessonTitle'
+import { blockReviewMode } from '../../lib/reviewCopy'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { formatViewerDateTime, formatSubmissionDeadline } from '../../lib/format'
@@ -316,7 +317,7 @@ export function LegacyLessonView() {
         <div>
           <h2 className="text-sm font-semibold text-warning-ink">Redo requested</h2>
           <p className="mt-0.5 text-sm text-warning-ink">
-            {(readOnly || lesson.submission_window?.submissions_closed) ? 'Review your previous feedback below.' : redoBlocks.length === 1 ? (redoBlocks[0].submission_type === 'prework_github_sync' ? githubRedoInstruction(redoBlocks[0].filename, lesson.github_repository_status?.full_name || lesson.repository_name) : redoBlocks[0].submission_type === 'manual_complete' ? (lesson.review_offer === 'none' ? 'Read the feedback and update your work.' : 'Read the feedback — your instructor will re-check this') : 'One exercise needs an updated submission.') : 'Read the feedback below for each exercise that needs attention.'}
+            {(readOnly || lesson.submission_window?.submissions_closed) ? 'Review your previous feedback below.' : redoBlocks.length === 1 ? (redoBlocks[0].submission_type === 'prework_github_sync' ? githubRedoInstruction(redoBlocks[0].filename, lesson.github_repository_status?.full_name || lesson.repository_name) : redoBlocks[0].submission_type === 'manual_complete' ? (blockReviewMode(lesson, redoBlocks[0].course_review_included) === 'unreviewed' ? 'Read the feedback and update your work.' : 'Read the feedback — your instructor will re-check this') : 'One exercise needs an updated submission.') : 'Read the feedback below for each exercise that needs attention.'}
           </p>
           {redoBlocks.length === 1 && redoBlocks[0].submission_type === 'prework_github_sync' && <GithubRedoIssue url={redoBlocks[0].submissions?.[0]?.github_issue_url} />}
         </div>

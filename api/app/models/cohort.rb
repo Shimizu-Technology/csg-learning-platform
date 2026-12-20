@@ -588,7 +588,7 @@ class Cohort < ApplicationRecord
     end
     blocks = ContentBlock.joins(lesson: :curriculum_module)
       .includes(:lesson)
-      .where(modules: { id: selected_ids, curriculum_id: curriculum_id }, course_review_work: true)
+      .where(modules: { id: selected_ids, curriculum_id: curriculum_id }, course_review_work: true, block_type: %w[exercise code_challenge])
       .merge(Lesson.active)
     if context
       blocks = blocks.merge(context.scope(Lesson).where(curriculum_id: curriculum_id))

@@ -253,6 +253,14 @@ class CourseReviewWorkTest < ActionDispatch::IntegrationTest
       assert_equal false, response.parsed_body.fetch("course_review_work_marked")
       @project_lesson.update!(published: true)
 
+      # A marked block that stops being an exercise shows no promise to students, so it doesn't count
+      exercise_type = @project_block.block_type
+      @project_block.update_columns(block_type: "text")
+      as_user(@admin) { get "/api/v1/cohorts/#{cohort.id}/feature_settings", headers: auth_headers(school_slug: slug) }
+      assert_response :ok
+      assert_equal false, response.parsed_body.fetch("course_review_work_marked")
+      @project_block.update_columns(block_type: exercise_type)
+
       cohort.destroy!
     end
   end
