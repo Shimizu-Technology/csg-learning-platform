@@ -602,6 +602,24 @@ it.each([false, true])('uses CSG guidelines before terms even without a CSG sess
   expect(state.startCourseCheckout).not.toHaveBeenCalled()
 })
 
+it.each(['', '&checkout=terms'])('rechecks a brand-new buyer’s purchase when Back restores the page (%s)', async step => {
+  state.auth.isSignedIn = true
+  state.auth.sessionError = 'School access required'
+  state.auth.sessionErrorCode = 'school_access_required'
+  state.getCourseOffering.mockResolvedValue({ data: { offering: { ...offering, purchase_terms_required: true, purchase_terms_version: 'current', purchase_terms_text: 'Sample purchase terms' } } })
+  const buyer = { id: 7, email: 'example@example.test', community_policy: { accepted: true, version: 'csg-current' } }
+  state.getPendingCoursePurchases.mockResolvedValueOnce({ data: { purchases: [], buyer } })
+  await act(async () => root.render(<MemoryRouter initialEntries={[`/courses/course-python?offering_id=13${step}`]}>
+    <Routes><Route path="/courses/:slug" element={<CourseCatalog />} /></Routes>
+  </MemoryRouter>))
+  state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [{ id: 20, cohort_id: 13, can_resume: true }], buyer } })
+  await act(async () => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
+  expect(state.getPendingCoursePurchases).toHaveBeenCalledTimes(2)
+  expect(container.textContent).toContain('Check enrollment confirmation')
+  expect(container.textContent).not.toContain('Continue to secure checkout')
+  expect(state.startCourseCheckout).not.toHaveBeenCalled()
+})
+
 it('offers sign-in and help when public sign-up is closed', async () => {
   state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, signup_open: false, checkout_available: false }] } })
   await render()

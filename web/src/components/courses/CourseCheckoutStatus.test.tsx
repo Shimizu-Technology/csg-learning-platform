@@ -435,11 +435,21 @@ it('shows the next safe minute in Guam and refreshes at expiry without opening c
   expect(state.startCourseCheckout).not.toHaveBeenCalled()
 })
 
+it('warns once when continuing turns out to need help', async () => {
+  state.getCourseCheckoutStatus.mockResolvedValueOnce({ data: { ...response('starting').data, can_continue: true } })
+    .mockResolvedValue({ data: { ...response('needs_help').data } })
+  state.startCourseCheckout.mockResolvedValue({ error: 'We need to check your last payment. Contact support before paying again.', status: 422 })
+  await render()
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Continue checkout')!.click())
+  expect(container.textContent!.match(/We need to check your last payment/g)).toHaveLength(1)
+  expect(container.textContent).toContain('Contact support')
+})
+
 it('shows the retry time even when the phone’s clock is fast', async () => {
   vi.setSystemTime(new Date('2027-01-01T15:00:00Z'))
   state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('starting').data, retry_at: '2027-01-01T14:00:00Z' } })
   await render()
-  expect(container.textContent).toContain('You can try again at Jan 2, 2027, 12:00 AM ChST.')
+  expect(container.textContent).toContain('You can try again after Jan 2, 2027, 12:00 AM ChST.')
   expect(container.textContent).toContain('Check status')
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledOnce()
   state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('starting').data, can_continue: true } })
@@ -455,7 +465,7 @@ it('checks again when a sleeping tab wakes, without hiding the wait message', as
   state.getCourseCheckoutStatus.mockReturnValue(new Promise(resolve => { finish = resolve }))
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledTimes(2)
-  expect(container.textContent).toContain('You can try again at')
+  expect(container.textContent).toContain('You can try again after')
   await act(async () => finish({ data: { ...response('starting').data, can_continue: true } }))
   expect(container.textContent).toContain('Continue checkout')
 })

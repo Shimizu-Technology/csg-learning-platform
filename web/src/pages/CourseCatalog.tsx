@@ -23,7 +23,8 @@ type Offering = NonNullable<Awaited<ReturnType<typeof api.getCourseOfferings>>['
 
 function CourseUnavailable() {
   const catalogAvailable = usePublicCatalogAvailability()
-  return <div className="flex min-h-svh flex-col bg-brand-cream text-ink"><PublicHeader /><main className="safe-px mx-auto w-full max-w-[1200px] flex-1 py-16"><h1 className="font-display text-4xl">This course isn’t available</h1><p className="mt-5 max-w-xl text-ink-secondary">It may no longer be open for enrollment. Your existing learning is still available when you sign in.</p><LinkButton className="mt-6" to={catalogAvailable ? '/courses' : '/sign-in'}>{catalogAvailable ? 'Browse courses' : 'Sign in'}</LinkButton></main><PublicFooter /></div>
+  const { isSignedIn } = useAuthContext()
+  return <div className="flex min-h-svh flex-col bg-brand-cream text-ink"><PublicHeader /><main className="safe-px mx-auto w-full max-w-[1200px] flex-1 py-16"><h1 className="font-display text-4xl">This course isn’t available</h1><p className="mt-5 max-w-xl text-ink-secondary">It may no longer be open for enrollment. {isSignedIn ? 'Courses you already have are still in My learning.' : 'Your existing learning is still available when you sign in.'}</p><div className="mt-6 flex flex-wrap gap-3">{isSignedIn && <LinkButton to="/dashboard">My learning</LinkButton>}{catalogAvailable ? <LinkButton to="/courses" variant={isSignedIn ? 'secondary' : 'primary'}>Browse courses</LinkButton> : !isSignedIn && <LinkButton to="/sign-in">Sign in</LinkButton>}</div></main><PublicFooter /></div>
 }
 
 export function CourseCatalog() {
