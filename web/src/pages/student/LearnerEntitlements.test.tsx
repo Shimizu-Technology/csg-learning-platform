@@ -391,3 +391,11 @@ it('shows the exact end of self-paced access and questions in Learn and the stud
   expect(container.textContent).toContain('Self-paced lesson access ends on Apr 4, 2031, 12:00 AM ChST.')
   expect(container.textContent).toContain('Your help period ends on Mar 4, 2031, 12:00 AM ChST.')
 })
+
+it('shows no empty notice when a self-paced course has no end date or help requests', async () => {
+  const withoutHelp = { ...capabilities, features: { ...capabilities.features, help_requests: false } }
+  const dashboard = { enrolled: true, user: state.user, course_access: { course_delivery: 'self_paced', access_expires_at: null, support_expires_at: null }, capabilities: withoutHelp, modules: [], review_offer: 'none' }
+  await render(<Materials previewData={dashboard as never} />, '/materials')
+  expect(container.querySelector('header')).not.toBeNull()
+  expect(container.querySelector('header .bg-info-soft')).toBeNull()
+})

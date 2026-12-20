@@ -1,5 +1,5 @@
 class EnrollmentCapabilities
-  def self.for(enrollment, features: FeatureSwitches.for(cohort: enrollment.cohort), blocked_support: nil, context: nil, include_question_period: false)
+  def self.for(enrollment, features: FeatureSwitches.for(cohort: enrollment.cohort), blocked_support: nil, context: nil, include_question_period: false, now: Time.current)
     can_submit = enrollment.active?
     support_mode = if enrollment.guided_help_available?
       "guided_help"
@@ -16,7 +16,7 @@ class EnrollmentCapabilities
       read_only: !can_submit,
       support_mode: features["help_requests"] ? support_mode : "none",
       support_expires_at: enrollment.support_expires_at,
-      **(include_question_period ? question_period(enrollment, features: features) : {}),
+      **(include_question_period ? question_period(enrollment, features: features, now: now) : {}),
       access_expires_at: enrollment.access_expires_at,
       support_instructor_id: context && !enrollment.cohort.valid_support_instructor? ? nil : enrollment.cohort.support_instructor_id
     }

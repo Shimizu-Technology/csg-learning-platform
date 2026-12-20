@@ -140,7 +140,7 @@ function WorkRow({ item, work }: { item: MyWorkItem; work: MyWork }) {
   return (
     <article className="px-4 py-4 sm:px-5" data-work-status={item.status}>
       <div className="flex items-start gap-3">
-        {item.status === 'submitted' ? <ClipboardCheck className="h-5 w-5 shrink-0 text-ink-muted" aria-label="Submitted" /> : item.status === 'waiting' ? <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-sunken text-ink-muted"><Clock className="h-4 w-4" /></span> : <GradeChip grade={item.grade} />}
+        {item.status === 'submitted' ? <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-sunken text-ink-muted"><ClipboardCheck className="h-4 w-4" aria-hidden="true" /><span className="sr-only">Submitted</span></span> : item.status === 'waiting' ? <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-sunken text-ink-muted"><Clock className="h-4 w-4" /></span> : <GradeChip grade={item.grade} />}
         <div className="min-w-0 flex-1">
           <h2 className="flex flex-wrap items-center gap-x-1.5 text-[15px] font-semibold leading-5 text-ink [overflow-wrap:anywhere]">
             <Link to={blockPath} className="inline-flex min-h-11 min-w-11 items-center hover:underline sm:min-h-0 sm:min-w-0"><LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle></Link>

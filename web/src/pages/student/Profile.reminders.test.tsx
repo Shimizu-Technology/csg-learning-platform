@@ -10,7 +10,7 @@ import { resolveClassTimeZone } from '../../lib/schoolTime'
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('../../lib/api', () => ({ api: Object.fromEntries(['getProfile', 'getBlockedUsers', 'getPushConfig', 'getNudgePreference', 'updateNudgePreference', 'getCohortEmailPreference', 'getLearnerWorkExport', 'requestLearnerWorkExport'].map(key => [key, vi.fn()])) }))
 vi.mock('@clerk/clerk-react', () => ({ useClerk: () => ({ openUserProfile: vi.fn(), signOut: vi.fn() }) }))
-const session = vi.hoisted(() => ({ deviceZone: undefined as string | undefined, schoolSlug: null as string | null, savedZone: undefined as string | undefined, schoolFeatures: undefined as { cohort_emails: boolean } | undefined }))
+const session = vi.hoisted(() => ({ deviceZone: undefined as string | undefined, schoolSlug: null as string | null, savedZone: undefined as string | undefined, schoolFeatures: undefined as { cohort_emails: boolean } | undefined, enrollments: undefined as object[] | undefined }))
 vi.mock('../../contexts/AuthContext', () => ({
   useAuthContext: () => ({
     ...session,
@@ -32,6 +32,7 @@ beforeEach(() => {
   session.schoolSlug = null
   session.savedZone = undefined
   session.schoolFeatures = undefined
+  session.enrollments = undefined
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   vi.mocked(api.getBlockedUsers).mockResolvedValue({ data: { blocked_users: [] }, error: null })
   vi.mocked(api.getPushConfig).mockResolvedValue({ data: { notifications_enabled: true }, error: null } as never)
@@ -237,4 +238,16 @@ it.each<NotificationPermission>(['default', 'denied'])('skips the browser subscr
     vi.unstubAllGlobals()
     vi.useRealTimers()
   }
+})
+
+it('promises an instructor check of finished work only for courses without a review offer', async () => {
+  const finished = { ...enrollment, course_completion: { all_work_handed_in: true, course_completed: false } }
+  session.enrollments = [{ cohort: { id: 1, review_offer: 'none' } }]
+  await mount([finished])
+  expect(container.textContent).toContain('All work handed in')
+  expect(container.textContent).not.toContain('after reviewing your work')
+  act(() => root.unmount()); root = createRoot(container)
+  session.enrollments = [{ cohort: { id: 1 } }]
+  await mount([finished])
+  expect(container.textContent).toContain('Your instructor will confirm completion after reviewing your work.')
 })

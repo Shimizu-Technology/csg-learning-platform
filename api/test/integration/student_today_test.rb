@@ -460,10 +460,21 @@ class StudentTodayTest < ActionDispatch::IntegrationTest
 
   test "a guided class keeps its help date and existing wording" do
     @cohort.update!(course_delivery: "guided")
+    prepare_course_school
     @enrollment.update!(support_expires_at: NOW + 1.week)
     support = fetch_today.fetch("support")
     assert_equal (NOW + 1.week).to_date.iso8601, support["ends_on"]
     assert_not support.key?("support_expires_at")
+  end
+
+  test "a self-paced course without help requests does not announce a question period" do
+    @cohort.update!(course_delivery: "self_paced", end_date: nil, settings: (@cohort.settings || {}).deep_merge("features" => { "help_requests" => false }))
+    prepare_course_school
+    @enrollment.update!(first_opened_at: NOW, support_expires_at: NOW + 1.week)
+    support = fetch_today.fetch("support")
+    assert_equal "none", support["mode"]
+    assert_not support.key?("support_expires_at")
+    assert_not support.key?("support_expires_if_opened_now")
   end
 
   test "two enrollments sharing lessons use their own offer and time" do

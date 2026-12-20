@@ -287,12 +287,12 @@ class StudentToday
 
   # One support message for the course (U-5.5), from the same rules lessons use.
   def support_json
-    capabilities = EnrollmentCapabilities.for(@enrollment, features: @features, include_question_period: true, context: (SchoolContext.current if SchoolContext.enabled?))
+    capabilities = EnrollmentCapabilities.for(@enrollment, features: @features, context: (SchoolContext.current if SchoolContext.enabled?))
     {
       mode: capabilities[:support_mode],
       live_support: capabilities[:live_support],
       # The exact end is for self-paced courses; other classes keep their date.
-      **(@cohort.self_paced? ? capabilities.slice(:support_expires_at, :support_expires_if_opened_now).compact : {}),
+      **EnrollmentCapabilities.question_period(@enrollment, features: @features, now: @now).compact,
       ends_on: capabilities[:support_expires_at]&.in_time_zone(LearningCalendar.time_zone(school_id: @cohort.school_id))&.to_date,
       ended: (@cohort.self_paced? || @cohort.guided?) && capabilities[:support_expires_at].present? && capabilities[:support_expires_at] <= @now
     }

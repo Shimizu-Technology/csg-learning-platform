@@ -61,7 +61,7 @@ export function ModuleView() {
   const paths = useLearnerPaths(selectedCohortId)
   const [mod, setMod] = useState<ModuleData | null>(null)
   const [loading, setLoading] = useState(true)
-  const [progressData, setProgressData] = useState<Record<number, { status: string; learnerStatus?: LearnerStatus; completedBlocks: number; totalBlocks: number; reviewStatus?: ReviewStatus; submissionWindow?: { submissions_close_at: string | null; submissions_closed: boolean } }>>({})
+  const [progressData, setProgressData] = useState<Record<number, { status: string; learnerStatus?: LearnerStatus; submittedWithoutReview?: boolean; completedBlocks: number; totalBlocks: number; reviewStatus?: ReviewStatus; submissionWindow?: { submissions_close_at: string | null; submissions_closed: boolean } }>>({})
   const [moduleProgress, setModuleProgress] = useState<{ completedBlocks: number; totalBlocks: number } | null>(null)
 
   useEffect(() => {
@@ -87,11 +87,12 @@ export function ModuleView() {
       if (dashRes.data?.dashboard?.modules) {
         const targetMod = dashRes.data.dashboard.modules.find((m: any) => m.id === Number(id))
         if (targetMod) {
-          const map: Record<number, { status: string; learnerStatus?: LearnerStatus; completedBlocks: number; totalBlocks: number; reviewStatus?: ReviewStatus; submissionWindow?: { submissions_close_at: string | null; submissions_closed: boolean } }> = {}
+          const map: Record<number, { status: string; learnerStatus?: LearnerStatus; submittedWithoutReview?: boolean; completedBlocks: number; totalBlocks: number; reviewStatus?: ReviewStatus; submissionWindow?: { submissions_close_at: string | null; submissions_closed: boolean } }> = {}
           targetMod.lessons.forEach((l: any) => {
             map[l.id] = {
               status: l.completed ? 'completed' : l.available ? 'available' : 'locked',
               learnerStatus: l.learner_status,
+              submittedWithoutReview: Boolean(l.submitted_without_review),
               completedBlocks: l.completed_blocks || 0,
               totalBlocks: l.total_blocks || 0,
               reviewStatus: l.review_status,
@@ -230,7 +231,7 @@ export function ModuleView() {
                                     )}
                                   </div>
                                 </div>
-                                {status && status !== 'open' && <StatusBadge status={status} short />}
+                                {status && status !== 'open' && <StatusBadge status={lessonProgress?.submittedWithoutReview ? 'submitted' : status} short />}
                               </Link>
                             )
                           })}

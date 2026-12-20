@@ -97,7 +97,8 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
     setNotEnrolled(false)
     api.getCourseOutline(cohortId, previewStudentId).then((result) => {
       if (current !== request.current) return
-      if (result.data?.outline) setOutline(result.data.outline)
+      // A saved copy can be days old, so its "if you open it now" time may be wrong.
+      if (result.data?.outline) setOutline(result.fromCache ? { ...result.data.outline, support_expires_if_opened_now: undefined } : result.data.outline)
       else if (result.errorKind === 'not_found') setNotEnrolled(true)
       else setError(result.error || 'Unable to load Learn right now.')
     }).catch((reason: unknown) => {

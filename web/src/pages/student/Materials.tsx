@@ -302,7 +302,7 @@ export function Materials({ previewData, disableStaffRedirect = false, previewLe
               : data.review_offer ? 'The help period has ended. Your lessons are still available.' : 'The help period has ended; you can still review lessons during your access period.')}
           </p>
         )}
-        {selfPaced && (
+        {selfPaced && (lessonAccessEnd || data.capabilities?.features?.help_requests !== false) && (
           <p className="mb-4 rounded-xl border border-info-line bg-info-soft px-4 py-3 text-xs font-semibold text-info-ink">
             {lessonAccessEnd && `Self-paced lesson access ends on ${formatShortDateTime(lessonAccessEnd)}. `}
             {data.capabilities?.features?.help_requests !== false && (helpPeriodText(data.capabilities) || helpPeriodText(courseAccess ?? undefined) || 'Your help period starts when you first open the course.')}

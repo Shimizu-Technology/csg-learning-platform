@@ -167,7 +167,7 @@ function TodayView({ data, today, saved, onDismissStartHere, onPaceSaved }: { da
           {today.mode === 'library' && otherCourses.length > 0 && <section className="app-surface p-5" aria-label="Your other courses"><h2 className="font-semibold text-ink">Your other courses</h2><p className="mt-1 text-sm text-ink-secondary">Check Today for your next lesson and work waiting for you.</p><ul>{otherCourses.map((item) => <li key={item.id}><Link to={`/dashboard?cohort_id=${item.id}`} className="app-link inline-flex min-h-11 items-center">Today in {item.name}<ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" /></Link></li>)}</ul></section>}
           <NeedsYou today={today} cohortId={cohortId} paths={paths} />
           <Questions today={today} />
-          <Waiting today={today} paths={paths} myWorkPath={myWorkPath} />
+          <Waiting today={today} paths={paths} myWorkPath={myWorkPath} hasClosedWork={closedWork.length > 0} />
           {Boolean(today.submitted_count) && (
             <Link to={myWorkPath('submitted')} className="app-link inline-flex min-h-11 items-center gap-2">
               Submitted ({today.submitted_count})<ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -468,7 +468,7 @@ function Questions({ today }: { today: StudentToday }) {
   )
 }
 
-function Waiting({ today, paths, myWorkPath }: { today: StudentToday; paths: Paths; myWorkPath: (tab?: string) => string }) {
+function Waiting({ today, paths, myWorkPath, hasClosedWork }: { today: StudentToday; paths: Paths; myWorkPath: (tab?: string) => string; hasClosedWork: boolean }) {
   if (today.waiting.count === 0) return null
   const more = today.waiting.count - today.waiting.items.length
   return (
@@ -484,7 +484,7 @@ function Waiting({ today, paths, myWorkPath }: { today: StudentToday; paths: Pat
                   <span className="block text-sm font-semibold text-ink [overflow-wrap:anywhere]"><LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle></span>
                   <span className="mt-0.5 block text-xs text-ink-muted">
                     Submitted <span className="tabular-nums">{age === 'now' ? 'just now' : `${age} ago`}</span>
-                    {index === 0 && !item.expected_review_on && (!today.review_offer || today.next_lesson || today.read_only || today.catch_up_plan) ? ` · ${waitingReviewLine(today)}` : ''}
+                    {index === 0 && !item.expected_review_on && (!today.review_offer || today.next_lesson || today.read_only || today.catch_up_plan || hasClosedWork) ? ` · ${waitingReviewLine(today)}` : ''}
                   </span>
                   {item.expected_review_on && <span className="mt-0.5 block text-xs font-semibold text-ink-secondary">Feedback expected by <time dateTime={item.expected_review_on}>{formatShortDate(item.expected_review_on, '', { withYear: false, weekday: true })}</time></span>}
                 </span>

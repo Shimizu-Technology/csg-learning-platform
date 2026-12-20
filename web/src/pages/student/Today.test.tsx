@@ -554,3 +554,13 @@ it.each([null, 'none', 'project', 'check_card'])('shows the course promise on we
     }
   }
 })
+
+it('keeps the review promise on waiting work when other work has closed', async () => {
+  state.cohort = { ready: true, selectedCohort: cohort(9, true), selectedCohortId: 9, error: null }
+  const dashboard = onDashboard(studentToday({ review_offer: 'project', instructor_response_target: '2 days', next_lesson: null, catch_up_plan: null, needs_you: { count: 0, items: [] }, waiting: { count: 1, items: [work(2, 'waiting')] } }))
+  const closed = { id: 140, title: 'Closed practice', kind: 'exercise', available: true, completed: false,
+    submission_window: { submissions_closed: true, submissions_close_at: '2026-11-19T07:00:00Z' } }
+  mocks.getDashboard.mockResolvedValue({ data: { dashboard: { ...dashboard, modules: [{ id: 3, lessons: [closed] }] } } })
+  await render('/dashboard?cohort_id=9', <TodayRoute />)
+  expect(container.querySelector('[aria-labelledby="today-waiting"]')!.textContent).toContain('2 days')
+})
