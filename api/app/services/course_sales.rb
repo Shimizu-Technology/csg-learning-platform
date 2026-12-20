@@ -52,10 +52,12 @@ class CourseSales
     @cohort.checkout_test_student = student
   end
 
-  # A course that starts selling as self-paced opens again from Course sales,
-  # after its terms and readiness are checked.
-  def close_for_new_delivery!
-    return unless @cohort.will_save_change_to_course_delivery? || @cohort.will_save_change_to_cohort_type?
+  # A course that starts selling as self-paced, or that comes back after being
+  # archived or finished, opens again from Course sales, after its terms and
+  # readiness are checked.
+  def close_when_no_longer_for_sale!
+    stopped = @cohort.will_save_change_to_status? && !@cohort.active?
+    return unless stopped || @cohort.will_save_change_to_course_delivery? || @cohort.will_save_change_to_cohort_type?
 
     @cohort.public_checkout_enabled = false if @cohort.public_checkout_enabled_in_database && @cohort.purchase_terms_required?
   end

@@ -261,7 +261,7 @@ class Cohort < ApplicationRecord
   end
 
   def checkout_open_to?(user)
-    public_checkout_enabled? && !archived? && (!checkout_test_student_id || checkout_test_student_id == user&.id)
+    public_checkout_enabled? && active? && (!checkout_test_student_id || checkout_test_student_id == user&.id)
   end
 
   def setup_readiness(context: nil)
