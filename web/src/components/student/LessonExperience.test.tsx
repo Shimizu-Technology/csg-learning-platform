@@ -169,6 +169,22 @@ it('shows all work handed in for an opted-in course while review is pending', as
   } finally { await page.close() }
 })
 
+it('asks the whole course whether review is pending, whichever lesson opens the completion screen', async () => {
+  const completion = { enrollment_id: 7, all_work_handed_in: true, course_completed: false, certificate: null, next_step: null }
+  for (const [awaiting, text] of [[true, 'Your instructor will confirm completion after reviewing your work.'], [false, 'You’ve handed in all required work in this course.']] as const) {
+    const value = {
+      ...lesson,
+      review_offer: 'project' as const,
+      instructor_response_target: '3 Guam business days',
+      learning_navigation: { ...lesson.learning_navigation!, course_complete: true, next: null, manual_block_ids: [], awaiting_review: awaiting, course_completion: completion },
+    }
+    const page = await render(value, '/lessons/2?cohort_id=1&complete=1')
+    try {
+      expect(page.host.textContent).toContain(text)
+    } finally { await page.close() }
+  }
+})
+
 it('shows the certificate and configured next step when reviewed completion is recorded', async () => {
   const value = {
     ...lesson,

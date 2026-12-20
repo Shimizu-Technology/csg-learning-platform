@@ -19564,6 +19564,8 @@ export interface components {
             next_redo: boolean;
             /** @description Present when the course has certificates enabled or the enrollment has an active certificate. */
             course_completion?: components["schemas"]["CourseCompletionResponse"];
+            /** @description For a course with a review option: whether any of the learner's work in the course is waiting for a review the course includes. */
+            awaiting_review?: boolean;
         };
         /** @description A person named on a learner page: only an id and a name. */
         PersonName: {
@@ -20291,6 +20293,8 @@ export interface components {
         CourseReviewWorkMarkInput: {
             marked: boolean;
             move?: boolean;
+            /** @description With move: the block currently marked, as staff were shown it. If the mark has moved since, the request is refused with 409 naming the block marked now. */
+            replace_block_id?: number;
         };
         CourseReviewWorkMarkResponse: {
             content_block: {

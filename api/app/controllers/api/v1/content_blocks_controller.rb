@@ -173,22 +173,27 @@ module Api
       #
       # Staff with lesson editing access: marks, moves, or clears the one block
       # a course's review covers. Marking a second block in the curriculum
-      # returns 409 naming the currently marked block unless move: true is sent.
+      # returns 409 naming the currently marked block unless move: true is sent
+      # with replace_block_id naming that block.
       def course_review_work
         marked = params[:marked]
         unless [ true, false ].include?(marked)
           return render json: { errors: [ "marked must be true or false" ] }, status: :unprocessable_entity
         end
-        move = params.key?(:move) && !params[:move].nil? ? params[:move] : false
+        move = params.key?(:move) ? params[:move] : false
         unless [ true, false ].include?(move)
           return render json: { errors: [ "move must be true or false" ] }, status: :unprocessable_entity
+        end
+        replacing = params[:replace_block_id]
+        unless replacing.nil? && !params.key?(:replace_block_id) || replacing.is_a?(Integer)
+          return render json: { errors: [ "replace_block_id must be a block id" ] }, status: :unprocessable_entity
         end
 
         curriculum = @content_block.lesson.curriculum_module.curriculum
         cleared = CourseReviewWorkMark.new(
           @content_block,
           before_lock: -> { recheck_lesson_edit_access!(curriculum) }
-        ).call(marked: marked, move: move)
+        ).call(marked: marked, move: move, replacing: replacing)
         render json: {
           content_block: { id: @content_block.id, course_review_work: @content_block.course_review_work },
           cleared_block_ids: cleared

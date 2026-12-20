@@ -56,7 +56,7 @@ class CourseSales
   # archived or finished, opens again from Course sales, after its terms and
   # readiness are checked.
   def close_when_no_longer_for_sale!
-    stopped = @cohort.will_save_change_to_status? && !@cohort.active?
+    stopped = (@cohort.will_save_change_to_status? || @cohort.will_save_change_to_start_date?) && !@cohort.active?
     return unless stopped || @cohort.will_save_change_to_course_delivery? || @cohort.will_save_change_to_cohort_type?
 
     @cohort.public_checkout_enabled = false if @cohort.public_checkout_enabled_in_database && @cohort.purchase_terms_required?

@@ -6,6 +6,7 @@ class CourseCheckout
   class PurchaseTermsRequired < Unavailable; end
   class CheckoutAlreadyOpen < Unavailable; end
   class ReviewTimeRequired < Unavailable; end
+  class SalesClosed < Unavailable; end
 
   def self.enabled?
     !!(ActiveModel::Type::Boolean.new.cast(ENV["COURSE_CHECKOUT_ENABLED"]) &&
@@ -77,7 +78,7 @@ class CourseCheckout
   private_class_method :usd_price
 
   def self.check_sales!(cohort, user)
-    raise Unavailable, "Not open yet" unless cohort.checkout_open_to?(user)
+    raise SalesClosed, "Not open yet" unless cohort.checkout_open_to?(user)
   end
 
   def self.start!(user:, cohort:, purchase_terms_version: nil, confirmed_adult: false)
@@ -149,7 +150,7 @@ class CourseCheckout
       else
         begin
           prepare_attempt!(purchase, user, cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
-        rescue CohortFull, PriceChanged, PurchaseTermsRequired, ReviewTimeRequired => error
+        rescue CohortFull, PriceChanged, PurchaseTermsRequired, ReviewTimeRequired, SalesClosed => error
           if purchase.status == "pending" && purchase.stripe_session_id.present?
             purchase.update!(status: "expired", checkout_url: nil, checkout_expires_at: nil)
           end

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { CircleCheck, ClipboardCheck } from 'lucide-react'
 import { api } from '../../../lib/api'
 import { Button } from '../../../components/ui/Button'
+import { RecordLink } from '../../../components/shared/RecordLink'
 import type { components } from '../../../types/api.generated'
 
 /** How long the inline "Saved" stays up after the mark saves. */
@@ -21,12 +22,15 @@ export function CourseReviewWorkMark({
   currentMarkedBlock,
   disabled = false,
   onMarked,
+  onPendingChange,
 }: {
   blockId: number | null
   marked: boolean
   currentMarkedBlock?: CourseReviewWorkBlockSummary | null
   disabled?: boolean
   onMarked: (result: { id: number; marked: boolean; clearedIds: number[] }) => void
+  /** Told when a mark request starts and ends, so the editor can hold every other mark until it answers. */
+  onPendingChange?: (pending: boolean) => void
 }) {
   const id = useId()
   const [saving, setSaving] = useState(false)
@@ -38,14 +42,17 @@ export function CourseReviewWorkMark({
 
   const apply = async (next: boolean, move = false) => {
     if (blockId === null) return
+    const replacing = move ? conflict?.currentBlock.id : undefined
     setSaving(true)
+    onPendingChange?.(true)
     setSaved(false)
     clearTimeout(savedTimer.current)
     setError(null)
     if (move || !next) setConflict(null)
 
-    const response = await api.setCourseReviewWork(blockId, next, { move })
+    const response = await api.setCourseReviewWork(blockId, next, { move, replaceBlockId: replacing })
     setSaving(false)
+    onPendingChange?.(false)
     if (response.status === 409 && response.errorCurrentBlock) {
       setConflict({
         message: response.error || `"${response.errorCurrentBlock.title}" in "${response.errorCurrentBlock.lesson_title}" is already marked as this course's reviewed work.`,
@@ -73,7 +80,7 @@ export function CourseReviewWorkMark({
     : marked
       ? 'Courses with a project or check-card review show their review promise on this block.'
       : otherMarked
-        ? `Currently marked: "${otherMarked.title}" in "${otherMarked.lesson_title}". Marking this block will ask before moving it.`
+        ? <>Currently marked: "{otherMarked.title}" in <MarkedLesson block={otherMarked} />. Marking this block will ask before moving it.</>
         : 'Mark the one exercise or code challenge this course\'s review covers.'
 
   return (
@@ -101,6 +108,7 @@ export function CourseReviewWorkMark({
       {conflict && (
         <div role="alert" className="mt-2 space-y-2 rounded-xl border border-warning-line bg-warning-soft px-3 py-2.5 text-xs text-warning-ink">
           <p className="[overflow-wrap:anywhere]">{conflict.message}</p>
+          <p className="[overflow-wrap:anywhere]">Open <MarkedLesson block={conflict.currentBlock} /></p>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" size="sm" disabled={saving || disabled} onClick={() => void apply(true, true)}>
               Move mark here
@@ -114,4 +122,8 @@ export function CourseReviewWorkMark({
       {error && <p role="alert" className="mt-1 text-xs text-danger-ink">{error}</p>}
     </div>
   )
+}
+
+function MarkedLesson({ block }: { block: CourseReviewWorkBlockSummary }) {
+  return <RecordLink record={{ type: 'lesson', id: block.lesson_id }}>"{block.lesson_title}"</RecordLink>
 }
