@@ -631,6 +631,7 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
           submissionWeekNumber={lesson.submission_window?.week_number ?? undefined}
           reviewerName={lesson.instructor?.full_name || undefined}
           courseReview={lesson.review_offer !== undefined || lesson.instructor_response_target !== undefined ? { review_offer: lesson.review_offer, instructor_response_target: lesson.instructor_response_target } : undefined}
+          studentPreview
           readOnly
         />
       ))}

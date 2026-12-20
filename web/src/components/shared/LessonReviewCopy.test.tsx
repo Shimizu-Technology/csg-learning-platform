@@ -217,7 +217,8 @@ describe('lesson review copy by offer, mark, and state', () => {
         </StudentExperienceProvider>,
       )
       expect(before.querySelector('[data-testid="course-review-notice"]')).toBeNull()
-      expect(before.querySelector('[data-testid="ai-grading-disclosure"]')).toBeNull()
+      // The AI notice stays whenever it's active, without promising a review.
+      expect(before.querySelector('[data-testid="ai-grading-disclosure"]')?.textContent).toContain('If your instructor looks at this work, they may use AI assistance.')
       expect(before.textContent).not.toMatch(/review|within 5|2 days/i)
 
       // Waiting state: says Submitted, promises nothing
@@ -428,5 +429,30 @@ describe('lesson review copy by offer, mark, and state', () => {
       .toBe('Jordan Example will review your project within 5 Guam business days.')
     expect(noneHost.querySelector('[data-testid="course-review-notice"]')).toBeNull()
     expect(noneHost.textContent).not.toMatch(/review|within 5|2 days/i)
+  })
+})
+
+describe('closed submissions and staff previews', () => {
+  const courseReview: CourseReviewContext = { review_offer: 'project', instructor_response_target: 'within 5 Guam business days' }
+  const open = (props: Record<string, unknown>, v2 = true, block: Partial<ContentBlock> = {}) => renderNode(
+    <StudentExperienceProvider v2={v2}>
+      <ContentBlockRenderer block={makeBlock({ course_review_included: true, ...block })} cohortId={101} courseReview={courseReview} {...props} />
+    </StudentExperienceProvider>,
+  )
+
+  it.each([true, false])('promises no review for work that can no longer be sent, and keeps it for work already in (v2 %s)', async (v2) => {
+    const closed = await open({ submissionsLocked: true }, v2)
+    expect(closed.querySelector('[data-testid="course-review-notice"]')).toBeNull()
+    expect(closed.textContent).not.toContain('within 5 Guam business days')
+
+    const sent = await open({ submissionsLocked: true }, v2, { learner_state: 'submitted', submissions: [makeSubmission()] })
+    expect(sent.textContent).toContain('will review your project within 5 Guam business days')
+  })
+
+  it('shows staff the promise the student sees, but not to a student whose access ended', async () => {
+    const preview = await open({ readOnly: true, studentPreview: true })
+    expect(preview.querySelector('[data-testid="course-review-notice"]')?.textContent).toContain('within 5 Guam business days')
+    const ended = await open({ readOnly: true })
+    expect(ended.querySelector('[data-testid="course-review-notice"]')).toBeNull()
   })
 })

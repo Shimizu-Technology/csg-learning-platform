@@ -34,6 +34,7 @@ import { namedLanguage } from '../../../lib/codeLanguage'
 import { formatShortDate, formatShortDateTime } from '../../../lib/format'
 import { formatLessonTitle } from '../../../lib/lessonTitle'
 import { cohortStudentViewLessonPath, lessonRecordPath, submissionPath } from '../../../lib/routes'
+import { blockReviewMode } from '../../../lib/reviewCopy'
 import { sanitizeUrl } from '../../../lib/sanitizeUrl'
 import { StudentExperienceProvider, studentExperienceOn } from '../../../lib/studentExperience'
 import { isBlankFeedback } from '../../../lib/submissionQueue'
@@ -61,12 +62,19 @@ function isWorkSubmissionBlock(block: ContentBlock, requiresGithub?: boolean, re
   )
 }
 
-function studentBlockStateBadge(block: ContentBlock) {
+function studentBlockStateBadge(block: ContentBlock, lesson: LessonDetail | null) {
   const state = block.learner_state
   if (state === 'redo_requested') {
     return (
       <Badge tone="warning" icon={<RotateCcw className="h-3 w-3" aria-hidden="true" />}>
         Redo requested
+      </Badge>
+    )
+  }
+  if (state === 'submitted' && blockReviewMode(lesson, block.course_review_included) === 'unreviewed') {
+    return (
+      <Badge tone="success" icon={<CheckCircle2 className="h-3 w-3" aria-hidden="true" />}>
+        Submitted
       </Badge>
     )
   }
@@ -476,7 +484,7 @@ export function StudentCurriculumLessonDrawer({
                       <div key={block.id} className="space-y-2" data-student-block={block.id}>
                         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            {studentBlockStateBadge(block)}
+                            {studentBlockStateBadge(block, studentLesson)}
                             {blockLocked && (
                               <Badge tone="warning" icon={<Lock className="h-3 w-3" aria-hidden="true" />}>
                                 Submissions closed
@@ -500,6 +508,9 @@ export function StudentCurriculumLessonDrawer({
                           submissionsLocked={submissionsClosed}
                           submissionsCloseAt={studentLesson?.submission_window?.submissions_close_at}
                           submissionWeekNumber={studentLesson?.submission_window?.week_number ?? undefined}
+                          reviewerName={studentLesson?.instructor?.full_name || undefined}
+                          courseReview={studentLesson ?? undefined}
+                          studentPreview={!studentLesson?.capabilities?.read_only}
                           readOnly
                         />
                       </div>

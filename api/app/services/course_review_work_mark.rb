@@ -1,5 +1,5 @@
 # Sets, moves, or clears the staff-set mark that names the one piece of work
-# a course's review covers (Curriculum#course_review_work_block). The caller
+# a course's review covers (Cohort#course_review_work_block). The caller
 # authorizes lesson editing (LessonEditAccess) both before the transaction and
 # inside it via `before_lock`.
 #
@@ -38,6 +38,14 @@ class CourseReviewWorkMark
     end
   end
 
+  # The database keeps one mark per curriculum. Content outside this school's
+  # ownership can hold it: refuse without naming work the staff member can't see.
+  class HiddenConflict < StandardError
+    def initialize
+      super("Another block in this course is already marked, and it isn't part of this school's content. Ask an administrator to check the course's content.")
+    end
+  end
+
   def initialize(block, before_lock: nil)
     @block = block
     @before_lock = before_lock
@@ -52,6 +60,8 @@ class CourseReviewWorkMark
       marked_ids = ContentBlock.course_review_work_in(curriculum_id).pluck(:id)
       blocks = ContentBlock.where(id: (marked_ids + [ @block.id ]).uniq).includes(:lesson).order(:id).lock.to_a
       block = blocks.find { |item| item.id == @block.id }
+      raise ActiveRecord::RecordNotFound, "This block was deleted" unless block
+
       others = blocks.select { |item| item.id != @block.id && item.course_review_work }
 
       if marked && others.any? && !move
@@ -64,5 +74,7 @@ class CourseReviewWorkMark
       @block.reload
       cleared.map(&:id)
     end
+  rescue ActiveRecord::RecordNotUnique
+    raise HiddenConflict
   end
 end

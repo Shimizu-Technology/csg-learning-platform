@@ -35,6 +35,7 @@ class ContentBlock < ApplicationRecord
   before_validation :normalize_video_url
   before_validation :normalize_submission_runner
   before_validation :reset_study_helper_setting_if_non_exercise
+  before_validation :clear_course_review_work_if_non_exercise
   validate :submission_runner_is_valid
   validate :study_helper_setting_allowed_for_block_type
   validate :study_helper_final_project_allowed_for_block_type
@@ -76,8 +77,14 @@ class ContentBlock < ApplicationRecord
     joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id }, study_helper_final_project: true)
   }
   # Every block marked as a course's reviewed work, in any lesson state.
-  scope :course_review_work_in, ->(curriculum_id) {
-    joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id }, course_review_work: true)
+  # With a school active, only blocks that school owns: staff never see or
+  # change a mark on content outside their school.
+  scope :course_review_work_in, ->(curriculum_id, context: SchoolContext.current) {
+    marked = joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id }, course_review_work: true)
+    next marked unless context
+
+    marked.merge(context.scope(Lesson).where(curriculum_id: curriculum_id))
+      .merge(context.scope(ContentBlock).where(curriculum_id: curriculum_id))
   }
 
   # Runs before the dependent destroys above, so a block that holds learner
@@ -650,9 +657,20 @@ class ContentBlock < ApplicationRecord
 
   def course_review_work_allowed_for_block_type
     return unless course_review_work && will_save_change_to_course_review_work?
-    return if exercise_like?
 
-    errors.add(:course_review_work, "can only mark an exercise or code challenge block")
+    if !exercise_like?
+      errors.add(:course_review_work, "can only mark an exercise or code challenge block")
+    elsif persisted? && !review_required?(requires_github: true) # Copies keep the source's mark.
+      errors.add(:course_review_work, "can only mark work students submit. Choose how students submit this block first")
+    end
+  end
+
+  # The mark names work a student submits, so it goes when the block stops
+  # being an exercise. The change is audited like any other.
+  def clear_course_review_work_if_non_exercise
+    return unless persisted? && course_review_work && will_save_change_to_block_type? && !exercise_like?
+
+    self.course_review_work = false
   end
 
   def audit_course_review_work_change

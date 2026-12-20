@@ -908,7 +908,9 @@ module Api
         active_office_hours = OfficeHourSerializer.active_for(cohort)
         office_hours_payload = OfficeHourSerializer.collection_json(active_office_hours)
         features = FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort))
-        review_work_block = %w[project check_card].include?(cohort[:review_offer]) ? cohort.course_review_work_block(context: current_school_context) : nil
+        # Only on the cohort's own page: the list would look it up once per cohort.
+        shows_review_work = include_modules && %w[project check_card].include?(cohort[:review_offer])
+        review_work_block = shows_review_work ? cohort.course_review_work_block(context: current_school_context) : nil
         json = {
           id: cohort.id,
           features: features,
@@ -919,7 +921,7 @@ module Api
           unlisted: cohort.unlisted?,
           **cohort.seat_capacity(include_breakdown: current_school_admin?, context: current_school_context),
           **(cohort[:review_offer] ? cohort.course_review : {}),
-          **(%w[project check_card].include?(cohort[:review_offer]) ? {
+          **(shows_review_work ? {
             course_review_work_marked: review_work_block.present?,
             course_review_work_block: review_work_block && CourseReviewWorkMark::Conflict.block_payload(review_work_block)
           } : {}),

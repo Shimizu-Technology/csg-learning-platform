@@ -17,13 +17,13 @@ import type { ContentBlockController } from './useContentBlockController'
 export function SubmissionBlock({ controller, ...props }: ContentBlockRendererProps & { controller: ContentBlockController }) {
   const { v2, setRevisionOpen, reviewMode, reviewResponseTime, submissions, latestSubmission, hasRedoRequest, canEditSubmission, submissionText, setSubmissionText, repoUrl, setRepoUrl, prUrl, setPrUrl, liveUrl, setLiveUrl, branchName, setBranchName, commitSha, setCommitSha, submissionNotes, setSubmissionNotes, showAdvancedRepoFields, setShowAdvancedRepoFields, isSubmitting, isSubmissionCheckpoint, isWorkBlock, detectedLang, runnerConfig, writtenSubmission, submissionType, usesGithubSyncSubmission, usesTextSubmission, usesRepoArtifactSubmission, requiresLiveUrl, workLocked, latestStatus, editAnswer, lockCopy, handleDraftChange, handleSubmit, submissionArtifacts, submissionStatusMessage } = controller
   const { submissionTextRevision, resetStarterCode } = controller
-  const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName, courseReview, aiGradingNoticeActive } = props
+  const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName, courseReview, studentPreview, submissionsLocked, aiGradingNoticeActive } = props
   const starterCode = runnerConfig.enabled ? runnerConfig.starterCode ?? '' : ''
   // Only before the first submission: later attempts start from the student's own work.
   const canResetStarter = Boolean(starterCode) && !latestSubmission && submissionText !== starterCode && !workLocked && !isSubmitting
   const isNewRepoAttempt = v2 && hasRedoRequest
   const unreviewed = reviewMode === 'unreviewed'
-  const preSubmitReviewPromise = !isStaff && !readOnly && reviewMode === 'included' && courseReview && latestStatus !== 'awaiting_review' && canEditSubmission && isWorkBlock && submissionType !== 'manual_complete'
+  const preSubmitReviewPromise = !isStaff && (!readOnly || studentPreview) && !submissionsLocked && reviewMode === 'included' && courseReview && latestStatus !== 'awaiting_review' && canEditSubmission && isWorkBlock && submissionType !== 'manual_complete'
     ? lessonReviewPromise(courseReview, { reviewerName: v2 ? reviewerName : undefined })
     : null
   const waitingReview = latestStatus === 'awaiting_review'
@@ -36,9 +36,9 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
         canUpdate: !workLocked && (usesTextSubmission || usesRepoArtifactSubmission),
       })
     : null
-  const aiGradingDisclosure = aiGradingNoticeActive && !unreviewed && !readOnly && isWorkBlock && submissionType !== 'manual_complete' ? (
+  const aiGradingDisclosure = aiGradingNoticeActive && !readOnly && isWorkBlock && submissionType !== 'manual_complete' ? (
     <p data-testid="ai-grading-disclosure" className="text-xs leading-5 text-ink-muted">
-      Your instructor may use AI assistance when reviewing submissions.{' '}
+      {unreviewed ? 'If your instructor looks at this work, they may use AI assistance.' : 'Your instructor may use AI assistance when reviewing submissions.'}{' '}
       <a
         href="/privacy#ai-feature-disclosures"
         target="_blank"

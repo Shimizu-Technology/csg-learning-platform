@@ -363,3 +363,27 @@ it.each([
     now.mockRestore(); configureSchoolTime()
   }
 })
+
+it('promises feedback on the completion screen only when covered work is waiting', async () => {
+  const finished = (extra: Partial<LessonDetail>) => ({
+    ...lesson,
+    learning_navigation: { ...lesson.learning_navigation!, course_complete: true, next: null, manual_block_ids: [] },
+    ...extra,
+  }) as LessonDetail
+  const block = (included: boolean) => ({ id: 70, block_type: 'exercise', position: 0, learner_state: 'submitted', course_review_included: included, submissions: [{ id: 1, grade: null }] })
+  const promise = 'will still receive instructor feedback'
+  const cases: Array<[Partial<LessonDetail>, boolean]> = [
+    [{}, true],
+    [{ review_offer: 'none' }, false],
+    [{ review_offer: 'project', content_blocks: [block(false)] as never }, false],
+    [{ review_offer: 'project', content_blocks: [block(true)] as never }, true],
+  ]
+  for (const [extra, promised] of cases) {
+    const page = await render(finished(extra), '/lessons/2?cohort_id=1&complete=1')
+    try {
+      expect(page.host.textContent!.includes(promise)).toBe(promised)
+    } finally {
+      await page.close()
+    }
+  }
+})

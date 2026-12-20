@@ -62,6 +62,8 @@ export interface ContentBlockRendererProps {
   starterOpensNewTab?: boolean
   reviewerName?: string
   courseReview?: CourseReviewContext
+  /** Staff preview of a student's lesson: read-only, but worded as the student sees it. */
+  studentPreview?: boolean
   autoPlay?: boolean
   onVideoEnded?: () => void
   enableVideoPageShortcuts?: boolean

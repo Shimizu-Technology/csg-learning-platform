@@ -26,7 +26,7 @@ import { ContextualHelp } from '../../components/student/ContextualHelp'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { LessonTitle } from '../../components/shared/LessonTitle'
 import { formatLessonTitle } from '../../lib/lessonTitle'
-import { blockReviewMode } from '../../lib/reviewCopy'
+import { blockReviewMode, lessonAwaitsReview } from '../../lib/reviewCopy'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { formatViewerDateTime, formatSubmissionDeadline } from '../../lib/format'
@@ -349,11 +349,7 @@ export function LegacyLessonView() {
   const courseReview = lesson.review_offer !== undefined || lesson.instructor_response_target !== undefined
     ? { review_offer: lesson.review_offer, instructor_response_target: lesson.instructor_response_target }
     : undefined
-  const lessonReviewExpected = !lesson.review_offer
-    ? true
-    : lesson.review_offer === 'none'
-      ? false
-      : visibleBlocks.some((block) => block.course_review_included && (block.learner_state === 'submitted' || (block.submissions?.[0] && !block.submissions[0].grade)))
+  const lessonReviewExpected = lessonAwaitsReview(lesson, visibleBlocks)
   const stillToDo = (showFinished: boolean) => showStillToDo
     ? <LessonStillToDo blocks={visibleBlocks} status={learnerStatus} onJump={jumpToStep} showFinished={showFinished} submissionsClosed={submissionsClosed} reviewExpected={lessonReviewExpected} />
     : null

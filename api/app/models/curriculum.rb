@@ -111,14 +111,6 @@ class Curriculum < ApplicationRecord
     study_helper_final_project_blocks.first
   end
 
-  def course_review_work_blocks
-    ContentBlock.course_review_work_in(id).merge(Lesson.active).order(:id)
-  end
-
-  def course_review_work_block
-    course_review_work_blocks.first
-  end
-
   def course_review_work_any_block
     ContentBlock.course_review_work_in(id).includes(:lesson).order(:id).first
   end

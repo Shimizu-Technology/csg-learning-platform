@@ -44,6 +44,19 @@ export function blockReviewMode(
 }
 
 /**
+ * Whether work submitted in this lesson is waiting for a review the course
+ * includes. Courses without an explicit offer always wait for one, as before.
+ */
+export function lessonAwaitsReview(
+  course: CourseReviewContext,
+  blocks: Array<{ course_review_included?: boolean; learner_state?: string; submissions?: Array<{ grade?: string | null }> }>,
+): boolean {
+  if (!course.review_offer) return true
+  if (course.review_offer === 'none') return false
+  return blocks.some((block) => block.course_review_included === true && (block.learner_state === 'submitted' || Boolean(block.submissions?.[0] && !block.submissions[0].grade)))
+}
+
+/**
  * Sentence shown on the marked piece of work in a `project` or `check_card`
  * course. Reuses `courseReviewLine` verbatim (never falling back to the school
  * default) and keeps the instructor's name wherever the page already names them.

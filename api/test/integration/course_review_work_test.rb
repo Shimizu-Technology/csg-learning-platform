@@ -265,6 +265,61 @@ class CourseReviewWorkTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "staff never see or move a mark on content their school doesn't own" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    @exercise.update!(course_review_work: true, title: "Unowned exercise")
+    @exercise.update_columns(school_id: nil)
+
+    as_user(@admin) { get "/api/v1/lessons/#{@project_lesson.id}/block_editor", headers: auth_headers(school_slug: "csg") }
+    assert_response :ok
+    assert_nil response.parsed_body.dig("context", "course_review_work_block")
+
+    patch_mark(@admin, @project_block, { marked: true, move: true }, school_slug: "csg")
+    assert_response :unprocessable_entity
+    refute_includes response.body, "Unowned exercise"
+    assert @exercise.reload.course_review_work
+    refute @project_block.reload.course_review_work
+  end
+
+  test "only work students submit can be marked or counted, and a type change clears the mark" do
+    [ nil, "csg" ].each do |slugs|
+      ENV["ACTIVE_SCHOOL_SLUGS"] = slugs
+      @exercise.update_columns(submission_type: "manual_complete", block_type: "exercise", course_review_work: false)
+      patch_mark(@admin, @exercise.reload, { marked: true }, school_slug: slugs)
+      assert_response :unprocessable_entity
+      assert_includes response.body, "work students submit"
+
+      @exercise.update!(submission_type: :text_submission)
+      patch_mark(@admin, @exercise, { marked: true }, school_slug: slugs)
+      assert_response :ok
+      cohort = Cohort.create!(curriculum: @curriculum, school_id: @csg.id, name: "Counted #{slugs || 'legacy'}", start_date: Date.current,
+        status: :active, course_delivery: :self_paced, review_offer: "project", review_response_time: "within 5 Guam business days")
+      assert_equal @exercise.id, cohort.course_review_work_block(context: nil)&.id
+
+      # The list leaves the lookup to the cohort's own page.
+      as_user(@admin) { get "/api/v1/cohorts", headers: auth_headers(school_slug: slugs) }
+      assert_response :ok
+      refute response.parsed_body.fetch("cohorts").any? { |item| item.key?("course_review_work_marked") }
+
+      @exercise.reload.update!(submission_type: :manual_complete)
+      assert_nil cohort.course_review_work_block(context: nil)
+
+      @exercise.update!(block_type: :text)
+      refute @exercise.reload.course_review_work
+      patch_mark(@admin, @project_block, { marked: true }, school_slug: slugs)
+      assert_response :ok
+      patch_mark(@admin, @project_block, { marked: false }, school_slug: slugs)
+      cohort.destroy!
+    end
+  end
+
+  test "marking a block deleted a moment earlier reports it missing" do
+    stale = ContentBlock.includes(lesson: { curriculum_module: :curriculum }).find(@exercise.id)
+    assert_raises(ActiveRecord::RecordNotFound) do
+      CourseReviewWorkMark.new(stale, before_lock: -> { ContentBlock.where(id: stale.id).delete_all }).call(marked: true)
+    end
+  end
+
   test "curriculum copy carries the mark to the copy while lesson duplicate clears it" do
     @project_block.update!(course_review_work: true)
     context = SchoolContext.new(user_id: @admin.id, school_id: @csg.id, school_slug: @csg.slug, membership_id: nil, state: "active", role: "admin")
@@ -282,10 +337,10 @@ class CourseReviewWorkTest < ActionDispatch::IntegrationTest
 
     result = CurriculumCopyForCohort.new(cohort: cohort_a, user: @admin, source_curriculum_id: @curriculum.id, context: context).copy!
     copied_curriculum = result.copy.copy_curriculum
-    assert @curriculum.course_review_work_block.present?, "source curriculum keeps its mark"
-    assert copied_curriculum.course_review_work_block.present?, "copied curriculum carries the mark"
-    assert_equal "Capstone project", copied_curriculum.course_review_work_block.title
-    assert_not_equal @project_block.id, copied_curriculum.course_review_work_block.id
+    assert @curriculum.course_review_work_any_block.present?, "source curriculum keeps its mark"
+    assert copied_curriculum.course_review_work_any_block.present?, "copied curriculum carries the mark"
+    assert_equal "Capstone project", copied_curriculum.course_review_work_any_block.title
+    assert_not_equal @project_block.id, copied_curriculum.course_review_work_any_block.id
     assert_equal cohort_b.curriculum_id, @curriculum.id
 
     # AuthoringCloneService whole-curriculum copy carries the mark; single-module copy clears it
@@ -294,9 +349,9 @@ class CourseReviewWorkTest < ActionDispatch::IntegrationTest
       attributes: { name: "Cloned Web Lab", client_request_id: "clone-curriculum-review-1" },
       context: context
     ).call.record
-    assert cloned_curriculum.course_review_work_block.present?, "cloned curriculum carries the mark"
-    assert_equal "Capstone project", cloned_curriculum.course_review_work_block.title
-    assert_not_equal @project_block.id, cloned_curriculum.course_review_work_block.id
+    assert cloned_curriculum.course_review_work_any_block.present?, "cloned curriculum carries the mark"
+    assert_equal "Capstone project", cloned_curriculum.course_review_work_any_block.title
+    assert_not_equal @project_block.id, cloned_curriculum.course_review_work_any_block.id
 
     cloned_module = AuthoringCloneService.new(
       user: @admin, kind: "module", source_id: @module.id,

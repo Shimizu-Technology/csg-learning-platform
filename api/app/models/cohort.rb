@@ -587,18 +587,19 @@ class Cohort < ApplicationRecord
       content_defaults.filter_map { |id, defaults| id if defaults["assigned"] }
     end
     blocks = ContentBlock.joins(lesson: :curriculum_module)
-      .includes(:lesson)
+      .includes(lesson: :curriculum_module)
       .where(modules: { id: selected_ids, curriculum_id: curriculum_id }, course_review_work: true, block_type: %w[exercise code_challenge])
       .merge(Lesson.active)
     if context
       blocks = blocks.merge(context.scope(Lesson).where(curriculum_id: curriculum_id))
         .merge(context.scope(ContentBlock).where(curriculum_id: curriculum_id))
     end
-    blocks.order(:id).first
-  end
-
-  def course_review_work_marked?(context: SchoolContext.current)
-    course_review_work_block(context: context).present?
+    # Work students can't submit in this cohort has nothing to review.
+    blocks.order(:id).find do |block|
+      config = (settings || {}).dig("module_github_config", block.lesson.module_id.to_s) || {}
+      submission_type = block.effective_submission_type(requires_github: config["requires_github"] || false, feature_cohort: self)
+      ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(submission_type)
+    end
   end
 
   def valid_support_instructor?
