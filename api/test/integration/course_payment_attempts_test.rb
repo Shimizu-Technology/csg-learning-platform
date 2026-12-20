@@ -737,17 +737,16 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_match(/cannot be sold/, CoursePaymentEvent.unmatched.sole.message)
   end
 
-  test "a missed bank failure can be checked after Stripe delivers it" do
+  test "staff can record a missed bank failure while clearing an alert" do
     attempt = checkout("cs_late_failure")
     with_result(attempt, "paid") do |session, intent|
       session.payment_status = "unpaid"
       intent.status = "canceled"
       intent.latest_charge = nil
+      event = CoursePaymentEvent.unmatched!(attempt.course_purchase, "evt_late", "Check payment.")
       assert_equal CourseCheckout::REVIEW, assert_raises(CourseCheckout::Unavailable) { start }.message
-      event = CoursePaymentEvent.unmatched.sole
-      refute CoursePaymentReview.new(event).check[:can_resolve]
-      CoursePurchaseFulfillment.payment_failed!(session, event: { type: "checkout.session.async_payment_failed", livemode: false })
       CoursePaymentReview.new(event).resolve!(actor: @admin, revision: event.id, note: "Bank payment failed")
+      assert_equal "failed", attempt.reload.outcome
       assert_match(%r{\Ahttps://}, start)
     end
   end
@@ -786,6 +785,46 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     end
     assert enrollment.reload.active?
     assert_equal dates, enrollment.attributes.slice(*dates.keys)
+    message = attempt.course_purchase.payment_events.sole.message
+    assert_match(/closed in the school’s favor/, message)
+    refute_match(/reversed/, message)
+  end
+
+  test "access waits until every dispute on a payment is cleared" do
+    attempt = checkout("cs_two_disputes")
+    deliver(payment(attempt))
+    reverse(attempt, "disputed")
+    reverse(attempt, "won", disputes: %w[won needs_response])
+    assert_equal "disputed", attempt.reload.outcome
+    refute attempt.course_purchase.live_access?
+    reverse(attempt, "won", disputes: %w[won warning_closed])
+    assert_equal "paid", attempt.reload.outcome
+    assert attempt.course_purchase.live_access?
+  end
+
+  test "a missed bank failure lets the buyer try again without staff" do
+    attempt = checkout("cs_missed")
+    deliver(payment(attempt).merge(payment_status: "unpaid"))
+    with_result(attempt, "paid") do |session, intent|
+      session.payment_status = "unpaid"
+      intent.status = "requires_payment_method"
+      intent.latest_charge = nil
+      assert_match(/didn’t go through/, assert_raises(CourseCheckout::Unavailable) { start }.message)
+      assert_equal "failed", attempt.reload.outcome
+      assert_empty attempt.course_purchase.payment_events
+      assert_match(%r{\Ahttps://}, start)
+    end
+  end
+
+  test "payment review asks for a refund when the total is wrong" do
+    attempt = checkout("cs_total")
+    deliver(payment(attempt).merge(amount_total: 1, amount_subtotal: 1), id: "evt_total")
+    with_result(attempt, "paid") do |_session, intent|
+      intent.amount = 1
+      result = CoursePaymentReview.new(attempt.course_purchase.payment_events.sole).check
+      refute result[:can_resolve]
+      assert_match(/total does not match.*refund/i, result[:findings].join(" "))
+    end
   end
 
   test "a dispute won before a delayed notice stays paid during review" do
@@ -878,7 +917,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
             review = CoursePaymentReview.new(event)
             result = review.check
             safe = session_state == "expired" || outcome.in?(%w[failed refunded disputed]) ||
-              (payment_state == "refunded" && outcome != "paid") ||
+              (payment_state.in?(%w[refunded requires_payment_method canceled]) && outcome != "paid" && session_state != "open") ||
               (outcome == "paid" && payment_state == "paid" && access != "removed")
             assert_equal safe, result[:can_resolve], [ label, result ].inspect
             assert_equal outcome, attempt.reload.outcome, label
@@ -889,6 +928,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
                 release.call
                 assert event.reload.resolved_at, label
                 assert_equal "refunded", attempt.reload.outcome if payment_state == "refunded"
+                assert_equal "failed", attempt.reload.outcome if session_state == "complete" && payment_state.in?(%w[requires_payment_method canceled])
               else
                 assert_raises(CoursePaymentReview::Unconfirmed, label, &release)
               end
@@ -934,8 +974,8 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       assert_equal CourseCheckout::REVIEW, error.message, label
     elsif payment_state == "processing"
       assert_equal CourseCheckout::CONFIRMING, error.message, label
-    elsif payment_state == "refunded" && attempt.outcome == "refunded"
-      assert_match(/refunded/, error.message, label)
+    elsif attempt.outcome.in?(%w[refunded failed])
+      assert_match(attempt.outcome == "refunded" ? /refunded/ : /didn’t go through/, error.message, label)
       assert_match(%r{\Ahttps://}, start, label)
     else
       flunk "#{label} left the buyer blocked: #{error.message}"
@@ -1000,13 +1040,14 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       amount_total: attempt.price_cents, amount_subtotal: attempt.price_cents, currency: "usd", metadata: attempt.request.dig("params", "metadata") }
   end
 
-  def reverse(attempt, state = "refunded", partial: false, amount: attempt.price_cents, currency: "usd", type: nil)
+  def reverse(attempt, state = "refunded", partial: false, amount: attempt.price_cents, currency: "usd", type: nil, disputes: [ state ])
     intent = OpenStruct.new(id: payment(attempt)[:payment_intent], amount: amount, currency: currency, livemode: false,
       metadata: attempt.request.dig("params", "payment_intent_data", "metadata"))
     intents = Object.new
     intents.define_singleton_method(:retrieve) { |_id| intent }
+    listed = OpenStruct.new(data: disputes.map { |status| OpenStruct.new(status: status) })
     disputes = Object.new
-    disputes.define_singleton_method(:retrieve) { |id| OpenStruct.new(id: id, status: state, payment_intent: intent.id) }
+    disputes.define_singleton_method(:list) { |_| listed }
     type ||= state == "disputed" ? "charge.dispute.created" : "charge.dispute.closed"
     CourseCheckout.stub(:client, OpenStruct.new(v1: OpenStruct.new(payment_intents: intents, disputes: disputes))) do
       deliver({ object: "charge", id: "dp_example", payment_intent: intent.id, amount_refunded: partial ? 1 : intent.amount, amount: intent.amount },

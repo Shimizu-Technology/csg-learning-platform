@@ -302,7 +302,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     original_client = CourseCheckout.method(:client)
     previous_secret = ENV["STRIPE_WEBHOOK_SECRET"]
     disputes = Object.new
-    disputes.define_singleton_method(:retrieve) { |_| OpenStruct.new(payment_intent: "pi_dispute", status: "needs_response") }
+    disputes.define_singleton_method(:list) { |_| OpenStruct.new(data: [ OpenStruct.new(status: "needs_response") ]) }
     CourseCheckout.define_singleton_method(:client) { OpenStruct.new(v1: OpenStruct.new(payment_intents: intents, disputes: disputes)) }
     ENV["STRIPE_WEBHOOK_SECRET"] = "whsec_test_dispute"
     payload = { id: "evt_dispute", object: "event", type: "charge.dispute.created",

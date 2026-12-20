@@ -9,9 +9,8 @@ class CoursePurchaseFulfillment
     CoursePaymentMatch.new(intent, intent_id: payment_intent_id, session_id: session_id, event: event).with_attempt do |purchase, attempt|
       next if attempt.outcome == "refunded"
       if event[:type].in?(%w[charge.dispute.created charge.dispute.closed])
-        dispute = CourseCheckout.client.v1.disputes.retrieve(event.data.object.id)
-        raise CoursePaymentEvent::DeliveryFailed unless dispute.payment_intent == payment_intent_id
-        if dispute.status.in?(CLEARED_DISPUTES)
+        # One payment can have more than one dispute. Access returns when all are cleared.
+        if disputes_cleared?(payment_intent_id)
           next unless attempt.outcome == "disputed"
           unless intent.amount == attempt.price_cents && intent.currency == "usd"
             raise ActiveRecord::RecordNotSaved, "Payment total does not match"
@@ -24,6 +23,11 @@ class CoursePurchaseFulfillment
       attempt.update!(outcome: status)
       reconcile!(purchase, attempt)
     end
+  end
+
+  def self.disputes_cleared?(intent_id)
+    disputes = CourseCheckout.client.v1.disputes.list({ payment_intent: intent_id })
+    !disputes.has_more && disputes.data.any? && disputes.data.all? { |dispute| dispute.status.in?(CLEARED_DISPUTES) }
   end
 
   def self.retrieve_intent(id, event)
@@ -126,8 +130,12 @@ class CoursePurchaseFulfillment
     purchase.user.enrollments.where(cohort_id: purchase.cohort_id, status: :dropped)
       .update_all(status: Enrollment.statuses.fetch("active"), updated_at: Time.current)
     settle_duplicate!(purchase, payment)
-    CoursePaymentEvent.report!(purchase, "transfer-#{payment.reference}",
-      "Payment #{previous} was reversed. Payment #{payment.stripe_payment_intent_id} now gives access. Keep this payment.", resolved_at: Time.current,
+    message = if previous == payment.stripe_payment_intent_id
+      "The dispute on payment #{previous} closed in the school’s favor. The original course dates apply."
+    else
+      "Payment #{previous} was reversed. Payment #{payment.stripe_payment_intent_id} now gives access. Keep this payment."
+    end
+    CoursePaymentEvent.report!(purchase, "transfer-#{payment.reference}", message, resolved_at: Time.current,
       resolution_note: "Access moved", stripe_states: { previous: previous, paid: payment.stripe_payment_intent_id })
   end
 

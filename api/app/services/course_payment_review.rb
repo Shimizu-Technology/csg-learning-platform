@@ -23,6 +23,7 @@ class CoursePaymentReview
 
       yield if block_given?
       record_refunds!
+      @failed.each { |attempt| attempt.finish!("failed") }
       @event.update!(resolved_at: Time.current, resolved_by: actor, resolution_note: note.strip, stripe_states: @states)
       SchoolAuditLedger.record!(school_id: @purchase.school_id || @purchase.cohort.school_id || School.csg&.id,
         action: "course_payment.checked", subject_type: "CoursePaymentEvent", subject_id: @event.id,
@@ -47,6 +48,7 @@ class CoursePaymentReview
       record(nil, false, "A checkout has no Stripe reference. Contact support.")
     end
     @refunds = {}
+    @failed = []
     @sessions = {}
     @attempts = attempts
     stripe = CourseCheckout.client.v1
@@ -110,9 +112,7 @@ class CoursePaymentReview
       return [ false, "The refund hasn’t reached us. Resend the refund event from Stripe." ]
     end
     if charge&.disputed
-      disputes = CourseCheckout.client.v1.disputes.list({ payment_intent: id })
-      cleared = !disputes.has_more && disputes.data.any? &&
-        disputes.data.all? { |dispute| dispute.status.in?(CoursePurchaseFulfillment::CLEARED_DISPUTES) }
+      cleared = CoursePurchaseFulfillment.disputes_cleared?(id)
       if cleared && outcome == "disputed"
         return [ false, "The dispute ended. Resend the closed dispute event from Stripe." ]
       elsif !cleared
@@ -125,6 +125,10 @@ class CoursePaymentReview
       return [ true, "No payment taken." ] if session.status == "expired" && !intent.status.in?(%w[processing succeeded])
       if intent.status.in?(%w[requires_payment_method canceled])
         return [ true, "Bank payment failed." ] if outcome == "failed"
+        if attempt && outcome.in?(%w[pending processing])
+          @failed << attempt
+          return [ true, "Bank payment failed. Saving this check will record it." ]
+        end
 
         return [ false, "Payment failed. Resend the failed payment event from Stripe." ]
       end
@@ -137,6 +141,9 @@ class CoursePaymentReview
       return [ true, "Paid. The buyer has course access." ] if @purchase.live_access?
 
       return [ false, "Access was removed while payment is still held. Restore access or refund the payment in Stripe." ]
+    end
+    if attempt && (intent.amount != attempt.price_cents || intent.currency != "usd")
+      return [ false, "The total does not match this checkout. Refund this payment in Stripe." ]
     end
     [ false, "This payment does not cover access. Resend the payment event or refund the extra payment in Stripe." ]
   end

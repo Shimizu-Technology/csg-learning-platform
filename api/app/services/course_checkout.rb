@@ -273,11 +273,10 @@ class CourseCheckout
     if session.payment_status == "unpaid"
       return unless intent.status.in?(%w[canceled requires_payment_method])
 
-      purchase.with_lock do
-        CoursePaymentEvent.unmatched!(purchase, id, "Resend the failed payment event from Stripe.",
-          session_id: session.id, intent_id: id)
-      end
-      raise Unavailable, REVIEW
+      CoursePurchaseFulfillment.payment_failed!(session, event: event)
+      raise Unavailable, REVIEW if purchase.reload.unmatched_payment?
+
+      explain!(purchase.payment_attempts.find_by!(stripe_session_id: session.id))
     end
 
     charge = intent.latest_charge
