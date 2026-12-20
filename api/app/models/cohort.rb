@@ -438,12 +438,19 @@ class Cohort < ApplicationRecord
     current_purchase_terms
   end
 
-  def purchase_ready?(at: Time.current, require_verified_price: true, require_purchase_terms: true)
+  # What a fresh checkout needs beyond an open offering. A checkout that is
+  # already open keeps what it was sold under.
+  def ready_for_new_checkout?
+    offering_price_verification.present? && offering_readiness[:review_response_time_set] != false
+  end
+
+  def purchase_ready?(at: Time.current, require_verified_price: true, require_purchase_terms: true, require_review_time: true)
     return false unless checkout_eligible_delivery? && public_checkout_enabled? && guided_access_window_open?(at: at)
 
     readiness = offering_readiness
     readiness.delete(:price_verified) unless require_verified_price
     readiness.delete(:purchase_terms_set) unless require_purchase_terms
+    readiness.delete(:review_response_time_set) unless require_review_time
     readiness.values.all?
   end
 
