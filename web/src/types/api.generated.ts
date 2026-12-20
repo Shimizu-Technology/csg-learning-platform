@@ -10310,7 +10310,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Check pending purchases and additional courses available to this student */
+        get: operations["listCourseCheckouts"];
         put?: never;
         /** Start or resume a Stripe Checkout session for an eligible course offering */
         post: operations["createCourseCheckout"];
@@ -18290,6 +18291,11 @@ export interface components {
                 pending_checkouts_count?: number;
                 review_offer?: components["schemas"]["ReviewOffer"];
                 instructor_response_target?: string | null;
+                course_sales?: {
+                    revision: number;
+                    test_student_email: string | null;
+                    blocked_reason: string | null;
+                };
             };
         };
         StudentCommunicationMessage: {
@@ -21447,6 +21453,8 @@ export interface components {
             };
             unlisted?: boolean;
             seat_limit?: number | null;
+            sales_revision?: number;
+            test_student_email?: string | null;
         };
         CertificateVerification: {
             code: string;
@@ -21630,6 +21638,7 @@ export interface components {
             cohort: components["schemas"]["CourseCheckoutStatusCohort"];
             enrollment_id: number | null;
             purchase_terms?: components["schemas"]["CoursePurchaseTerms"];
+            checkout_closed?: boolean;
         };
         /** @description Completed timestamp pairs (start:end) by opaque playback source. */
         CompletedVideoSections: {
@@ -22807,6 +22816,14 @@ export interface components {
         SubmissionGradeResponse: components["schemas"]["SubmissionResponse"] | components["schemas"]["AgentSubmissionGradeResponse"];
         /** @enum {string|null} */
         ReviewOffer: "project" | "check_card" | "none" | null;
+        CourseCheckoutList: {
+            purchases: {
+                id: number;
+                cohort_id: number;
+                checkout_closed?: boolean;
+            }[];
+            available_cohort_ids?: number[];
+        };
     };
     responses: {
         /** @description ApiError */
@@ -24201,6 +24218,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    listCourseCheckouts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current student purchases */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseCheckoutList"];
+                };
             };
         };
     };

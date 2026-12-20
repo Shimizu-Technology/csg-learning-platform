@@ -211,6 +211,7 @@ module SchoolAuditLedger
     end
     changeset = changed_fields(cohort, COHORT_SETTING_FIELDS).merge(
       attendance_changes(cohort.saved_change_to_settings, AttendanceSettings::COHORT_KEYS))
+    changeset.merge!(CourseSales.changes(cohort))
     rows << [ "cohort.settings_updated", changeset ] if changeset.any?
     return if rows.empty? || !ledger_available?
 

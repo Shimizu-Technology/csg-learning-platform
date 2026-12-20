@@ -175,7 +175,8 @@ export function CourseCheckoutStatus({
   const supportSubject = purchaseId ? `Enrollment help (reference #${purchaseId})` : 'Enrollment help'
   const supportHref = mailtoHref(brand.supportEmail, supportSubject)
 
-  const heading = !isSignedIn
+  const closed = result?.checkout_closed && !fulfilled && result.status !== 'refunded'
+  const heading = closed ? 'Not open yet' : !isSignedIn
     ? 'Sign in to confirm your enrollment'
     : canContinue && canceled
       ? 'Checkout wasn’t finished'
@@ -193,7 +194,7 @@ export function CourseCheckoutStatus({
                 ? 'Still confirming — this can take a minute'
                 : 'Confirming your enrollment…'
 
-  const description = !isSignedIn
+  const description = closed ? 'Checkout is unavailable. If you already paid, check back here for confirmation or contact support.' : !isSignedIn
     ? 'Sign in with the account you used at checkout so we can confirm your seat. Please check here before making another payment.'
     : canContinue
       ? 'Checkout wasn’t confirmed yet — if you already completed payment, give it a moment or contact support before trying again.'
@@ -245,7 +246,7 @@ export function CourseCheckoutStatus({
           <>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               {!isSignedIn && <LinkButton to={`/sign-in?${signInParams}`}>Sign in to check enrollment</LinkButton>}
-              {setupFailed && <LinkButton to={retrySlug ? `/courses/${retrySlug}` : `/courses?offering_id=${result.cohort.id}`}>Try checkout again</LinkButton>}
+              {setupFailed && !closed && <LinkButton to={retrySlug ? `/courses/${retrySlug}` : `/courses?offering_id=${result.cohort.id}`}>Try checkout again</LinkButton>}
               {canContinue && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Opening checkout…' : 'Continue checkout'}</Button>}
               {starting && result.can_resume && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Resuming…' : 'Resume checkout'}</Button>}
               {(stopped || problem) && !canContinue && isSignedIn && purchaseId && <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>}

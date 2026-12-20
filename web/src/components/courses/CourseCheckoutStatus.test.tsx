@@ -339,3 +339,10 @@ it('focuses the inline terms heading only when opened by user action or when a r
   expect(scrollIntoView).toHaveBeenCalledTimes(2)
   expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'auto' })
 })
+
+it.each(['starting', 'setup_failed', 'failed', 'pending'])('offers no checkout action after sales close (%s)', async status => {
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response(status).data, checkout_closed: true, can_resume: false, can_continue: false } })
+  await render()
+  expect(container.textContent).toContain('Not open yet')
+  expect(container.textContent).not.toMatch(/Resume checkout|Continue checkout|Try checkout again/)
+})

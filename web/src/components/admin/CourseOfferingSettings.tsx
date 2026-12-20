@@ -6,6 +6,7 @@ import { listLinkState } from '../../lib/navigationContext'
 import { offeringPath } from '../../lib/routes'
 import type { CohortInstructorAssignment, CourseOfferingTerms } from '../../types/api'
 import type { components } from '../../types/api.generated'
+import { CourseSales } from './CourseSales'
 import { Button } from '../ui/Button'
 
 const checklist = {
@@ -30,7 +31,9 @@ const readinessTargets: Partial<Record<keyof typeof checklist, string>> = {
   school_checkout_enabled: 'offering-school-checkout',
 }
 
-export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', reviewChanged, onSaved, onDraftChange }: {
+export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', reviewChanged, onSaved, onDraftChange, onSalesChange, offeringDirty }: {
+  offeringDirty?: boolean
+  onSalesChange?: (sales: NonNullable<CourseOfferingTerms['course_sales']>, enabled: boolean) => void
   reviewChanged?: boolean
   cohort: CourseOfferingTerms & { id: number }
   courseDelivery?: 'program' | 'guided' | 'self_paced'
@@ -83,6 +86,10 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
   const priceVerified = Boolean(verification && verification.price_cents === priceCents && verification.stripe_price_id === stripePriceId)
   const savedPriceVerified = verification?.price_cents === cohort.public_price_cents && verification?.stripe_price_id === cohort.stripe_price_id
   const formattedPrice = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(priceCents / 100)
+  const sales = !isGuided && onSalesChange ? cohort.course_sales : undefined
+  const [readinessErrors, setReadinessErrors] = useState<string[]>([])
+  const [readinessFailed, setReadinessFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
   const [serverReadiness, setServerReadiness] = useState<Record<string, boolean> | null>(null)
   const [schoolCheckout, setSchoolCheckout] = useState<components['schemas']['SetupReadinessResponse']['school_checkout'] | null>(null)
   // Remembered per delivery, so the terms box stays put while readiness refreshes.
@@ -100,6 +107,8 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
   useEffect(() => {
     let active = true
     setServerReadiness(null)
+    setReadinessFailed(false)
+    setReadinessErrors([])
     const timer = setTimeout(() => {
       if (typeof api.getSetupReadiness !== 'function') return
       const req = api.getSetupReadiness(cohort.id, {
@@ -113,17 +122,19 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       if (!req) return
       void req.then(r => {
         if (active && r.data && !r.error && !r.fromCache) {
+          setReadinessErrors(r.data.errors ?? [])
           setServerReadiness(r.data.readiness)
           setTermsCheck({ delivery: courseDelivery, applies: 'purchase_terms_set' in r.data.readiness })
           setSchoolCheckout(r.data.school_checkout)
-        }
-      }).catch(() => { if (active) setError('Readiness unavailable. Refresh before publishing.') })
+        } else if (active) setReadinessFailed(true)
+      }).catch(() => { if (active) setReadinessFailed(true) })
     }, 250)
     return () => { active = false; clearTimeout(timer) }
-  }, [cohort.id, courseDelivery, isGuided, price, priceCents, stripePrice, instructor, marketing, purchaseTerms, verification, reviewChanged])
+  }, [cohort.id, courseDelivery, isGuided, price, priceCents, stripePrice, instructor, marketing, purchaseTerms, verification, reviewChanged, retry])
   const checkoutEnabled = schoolCheckout?.enabled === true
+  const canVerify = checkoutEnabled || Boolean(sales && schoolCheckout?.stripe_configured)
   const checkoutSelected = visible && (!reviewChanged || cohort.public_checkout_enabled)
-  const ready = !reviewChanged && checkoutEnabled && priceVerified && serverReadiness !== null && Object.values(serverReadiness).every(Boolean)
+  const ready = !readinessErrors.length && !reviewChanged && checkoutEnabled && priceVerified && serverReadiness !== null && Object.values(serverReadiness).every(Boolean)
   useEffect(() => {
     if (!onDraftChange) return
     const patch: Record<string, unknown> = {
@@ -134,7 +145,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       ...(!isGuided ? { self_paced_access_months: Number(months), self_paced_support_weeks: Number(weeks) } : {}),
       ...(showsPurchaseTerms ? { purchase_terms_text: purchaseTerms } : {}),
       seat_limit: parsedSeatLimit,
-      ...(checkoutEnabled ? { public_checkout_enabled: checkoutSelected && (cohort.public_checkout_enabled || priceVerified) } : {}),
+      ...(checkoutEnabled && !sales ? { public_checkout_enabled: checkoutSelected && (cohort.public_checkout_enabled || priceVerified) } : {}),
       unlisted,
     }
     const baseline = (key: string) => {
@@ -145,7 +156,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       return (cohort as unknown as Record<string, unknown>)[key] ?? (key.startsWith('public_') && key !== 'public_price_cents' && key !== 'public_checkout_enabled' ? '' : null)
     }
     onDraftChange(Object.fromEntries(Object.entries(patch).filter(([key, value]) => !Object.is(value, baseline(key)))))
-  }, [price, priceCents, stripePrice, instructor, months, weeks, purchaseTerms, showsPurchaseTerms, parsedSeatLimit, checkoutSelected, unlisted, isGuided, priceVerified, checkoutEnabled, cohort, onDraftChange, marketing])
+  }, [price, priceCents, stripePrice, instructor, months, weeks, purchaseTerms, showsPurchaseTerms, parsedSeatLimit, checkoutSelected, unlisted, isGuided, priceVerified, checkoutEnabled, sales, cohort, onDraftChange, marketing])
   const Form = onDraftChange ? 'div' : 'form'
   function editPrice(setValue: (value: string) => void, value: string) {
     setValue(value)
@@ -154,7 +165,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
   }
 
   async function verifyPrice() {
-    if (!checkoutEnabled) return
+    if (!canVerify) return
 
     setVerifying(true)
     setPriceError('')
@@ -229,13 +240,13 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
             <p role="status" className="flex w-fit items-center gap-2 rounded-xl bg-success-soft px-3 py-2 text-sm font-semibold text-success-ink">
               <CheckCircle className="h-4 w-4 shrink-0" aria-hidden="true" />Verified in Stripe · {formattedPrice} USD
             </p>
-          ) : checkoutEnabled && (
+          ) : canVerify && (
             <Button variant="secondary" className="min-h-11 justify-self-start" disabled={!savedPrice || !priceSet || verifying || busy} onClick={() => void verifyPrice()}>
               {verifying ? 'Verifying price…' : 'Verify price in Stripe'}
             </Button>
           )}
           <p id="offering-price-help" className="text-sm text-ink-secondary">
-            {priceVerified ? 'One-time payment.' : checkoutEnabled && priceSet && !savedPrice
+            {priceVerified ? 'One-time payment.' : canVerify && priceSet && !savedPrice
               ? `Save ${onDraftChange ? 'settings' : 'the course offering'} to verify this price.`
               : 'Use an active, one-time USD Price ID beginning with price_.'}
           </p>
@@ -296,6 +307,10 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
           </label>
         )}
       </div>
+      {readinessErrors.length > 0 && <p role="alert" className="text-sm text-danger-ink">Correct these settings before opening sales. {readinessErrors.join(' ')}</p>}
+      {readinessFailed ? <div role="alert">Readiness unavailable. <Button variant="secondary" onClick={() => setRetry(value => value + 1)}>Try again</Button></div>
+        : !serverReadiness && <p role="status">Checking readiness…</p>}
+      {sales && onSalesChange && <CourseSales id={cohort.id} sales={sales} enabled={cohort.public_checkout_enabled} ready={ready && loaded} dirty={Boolean(offeringDirty || reviewChanged)} onChange={onSalesChange} />}
       <div><h3 className="text-sm font-bold">Checkout readiness</h3><ul className="mt-2 space-y-2">{(Object.keys(checklist) as Array<keyof typeof checklist>).filter((key) =>
         (key !== 'purchase_terms_set' || showsPurchaseTerms) &&
         (key !== 'review_response_time_set' || key in (serverReadiness ?? readiness))
@@ -319,19 +334,19 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       <div id={readinessTargets.school_checkout_enabled} tabIndex={-1} className="rounded-2xl border border-line p-3 text-sm">
         <h4 className="font-semibold">School checkout status</h4>
         <p className="text-ink-secondary">{schoolCheckout
-          ? checkoutEnabled ? 'School checkout is on.' : 'Paid checkout isn’t set up for this school.'
+          ? checkoutEnabled ? 'School checkout is on.' : 'Paid checkout isn’t set up for this school. Ask the school administrator to check the payment configuration and sales controls.'
           : 'School checkout status is unavailable.'}</p>
       </div>
       <div className="space-y-1">
         {reviewChanged && <p className="mt-2">Save your review settings to refresh checkout readiness.</p>}
-        {checkoutEnabled && <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input type="checkbox" className="h-5 w-5" checked={checkoutSelected} disabled={(!ready && !checkoutSelected) || !loaded} onChange={(event) => setVisible(event.target.checked)} />{unlisted ? 'Enable in-app checkout (direct link only)' : 'Show checkout in the course catalog'}</label>}
+        {checkoutEnabled && !sales && <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input type="checkbox" className="h-5 w-5" checked={checkoutSelected} disabled={(!ready && !checkoutSelected) || !loaded} onChange={(event) => setVisible(event.target.checked)} />{unlisted ? 'Enable in-app checkout (direct link only)' : 'Show checkout in the course catalog'}</label>}
         <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input id="offering-unlisted" type="checkbox" className="h-5 w-5" checked={unlisted} onChange={(event) => setUnlisted(event.target.checked)} />Unlisted — hide from the public catalog list (direct link only)</label>
       </div>
       {checkoutEnabled && <p className="text-sm text-ink-secondary">
         {cohort.public_checkout_enabled && (serverReadiness ?? readiness).review_response_time_set === false && 'New checkouts are paused. Save a typical response time for this course to resume them. '}
         {cohort.public_checkout_enabled && !savedPriceVerified && 'New checkout attempts are paused until you verify the saved price. '}
         Checkout is off by default. Complete the checklist before enabling it. School-wide sales controls must also be enabled separately.
-        {unlisted && cohort.public_slug ? ` Invited learners can still open and enroll at /courses/${cohort.public_slug}.` : ''}
+        {!sales && unlisted && cohort.public_slug ? ` Invited learners can still open and enroll at /courses/${cohort.public_slug}.` : ''}
       </p>}
       {error && <p role="alert" className="text-sm text-danger-ink">{error}</p>}
       {message && <p role="status" className="text-sm text-success-ink">{message}</p>}

@@ -154,6 +154,17 @@ class CoursePurchase < ApplicationRecord
     User.where(id: PlatformOwner.user&.id)
   end
 
+  def resolved_for_test_release?
+    return true if status == "refunded"
+    return false if stripe_payment_intent_id.present? || checkout_url.present?
+
+    case status
+    when "expired" then stripe_session_id.present?
+    when "failed" then stripe_session_id.present? || checkout_attempt.blank?
+    else false
+    end
+  end
+
   def checkout_state
     return "needs_attention" if SchoolContext.enabled? && fulfillment_needs_attention?
 

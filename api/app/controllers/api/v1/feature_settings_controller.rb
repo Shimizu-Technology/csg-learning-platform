@@ -319,6 +319,15 @@ module Api
 
           diff << { key: key, from: before_data[key], to: after_data[key] }
         end
+        %w[public_checkout_enabled checkout_test_student_id offering_price_verified].each do |key|
+          next if before_data[key] == after_data[key]
+
+          from, to = [ before_data[key], after_data[key] ]
+          if key == "checkout_test_student_id"
+            from, to = from&.to_s, to&.to_s
+          end
+          diff << { key: key, from: from, to: to }
+        end
         if before_data["review_offer"] != after_data["review_offer"]
           diff << { key: "review_offer", from: before_data["review_offer"], to: after_data["review_offer"] }
         end

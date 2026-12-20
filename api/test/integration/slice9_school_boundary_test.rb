@@ -228,6 +228,30 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
     assert_equal [ [ notification.id ], [ notification.id ] ], deliveries
   end
 
+  test "closing sales keeps paid access, stops resuming and honors late payment confirmation" do
+    admin = add_admin(@csg)
+    enrolled = account("enrolled")
+    @csg.school_memberships.create!(user: enrolled, role: :student, state: :active)
+    enrollment = enrolled.enrollments.create!(cohort: @csg_cohort, school_id: @csg.id, curriculum_id: @csg_cohort.curriculum_id)
+    enrolled.course_purchases.create!(cohort: @csg_cohort, status: "paid", stripe_price_id: @csg_cohort.stripe_price_id)
+    purchase = purchase_for(@csg_cohort)
+    purchase.update!(checkout_url: "https://checkout.example.test", checkout_expires_at: 1.hour.from_now)
+    patch "/api/v1/cohorts/#{@csg_cohort.id}", params: { public_checkout_enabled: false }, headers: auth(admin, @csg), as: :json
+    assert_response :ok
+    assert enrollment.reload.active?
+    get "/api/v1/course_checkouts/#{purchase.id}/status", headers: auth(@buyer, @csg)
+    assert_equal false, response.parsed_body["can_continue"]
+    CourseCheckout.stub(:client, -> { flunk "Closed sales requested a session" }) do
+      post "/api/v1/course_checkouts", params: { cohort_id: @csg_cohort.id }, headers: auth(@buyer, @csg), as: :json
+      assert_response :unprocessable_entity
+    end
+    post_paid_webhook(purchase)
+    assert_response :ok
+    assert_equal "paid", purchase.reload.status
+    assert @buyer.enrollments.find_by!(cohort: @csg_cohort).active?
+    assert enrollment.reload.active?
+  end
+
   def post_paid_webhook(purchase, signature: nil)
     payload = { id: "evt_test_slice9", object: "event", type: "checkout.session.completed", data: {
       object: { object: "checkout.session", id: purchase.stripe_session_id, client_reference_id: purchase.id.to_s,

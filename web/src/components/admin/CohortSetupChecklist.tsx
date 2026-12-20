@@ -137,12 +137,13 @@ function LegacyCohortSetupChecklist({ cohort }: { cohort: CohortDetail }) {
     const priceVerified = Boolean(readiness?.price_verified)
     const termsReady = readiness?.purchase_terms_set !== false
     const reviewReady = readiness?.review_response_time_set !== false
-    const checkoutLive = Boolean(cohort.public_checkout_enabled && priceVerified && termsReady && reviewReady)
+    const testing = cohort.public_checkout_enabled && cohort.course_sales?.test_student_email
+    const checkoutLive = Boolean(!testing && cohort.public_checkout_enabled && priceVerified && termsReady && reviewReady)
     items.push({
       key: 'checkout',
       label: 'Checkout and verified Stripe price',
       ready: checkoutLive,
-      detail: checkoutLive
+      detail: testing ? 'Only the test student can check out. Manage sales in Course offering settings.' : checkoutLive
         ? cohort.unlisted
           ? 'Stripe price verified and direct-link checkout is live.'
           : 'Stripe price verified and public catalog checkout is live.'

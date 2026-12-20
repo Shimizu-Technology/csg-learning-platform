@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Link, MemoryRouter } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CourseCatalog } from './CourseCatalog'
 
@@ -49,6 +49,26 @@ it('returns a signed-in learner to the selected checkout step without starting a
   expect(container.textContent).toContain('Continue to secure checkout')
   expect(state.startCourseCheckout).not.toHaveBeenCalled()
 })
+it.each([false, true])('shows Not open yet without identifying a test student (signed in %s)', async signedIn => {
+  state.auth.isSignedIn = signedIn
+  state.auth.user = signedIn ? { id: 1 } : null
+  state.getCourseOffering.mockResolvedValue({ data: { offering: { ...offering, checkout_available: false } } })
+  state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [{ id: 20, cohort_id: 13, checkout_closed: true }] } })
+  await act(async () => root.render(<MemoryRouter initialEntries={['/courses/course-python']}><Routes><Route path="/courses/:slug" element={<CourseCatalog />} /></Routes></MemoryRouter>))
+  expect(container.textContent).toContain('Python')
+  expect(container.textContent).toContain('Not open yet')
+  expect(container.textContent).not.toMatch(/test student|continue checkout|secure checkout|check enrollment confirmation/i)
+})
+
+it('offers checkout to the signed-in student with access to a restricted course', async () => {
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1 }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, checkout_available: false }] } })
+  state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [], available_cohort_ids: [13] } })
+  await render('/courses?offering_id=13')
+  expect(container.textContent).toContain('Continue to secure checkout')
+})
+
 it('blocks another payment while a purchase is pending', async () => {
   state.auth.isSignedIn = true; state.auth.user = { id: 1 }
   state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [{ id: 20, cohort_id: 13 }] } })
