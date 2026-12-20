@@ -24,6 +24,7 @@ class CoursePaymentReview
       yield if block_given?
       record_refunds!
       @failed.each { |attempt| attempt.finish!("failed") }
+      @expired.each { |attempt| attempt.finish!("expired") }
       @event.update!(resolved_at: Time.current, resolved_by: actor, resolution_note: note.strip, stripe_states: @states)
       SchoolAuditLedger.record!(school_id: @purchase.school_id || @purchase.cohort.school_id || School.csg&.id,
         action: "course_payment.checked", subject_type: "CoursePaymentEvent", subject_id: @event.id,
@@ -39,16 +40,18 @@ class CoursePaymentReview
     raise Stale unless @event.reload.reviewable?
 
     attempts = @purchase.payment_attempts.to_a
+    @states = []
+    @failed = []
+    @expired = []
+    missing = find_missing_sessions(attempts)
     records = [ @purchase, *attempts, *@purchase.payment_events ]
     sessions = records.filter_map(&:stripe_session_id).uniq
     payments = records.filter_map(&:stripe_payment_intent_id).uniq
-    @states = []
-    if attempts.any? { |a| !a.stripe_session_id && !a.stripe_payment_intent_id && !a.resolved? } ||
-        (@purchase.status == "pending" && @purchase.checkout_attempt.present? && !@purchase.stripe_session_id)
+    if missing.any? || (@purchase.status == "pending" && @purchase.checkout_attempt.present? && !@purchase.stripe_session_id &&
+        attempts.none? { |a| a.current? && a.seat_deadline })
       record(nil, false, "A checkout has no Stripe reference. Contact support.")
     end
     @refunds = {}
-    @failed = []
     @sessions = {}
     @attempts = attempts
     stripe = CourseCheckout.client.v1
@@ -73,6 +76,35 @@ class CoursePaymentReview
     record(nil, false, "No Stripe reference found. Contact support.") if @states.empty?
     { revision: @purchase.payment_events.maximum(:id), can_resolve: @states.all? { |state| state[:safe] },
       findings: @states.pluck(:finding) }
+  end
+
+  # Checkouts with a seat deadline can be looked up by their reference.
+  # Return the others that still have no session.
+  def find_missing_sessions(attempts)
+    attempts.select { |a| !a.stripe_session_id && !a.stripe_payment_intent_id && !a.resolved? }.reject do |attempt|
+      next false unless attempt.seat_deadline
+
+      find_session(attempt)
+      true
+    end
+  end
+
+  def find_session(attempt)
+    if attempt.seat_deadline.future?
+      return record(attempt.reference, false, "Checkout may still accept a payment. Wait for it to close and check again.")
+    end
+    result, session = attempt.sends.zero? ? :none : CourseCheckoutRecovery.search(attempt)
+    case result
+    when :found
+      # Saved only if staff clear the alert.
+      attempt.stripe_session_id = session.id
+      @expired << attempt if session.status == "expired" && session.payment_status == "unpaid"
+    when :none
+      @failed << attempt
+      record(attempt.reference, true, "Stripe has no checkout with this reference. Saving this check lets the buyer try again.")
+    else
+      record(attempt.reference, false, "We could not tell how this checkout ended. Look up the reference in Stripe or contact support.")
+    end
   end
 
   def session_result(session)

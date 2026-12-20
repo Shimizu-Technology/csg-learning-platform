@@ -21704,6 +21704,7 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "starting" | "setup_failed" | "fulfilled" | "failed" | "refunded" | "processing" | "needs_help";
             checkout_expired?: boolean;
+            sold_out?: boolean;
             /** Format: date-time */
             retry_at?: string;
             can_resume: boolean;

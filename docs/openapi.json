@@ -48177,6 +48177,9 @@
           "checkout_expired": {
             "type": "boolean"
           },
+          "sold_out": {
+            "type": "boolean"
+          },
           "retry_at": {
             "type": "string",
             "format": "date-time"

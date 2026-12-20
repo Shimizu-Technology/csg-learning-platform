@@ -176,19 +176,18 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  %w[empty unavailable truncated duplicate open mismatch].each do |result|
+  %w[empty denied truncated duplicate mismatch].each do |result|
     test "a #{result} session search blocks checkout and gives staff one review" do
       @course.update!(seat_limit: 1)
       attempt = lost_response
       travel_to(attempt.expires_at) do
         session = OpenStruct.new(payment(attempt).merge(status: "expired", payment_status: "unpaid", payment_intent: nil))
-        session.status = "open" if result == "open"
         session.amount_total = 1 if result == "mismatch"
         calls = 0
         with_stripe_spy do |sent|
           CourseCheckout.client.v1.checkout.sessions.define_singleton_method(:list) do |_|
             calls += 1
-            raise Stripe::APIConnectionError if result == "unavailable"
+            raise Stripe::PermissionError if result == "denied"
             data = { "empty" => [], "duplicate" => [ session, session ] }.fetch(result, [ session ])
             OpenStruct.new(data: data, has_more: result == "truncated")
           end
@@ -201,6 +200,139 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
         assert_status(attempt, "needs_help")
         assert Notification.exists?(user: @admin, notifiable: attempt.course_purchase.payment_events.unmatched.sole)
       end
+    end
+  end
+
+  test "a Stripe outage during the search lets the buyer try again without an alert" do
+    @course.update!(seat_limit: 1)
+    attempt = lost_response
+    travel_to(attempt.expires_at) do
+      searching(-> { raise Stripe::APIConnectionError }) { assert_raises(Stripe::APIConnectionError) { start } }
+      assert_equal "pending", attempt.reload.outcome
+      refute CoursePaymentEvent.exists?
+      searching([]) { assert_raises(CourseCheckout::Unavailable) { start } }
+      review = CoursePaymentReview.new(CoursePaymentEvent.unmatched.sole)
+      searching(-> { raise Stripe::APIConnectionError }) { assert_raises(Stripe::APIConnectionError) { review.check } }
+    end
+  end
+
+  test "a checkout Stripe has not closed yet alerts staff only after a few minutes" do
+    @course.update!(seat_limit: 1)
+    attempt = lost_response
+    open = OpenStruct.new(payment(attempt).merge(status: "open", payment_status: "unpaid", payment_intent: nil))
+    travel_to(attempt.expires_at + 1.minute) do
+      searching([ open ]) { assert_equal CourseCheckout::CHECKING, assert_raises(CourseCheckout::Unavailable) { start }.message }
+      refute CoursePaymentEvent.exists?
+    end
+    travel_to(attempt.expires_at + 11.minutes) do
+      searching([ open ]) do
+        assert_equal CourseCheckout::REVIEW, assert_raises(CourseCheckout::Unavailable) { start }.message
+        CourseCheckout.client.v1.checkout.sessions.define_singleton_method(:retrieve) { |_| open }
+        refute CoursePaymentReview.new(CoursePaymentEvent.unmatched.sole).check[:can_resolve]
+      end
+    end
+  end
+
+  test "a payment event that lands during the search settles the checkout without an alert" do
+    @course.update!(seat_limit: 1)
+    attempt = lost_response
+    travel_to(attempt.expires_at) do
+      landed = -> {
+        # What the expiry event saves. Its request cannot run inside the Stripe stub.
+        CoursePaymentAttempt.find(attempt.id).tap { |saved| saved.update!(stripe_session_id: "cs_recovered") }.finish!("expired")
+        []
+      }
+      searching(landed) { assert_match(/Checkout expired/, assert_raises(CourseCheckout::Unavailable) { start }.message) }
+      refute CoursePaymentEvent.unmatched.exists?
+      assert_match(%r{https://}, start_again)
+    end
+  end
+
+  test "a request that never left starts over without a search or an alert" do
+    @course.update!(seat_limit: 1)
+    attempt = lost_response
+    attempt.update!(sends: 0)
+    travel_to(attempt.expires_at) do
+      assert_match(%r{https://}, start_again)
+      assert_equal "failed", attempt.reload.outcome
+      refute CoursePaymentEvent.exists?
+    end
+  end
+
+  test "staff clear an empty search and the buyer can start again, with a late payment still matched" do
+    @course.update!(seat_limit: 1)
+    attempt = lost_response
+    travel_to(attempt.expires_at) do
+      searching([]) do
+        assert_equal CourseCheckout::REVIEW, assert_raises(CourseCheckout::Unavailable) { start }.message
+        review = CoursePaymentReview.new(CoursePaymentEvent.unmatched.sole)
+        result = review.check
+        assert result[:can_resolve], result.inspect
+        assert_match(/#{attempt.reference} · Stripe has no checkout/, result[:findings].sole)
+        assert_equal "pending", attempt.reload.outcome
+        review.resolve!(actor: @admin, revision: result[:revision], note: "No checkout in Stripe")
+      end
+      assert_equal "failed", attempt.reload.outcome
+      assert attempt.course_purchase.reload.resolved_for_test_release?
+      assert_match(%r{https://}, start_again)
+      assert_equal 2, CoursePaymentAttempt.count
+      deliver(payment(attempt))
+      assert_equal "cs_recovered", attempt.reload.stripe_session_id
+      assert @buyer.enrollments.sole.active?
+    end
+  end
+
+  %w[expired paid failed refunded unclear waiting].each do |state|
+    test "the staff check looks up a lost checkout that is #{state}" do
+      @course.update!(seat_limit: 1)
+      attempt = lost_response
+      event = CoursePaymentEvent.unmatched!(attempt.course_purchase, attempt.reference, "Check payment.")
+      travel_to(attempt.expires_at - (state == "waiting" ? 1.minute : 0)) do
+        with_result(attempt, state == "refunded" ? "refunded" : "paid") do |session, intent|
+          session.payment_status = "unpaid" if state.in?(%w[expired failed])
+          session.status = "expired" if state == "expired"
+          session.payment_intent = nil if state == "expired"
+          intent.status = "requires_payment_method" if state == "failed"
+          CourseCheckout.client.v1.checkout.sessions.define_singleton_method(:list) do |_|
+            raise "searched early" if state == "waiting"
+            OpenStruct.new(data: state == "unclear" ? [ session, session ] : [ session ], has_more: false)
+          end
+          review = CoursePaymentReview.new(event)
+          result = review.check
+          assert_equal state.in?(%w[expired failed refunded]), result[:can_resolve], result.inspect
+          assert_nil attempt.reload.stripe_session_id
+          release = -> { review.resolve!(actor: @admin, revision: result[:revision], note: "Checked Stripe") }
+          if result[:can_resolve]
+            release.call
+            assert_equal [ state, session.id ], attempt.reload.values_at(:outcome, :stripe_session_id)
+            assert_equal state, attempt.course_purchase.reload.status
+          else
+            assert_raises(CoursePaymentReview::Unconfirmed, &release)
+            assert_equal "pending", attempt.reload.outcome
+          end
+        end
+      end
+    end
+  end
+
+  test "a returning buyer hears the class is full before any terms" do
+    @course.update!(seat_limit: 1)
+    attempt = checkout("cs_old")
+    travel_to(attempt.expires_at) do
+      deliver(payment(attempt).merge(payment_intent: nil, payment_status: "unpaid"), "checkout.session.expired")
+      other = create_user("another", :student)
+      @csg.school_memberships.find_or_create_by!(user: other, role: :student, state: :active)
+      seat = @course.enrollments.create!(user: other, school_id: @csg.id, curriculum_id: @course.curriculum_id, status: :active)
+      with_stripe_spy do
+        assert_raises(CourseCheckout::CohortFull) { CourseCheckout.start!(user: @buyer, cohort: @course) }
+      end
+      assert_status(attempt, "failed")
+      assert response.parsed_body["sold_out"]
+      refute response.parsed_body.key?("purchase_terms")
+      seat.update!(status: :dropped)
+      get "/api/v1/course_checkouts/#{attempt.course_purchase_id}/status", headers: auth_headers(@buyer, school_slug: "csg")
+      refute response.parsed_body.key?("sold_out")
+      assert response.parsed_body["purchase_terms"]
     end
   end
 
@@ -1318,6 +1450,19 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     CourseCheckout.start!(user: @buyer, cohort: @course, purchase_terms_version: @course.purchase_terms_version, confirmed_adult: true)
   end
 
+  def start_again
+    with_stripe_spy(session_id: "cs_fresh") { start }
+  end
+
+  def searching(data)
+    with_stripe_spy do
+      CourseCheckout.client.v1.checkout.sessions.define_singleton_method(:list) do |_|
+        OpenStruct.new(data: data.respond_to?(:call) ? data.call : data, has_more: false)
+      end
+      yield
+    end
+  end
+
   def checkout(id)
     with_stripe_spy(session_id: id) { start }
     CoursePaymentAttempt.last
@@ -1342,7 +1487,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
 
   def payment(attempt)
     { object: "checkout.session", id: attempt.stripe_session_id || "cs_recovered", payment_intent: "pi_#{attempt.id}",
-      mode: "payment", livemode: false, client_reference_id: attempt.course_purchase_id.to_s, payment_status: "paid",
+      mode: "payment", livemode: false, client_reference_id: attempt.request&.dig("params", "client_reference_id") || attempt.course_purchase_id.to_s, payment_status: "paid",
       amount_total: attempt.price_cents, amount_subtotal: attempt.price_cents, currency: "usd", metadata: attempt.request.dig("params", "metadata") }
   end
 

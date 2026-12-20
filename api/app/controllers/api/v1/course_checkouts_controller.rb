@@ -65,6 +65,9 @@ module Api
         waiting = deadline&.future?
         can_check = (deadline && !waiting) || (purchase.status == "pending" && purchase.stripe_session_id.present?)
         can_continue = retryable && (delayed_failure || purchase.status == "expired" || can_check)
+        # Only a settled checkout needs a new seat. An unsettled one is checked first.
+        sold_out = can_continue && purchase.status.in?(%w[expired failed]) && purchase.cohort.full_for_checkout?(user: current_user)
+        can_continue &&= !sold_out
         # Past its expiry, a checkout for a course that no longer needs terms can
         # continue without them. Stripe is still checked first, and asks for them
         # if the old session turns out to be open. Accepted checkouts never ask
@@ -88,6 +91,7 @@ module Api
         }
         payload[:retry_at] = deadline.utc.iso8601 if waiting && !can_resume
         payload[:checkout_expired] = true if purchase.status == "expired" && purchase.seat_deadline && can_continue
+        payload[:sold_out] = true if sold_out
         payload[:bank_failed] = true if delayed_failure && state == "failed"
         payload[:checkout_closed] = true unless open
         payload[:purchase_terms] = terms if terms

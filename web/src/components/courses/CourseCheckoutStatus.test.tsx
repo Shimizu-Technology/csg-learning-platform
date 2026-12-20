@@ -425,7 +425,7 @@ it('shows the next safe minute in Guam and refreshes at expiry without opening c
   state.getCourseCheckoutStatus.mockResolvedValueOnce({ data: { ...response('starting').data, retry_at: '2027-01-01T14:00:15Z' } })
     .mockResolvedValue({ data: { ...response('starting').data, can_continue: true } })
   await render()
-  expect(container.textContent).toContain('Jan 2, 2027, 12:01 AM ChST (Guam time)')
+  expect(container.textContent).toContain('Jan 2, 2027, 12:01 AM ChST.')
   expect(container.textContent).toContain('Check status')
   expect(container.textContent).toContain('Contact support')
   expect(container.textContent).not.toContain('Continue checkout')
@@ -435,11 +435,23 @@ it('shows the next safe minute in Guam and refreshes at expiry without opening c
   expect(state.startCourseCheckout).not.toHaveBeenCalled()
 })
 
-it('never shows a retry time that passed while status was loading', async () => {
-  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('starting').data, retry_at: '2000-01-01T00:00:00Z' } })
+it('shows the retry time even when the phone’s clock is fast', async () => {
+  vi.setSystemTime(new Date('2027-01-01T15:00:00Z'))
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('starting').data, retry_at: '2027-01-01T14:00:00Z' } })
   await render()
-  expect(container.textContent).not.toContain('2000')
+  expect(container.textContent).toContain('You can try again at Jan 2, 2027, 12:00 AM ChST.')
   expect(container.textContent).toContain('Check status')
+  expect(state.getCourseCheckoutStatus).toHaveBeenCalledOnce()
+})
+
+it('tells a returning buyer the class is full instead of asking for terms', async () => {
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('failed').data, sold_out: true } })
+  await render()
+  expect(container.querySelector('h2')?.textContent).toBe('This class is full')
+  expect(container.textContent).toContain('nothing was charged')
+  expect(container.textContent).toContain('join the waitlist')
+  expect(container.querySelector('input[type=checkbox]')).toBeNull()
+  expect(container.textContent).not.toContain('Continue checkout')
 })
 
 it('offers fresh unchecked terms after a confirmed expiry', async () => {

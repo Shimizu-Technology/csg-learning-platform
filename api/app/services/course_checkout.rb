@@ -163,7 +163,7 @@ class CourseCheckout
     if purchase.missing_session_deadline && purchase.seat_deadline_reached?
       session = CourseCheckoutRecovery.call!(purchase)
       purchase.reload
-      if session.status == "complete"
+      if session&.status == "complete"
         confirm_payment!(purchase, session)
         raise Unavailable, CONFIRMING
       end
@@ -449,9 +449,10 @@ class CourseCheckout
   private_class_method :expire_session!
 
   def self.prepare_attempt!(purchase, user, cohort, terms_version:, confirmed_adult:)
-    verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
-
+    # Nobody should agree to terms for a class they cannot join.
     raise CohortFull, "This cohort is full" if cohort.full_for_checkout?(user: user)
+
+    verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
     raise Unavailable, "Course checkout is not available" unless cohort.offering_price_verification
 
     captured_price_id = cohort.stripe_price_id

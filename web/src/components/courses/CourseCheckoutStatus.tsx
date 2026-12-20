@@ -144,7 +144,7 @@ export function CourseCheckoutStatus({
         return
       }
       setResumeError(outcome.message)
-      if (outcome.status === 422 || (result?.status === 'starting' && (!outcome.status || outcome.status >= 500))) setAttempt((value) => value + 1)
+      if (outcome.status === 422 || outcome.status === 409 || (result?.status === 'starting' && (!outcome.status || outcome.status >= 500))) setAttempt((value) => value + 1)
     } catch {
       setResumeError('We lost the connection. Check your status before paying again.')
       setAttempt(value => value + 1)
@@ -188,6 +188,7 @@ export function CourseCheckoutStatus({
   const canContinue = !processing && !needsHelp && result?.can_continue === true
   const setupFailed = result?.status === 'setup_failed'
   const starting = result?.status === 'starting'
+  const soldOut = result?.sold_out === true
   const fulfilled = result?.status === 'fulfilled'
   const problem = result?.status === 'failed' || result?.status === 'refunded'
   const validatedSlug = validOfferingSlug(slug)
@@ -206,6 +207,7 @@ export function CourseCheckoutStatus({
     ? 'Sign in to confirm your enrollment'
     : processing ? 'Your payment is being confirmed'
     : needsHelp ? 'We need to check your last payment'
+    : soldOut ? 'This class is full'
     : result?.checkout_expired ? 'Your checkout ended'
     : bankFailed ? 'Your bank payment didn’t go through'
     : canContinue && canceled
@@ -227,10 +229,9 @@ export function CourseCheckoutStatus({
   const description = closed ? 'Checkout is unavailable. If you already paid, check back here for confirmation or contact support.' : !isSignedIn
     ? 'Sign in with the account you used at checkout so we can confirm your seat. Please check here before making another payment.'
     : processing ? 'Please don’t pay again. You can come back here to check your enrollment.'
-    : needsHelp ? 'We couldn’t tell if you paid. Contact support with the reference below before trying again.'
-    : retryAt ? retryAt > checkedAt
-      ? `Your last try is still being checked. You can try again at ${formatShortDateTime(new Date(Math.ceil(retryAt / 60_000) * 60_000), '', csgTimeZone)} (Guam time).`
-      : 'Check your status to try again.'
+    : needsHelp ? 'We need to check your payment. Contact support with the reference below before trying again.'
+    : soldOut ? 'Your last checkout ended and nothing was charged. Contact support to join the waitlist or ask about the next session.'
+    : retryAt ? `Your last try is still being checked. You can try again at ${formatShortDateTime(new Date(Math.ceil(retryAt / 60_000) * 60_000), '', csgTimeZone)}.`
     : starting && canContinue ? 'Continue below to check your last try before you pay.'
     : result?.checkout_expired ? 'Review the course terms below to start again.'
     : bankFailed ? (canContinue ? 'Nothing was charged. Try again below.' : 'Nothing was charged. Contact support to try again.')
@@ -307,7 +308,7 @@ export function CourseCheckoutStatus({
 
               <a className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={supportHref}>Contact support</a>
             </div>
-            {resumeError && <p role="alert" className="mt-3 text-sm text-danger-ink">{resumeError}</p>}
+            {resumeError && !soldOut && <p role="alert" className="mt-3 text-sm text-danger-ink">{resumeError}</p>}
           </>
         )}
       </>}
