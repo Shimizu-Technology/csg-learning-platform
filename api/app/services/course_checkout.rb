@@ -166,14 +166,14 @@ class CourseCheckout
 
     raise setup_error if setup_error
 
-    purchase.with_lock do
+    session_id = nil
+    url = purchase.with_lock do
       # Read again without locking the course: the Stripe request below can be
       # slow, and the course row must stay free for enrollments and staff edits.
-      # A saved attempt already keeps the test student from being changed.
       check_sales!(cohort.reload, user)
       # Another caller/webhook may have resolved this attempt while we waited.
       raise Unavailable, "This purchase needs a status check" unless purchase.status == "pending" && purchase.checkout_attempt == attempt
-      return purchase.checkout_url if purchase.stripe_session_id.present? && purchase.checkout_url.present?
+      next purchase.checkout_url if purchase.stripe_session_id.present? && purchase.checkout_url.present?
       raise Unavailable, "Checkout needs a status check; contact support" unless purchase.checkout_resumable?
 
       # Every creation error remains uncertain. Replay only the saved request
@@ -181,9 +181,25 @@ class CourseCheckout
       session = client.v1.checkout.sessions.create(attempt.fetch("params").deep_symbolize_keys,
         { idempotency_key: attempt.fetch("key") })
       purchase.update!(stripe_session_id: session.id, checkout_url: session.url, checkout_expires_at: Time.at(session.expires_at))
+      session_id = session.id
       session.url
     end
+
+    # Staff may have closed sales while Stripe was answering. The session is
+    # saved by now, so its expiry or a payment still finds this purchase.
+    unless cohort.reload.checkout_open_to?(user)
+      expire_session(session_id) if session_id
+      raise Unavailable, "Not open yet"
+    end
+    url
   end
+
+  def self.expire_session(session_id)
+    client.v1.checkout.sessions.expire(session_id)
+  rescue Stripe::StripeError => error
+    Rails.logger.warn("Could not expire checkout session after sales closed: #{error.class}")
+  end
+  private_class_method :expire_session
 
   def self.prepare_attempt!(purchase, user, cohort, terms_version:, confirmed_adult:)
     verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)

@@ -322,6 +322,18 @@ it('keeps the terms box and its draft in place while readiness refreshes on an o
   expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ purchase_terms_text: 'Placeholder terms text.' }))
 })
 
+it('never opens sales from the settings save on an offering just switched to self-paced', async () => {
+  api.getSetupReadiness.mockResolvedValue({
+    data: { readiness: { ...cohort.offering_readiness, purchase_terms_set: true, catalog_copy: true, school_checkout_enabled: true }, school_checkout: schoolCheckoutEnabled, errors: [] },
+  })
+  const onDraftChange = vi.fn()
+  await act(async () => root.render(<TestRouter><CourseOfferingSettings cohort={cohort} courseDelivery="self_paced" onSaved={onSaved} onDraftChange={onDraftChange} onSalesChange={vi.fn()} offeringDirty /></TestRouter>))
+  await waitForReadiness()
+  expect(checkoutToggle()).toBeNull()
+  expect(container.textContent).toContain('Save settings first. Then test and open sales here.')
+  for (const [draft] of onDraftChange.mock.calls) expect(draft).not.toHaveProperty('public_checkout_enabled')
+})
+
 it('links the missing reply time to its field and keeps checkout off', async () => {
   api.getSetupReadiness.mockResolvedValue({ data: {
     readiness: { ...cohort.offering_readiness, catalog_copy: true, school_checkout_enabled: true, review_response_time_set: false },

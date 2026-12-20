@@ -202,6 +202,8 @@ module Api
             if sales_changed && @cohort.public_checkout_enabled?
               missing = @cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready }
               return render json: { errors: missing }, status: :unprocessable_entity if missing.any?
+
+              sales.require_confirmation!(params)
             end
             if @cohort.save
               sales.record!(current_user)
@@ -454,6 +456,9 @@ module Api
             extra_recipient_ids:
           )
         end
+        # Saving a test student takes a key lock on their account. Take it first,
+        # in the order a payment confirmation locks the buyer and then the course.
+        CourseSales.lock_student!(checkout_students, params[:test_student_email])
         @cohort.lock!("FOR NO KEY UPDATE")
         return if @cohort.curriculum_id == baseline_curriculum_id
 

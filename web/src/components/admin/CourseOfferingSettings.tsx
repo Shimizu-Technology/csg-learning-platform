@@ -132,6 +132,8 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
     return () => { active = false; clearTimeout(timer) }
   }, [cohort.id, courseDelivery, isGuided, price, priceCents, stripePrice, instructor, marketing, purchaseTerms, verification, reviewChanged, retry])
   const checkoutEnabled = schoolCheckout?.enabled === true
+  // Self-paced courses open and close in Course sales, including one switched to self-paced but not saved yet.
+  const usesSales = Boolean(sales) || (Boolean(onSalesChange) && showsPurchaseTerms)
   const canVerify = checkoutEnabled || Boolean(sales && schoolCheckout?.stripe_configured)
   const checkoutSelected = visible && (!reviewChanged || cohort.public_checkout_enabled)
   const ready = !readinessErrors.length && !reviewChanged && checkoutEnabled && priceVerified && serverReadiness !== null && Object.values(serverReadiness).every(Boolean)
@@ -145,7 +147,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       ...(!isGuided ? { self_paced_access_months: Number(months), self_paced_support_weeks: Number(weeks) } : {}),
       ...(showsPurchaseTerms ? { purchase_terms_text: purchaseTerms } : {}),
       seat_limit: parsedSeatLimit,
-      ...(checkoutEnabled && !sales ? { public_checkout_enabled: checkoutSelected && (cohort.public_checkout_enabled || priceVerified) } : {}),
+      ...(checkoutEnabled && !usesSales ? { public_checkout_enabled: checkoutSelected && (cohort.public_checkout_enabled || priceVerified) } : {}),
       unlisted,
     }
     const baseline = (key: string) => {
@@ -156,7 +158,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       return (cohort as unknown as Record<string, unknown>)[key] ?? (key.startsWith('public_') && key !== 'public_price_cents' && key !== 'public_checkout_enabled' ? '' : null)
     }
     onDraftChange(Object.fromEntries(Object.entries(patch).filter(([key, value]) => !Object.is(value, baseline(key)))))
-  }, [price, priceCents, stripePrice, instructor, months, weeks, purchaseTerms, showsPurchaseTerms, parsedSeatLimit, checkoutSelected, unlisted, isGuided, priceVerified, checkoutEnabled, sales, cohort, onDraftChange, marketing])
+  }, [price, priceCents, stripePrice, instructor, months, weeks, purchaseTerms, showsPurchaseTerms, parsedSeatLimit, checkoutSelected, unlisted, isGuided, priceVerified, checkoutEnabled, usesSales, cohort, onDraftChange, marketing])
   const Form = onDraftChange ? 'div' : 'form'
   function editPrice(setValue: (value: string) => void, value: string) {
     setValue(value)
@@ -339,14 +341,15 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       </div>
       <div className="space-y-1">
         {reviewChanged && <p className="mt-2">Save your review settings to refresh checkout readiness.</p>}
-        {checkoutEnabled && !sales && <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input type="checkbox" className="h-5 w-5" checked={checkoutSelected} disabled={(!ready && !checkoutSelected) || !loaded} onChange={(event) => setVisible(event.target.checked)} />{unlisted ? 'Enable in-app checkout (direct link only)' : 'Show checkout in the course catalog'}</label>}
+        {usesSales && !sales && <p className="text-sm text-ink-secondary">Save settings first. Then test and open sales here.</p>}
+        {checkoutEnabled && !usesSales && <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input type="checkbox" className="h-5 w-5" checked={checkoutSelected} disabled={(!ready && !checkoutSelected) || !loaded} onChange={(event) => setVisible(event.target.checked)} />{unlisted ? 'Enable in-app checkout (direct link only)' : 'Show checkout in the course catalog'}</label>}
         <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input id="offering-unlisted" type="checkbox" className="h-5 w-5" checked={unlisted} onChange={(event) => setUnlisted(event.target.checked)} />Unlisted — hide from the public catalog list (direct link only)</label>
       </div>
       {checkoutEnabled && <p className="text-sm text-ink-secondary">
         {cohort.public_checkout_enabled && (serverReadiness ?? readiness).review_response_time_set === false && 'New checkouts are paused. Save a typical response time for this course to resume them. '}
         {cohort.public_checkout_enabled && !savedPriceVerified && 'New checkout attempts are paused until you verify the saved price. '}
         Checkout is off by default. Complete the checklist before enabling it. School-wide sales controls must also be enabled separately.
-        {!sales && unlisted && cohort.public_slug ? ` Invited learners can still open and enroll at /courses/${cohort.public_slug}.` : ''}
+        {!usesSales && unlisted && cohort.public_slug ? ` Invited learners can still open and enroll at /courses/${cohort.public_slug}.` : ''}
       </p>}
       {error && <p role="alert" className="text-sm text-danger-ink">{error}</p>}
       {message && <p role="status" className="text-sm text-success-ink">{message}</p>}

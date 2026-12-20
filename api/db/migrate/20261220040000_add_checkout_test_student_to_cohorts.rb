@@ -7,26 +7,29 @@ class AddCheckoutTestStudentToCohorts < ActiveRecord::Migration[8.1]
   DELIVERY_CHECK = "cohorts_test_student_self_paced"
 
   def up
+    # One change per transaction, so no step holds one table while it waits for another.
+    with_timeouts { add_column :cohorts, :checkout_test_student_id, :bigint, if_not_exists: true }
     with_timeouts do
-      add_column :cohorts, :checkout_test_student_id, :bigint, if_not_exists: true
       unless foreign_key_exists?(:cohorts, name: USER_KEY)
         add_foreign_key :cohorts, :users, column: :checkout_test_student_id, name: USER_KEY, validate: false
       end
+    end
+    with_timeouts do
       unless foreign_key_exists?(:cohorts, name: MEMBERSHIP_KEY)
         add_foreign_key :cohorts, :school_memberships, column: %i[school_id checkout_test_student_id],
           primary_key: %i[school_id user_id], name: MEMBERSHIP_KEY, validate: false
       end
+    end
+    with_timeouts do
       unless check_constraint_exists?(:cohorts, name: DELIVERY_CHECK)
         add_check_constraint :cohorts, "checkout_test_student_id IS NULL OR (course_delivery = 'self_paced' AND cohort_type <> 2)",
           name: DELIVERY_CHECK, validate: false
       end
     end
 
-    with_timeouts do
-      validate_foreign_key :cohorts, name: USER_KEY
-      validate_foreign_key :cohorts, name: MEMBERSHIP_KEY
-      validate_check_constraint :cohorts, name: DELIVERY_CHECK
-    end
+    with_timeouts { validate_foreign_key :cohorts, name: USER_KEY }
+    with_timeouts { validate_foreign_key :cohorts, name: MEMBERSHIP_KEY }
+    with_timeouts { validate_check_constraint :cohorts, name: DELIVERY_CHECK }
 
     unless index_exists?(:cohorts, :checkout_test_student_id, name: INDEX_NAME, valid: true)
       remove_index :cohorts, name: INDEX_NAME, if_exists: true, algorithm: :concurrently
@@ -36,7 +39,7 @@ class AddCheckoutTestStudentToCohorts < ActiveRecord::Migration[8.1]
   end
 
   def down
-    with_timeouts { remove_column :cohorts, :checkout_test_student_id }
+    with_timeouts { remove_column :cohorts, :checkout_test_student_id, if_exists: true }
   end
 
   private

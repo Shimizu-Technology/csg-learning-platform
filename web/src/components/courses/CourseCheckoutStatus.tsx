@@ -175,7 +175,8 @@ export function CourseCheckoutStatus({
   const supportSubject = purchaseId ? `Enrollment help (reference #${purchaseId})` : 'Enrollment help'
   const supportHref = mailtoHref(brand.supportEmail, supportSubject)
 
-  const closed = result?.checkout_closed && !fulfilled && result.status !== 'refunded'
+  // Someone back from paying, or whose order needs checking, still hears about their payment.
+  const closed = result?.checkout_closed && (setupFailed || starting || (canceled && !fulfilled && result.status !== 'refunded'))
   const heading = closed ? 'Not open yet' : !isSignedIn
     ? 'Sign in to confirm your enrollment'
     : canContinue && canceled

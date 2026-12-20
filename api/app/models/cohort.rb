@@ -615,7 +615,7 @@ class Cohort < ApplicationRecord
 
   def checkout_delivery_allowed
     if checkout_test_student_id && !purchase_terms_required?
-      errors.add(:course_delivery, "cannot change until you remove the test student")
+      errors.add(alumni? ? :cohort_type : :course_delivery, "cannot change until you remove the test student")
     end
     errors.add(:public_checkout_enabled, "requires a guided or self-paced course") if public_checkout_enabled? && !checkout_eligible_delivery?
   end

@@ -8,6 +8,18 @@ class CourseSales
     changes
   end
 
+  def self.lock_student!(students, email)
+    student = student_by_email(students, email)
+    User.lock("FOR KEY SHARE").find_by(id: student.id) if student
+  end
+
+  def self.student_by_email(students, email)
+    return unless email.is_a?(String) && email.present?
+
+    AppReviewIsolation.exclude_reviewer(students).where("LEFT(clerk_id, 8) <> 'pending_'")
+      .find_by("LOWER(email) = ?", email.strip.downcase)
+  end
+
   def initialize(cohort)
     @cohort = cohort
   end
@@ -40,6 +52,14 @@ class CourseSales
     @cohort.checkout_test_student = student
   end
 
+  # Opening sales always answers the confirmation staff just read. Closing
+  # never needs one, so nothing stands in the way of stopping new checkouts.
+  def require_confirmation!(params)
+    return if !@cohort.purchase_terms_required? || params.key?(:sales_revision)
+
+    raise ArgumentError, "Reload settings, then open sales from Course sales."
+  end
+
   def record!(actor)
     changes = self.class.changes(@cohort)
     return if changes.empty?
@@ -52,11 +72,8 @@ class CourseSales
   private
 
   def find_student!(students, email)
-    people = AppReviewIsolation.exclude_reviewer(students).where("LEFT(clerk_id, 8) <> 'pending_'")
-    student = people.find_by("LOWER(email) = ?", email.strip.downcase) if email.is_a?(String) && email.present?
-    raise ArgumentError, "Enter the exact email of an active student at this school." unless student
-
-    student
+    self.class.student_by_email(students, email) ||
+      raise(ArgumentError, "Enter the exact email of an active student at this school.")
   end
 
   def revision

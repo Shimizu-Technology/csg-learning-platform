@@ -1213,6 +1213,70 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a checkout that opens just as sales close is expired and never handed to the buyer" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    course = @csg_self_paced
+    tester = create_user("tester", :student)
+    @csg.school_memberships.create!(user: tester, role: :student, state: :active)
+    [ { public_checkout_enabled: false }, { checkout_test_student: tester } ].each_with_index do |change, index|
+      course.reload.update!(public_checkout_enabled: true, checkout_test_student: nil)
+      expired = []
+      with_stripe_spy(session_id: "cs_late_#{index}") do
+        sessions = CourseCheckout.client.v1.checkout.sessions
+        sessions.define_singleton_method(:create) do |_params, _opts|
+          Cohort.find(course.id).update!(change)
+          OpenStruct.new(id: "cs_late_#{index}", url: "https://checkout.example.test/late", expires_at: 1.hour.from_now.to_i)
+        end
+        # The answer stays the same when Stripe can't expire the session right away.
+        sessions.define_singleton_method(:expire) do |id|
+          expired << id
+          raise Stripe::APIConnectionError if index.positive?
+        end
+        post "/api/v1/course_checkouts", params: { cohort_id: course.id, confirmed_adult: true, purchase_terms_version: course.purchase_terms_version },
+          headers: auth_headers(@buyer, school_slug: "csg"), as: :json
+      end
+      assert_response :unprocessable_entity
+      assert_equal({ "error" => "Not open yet" }, response.parsed_body)
+      assert_equal [ "cs_late_#{index}" ], expired
+      purchase = course.course_purchases.sole
+      assert_equal [ "pending", "cs_late_#{index}" ], [ purchase.status, purchase.stripe_session_id ]
+      purchase.update!(status: "expired", checkout_url: nil)
+    end
+  end
+
+  test "opening sales needs the current confirmation, and closing never does" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    course = @csg_self_paced
+    headers = auth_headers(@admin, school_slug: "csg")
+    path = "/api/v1/cohorts/#{course.id}"
+    course.update!(public_checkout_enabled: false)
+    patch path, params: { public_checkout_enabled: true }, headers: headers, as: :json
+    assert_response :unprocessable_entity
+    refute course.reload.public_checkout_enabled?
+    # A course switched to self-paced in the same save follows the same rule.
+    @csg_guided.update!(public_checkout_enabled: false, purchase_terms_text: TERMS_V1)
+    patch "/api/v1/cohorts/#{@csg_guided.id}", params: { course_delivery: "self_paced", public_checkout_enabled: true }, headers: headers, as: :json
+    assert_response :unprocessable_entity
+    assert @csg_guided.reload.guided?
+    patch path, params: { public_checkout_enabled: true, sales_revision: 0 }, headers: headers, as: :json
+    assert_response :ok
+    patch path, params: { public_checkout_enabled: false }, headers: headers, as: :json
+    assert_response :ok
+    refute course.reload.public_checkout_enabled?
+  end
+
+  test "choosing a test student locks their account before the course" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    locks = []
+    record = ->(*, payload) { locks << payload[:sql][/FROM "(\w+)"/, 1] if payload[:sql].match?(/FOR (KEY SHARE|NO KEY UPDATE)\z/) }
+    ActiveSupport::Notifications.subscribed(record, "sql.active_record") do
+      patch "/api/v1/cohorts/#{@csg_self_paced.id}", params: { test_student_email: @buyer.email, sales_revision: 0 },
+        headers: auth_headers(@admin, school_slug: "csg"), as: :json
+    end
+    assert_response :ok
+    assert_equal %w[users cohorts], locks & %w[users cohorts]
+  end
+
   private
 
   def create_user(name, role)

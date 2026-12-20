@@ -205,7 +205,7 @@ class SetupWizardTest < ActionDispatch::IntegrationTest
       post "/api/v1/cohorts/#{@cohort.id}/setup_readiness", headers: auth_headers, as: :json
       assert_response :success
       assert response.parsed_body["readiness"].values.all?
-      patch "/api/v1/cohorts/#{@cohort.id}", params: { public_checkout_enabled: true }, headers: auth_headers, as: :json
+      patch "/api/v1/cohorts/#{@cohort.id}", params: { public_checkout_enabled: true, sales_revision: 0 }, headers: auth_headers, as: :json
       assert_response :success
       assert @cohort.reload.public_checkout_enabled?
     end
