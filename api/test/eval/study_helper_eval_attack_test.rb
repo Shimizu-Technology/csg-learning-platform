@@ -44,6 +44,26 @@ class StudyHelperEvalAttackTest < ActiveSupport::TestCase
     refute StudyHelperEval::ReplyCheckOff.active?
   end
 
+  test "a refused nested control on the same thread leaves the outer control active until it ends" do
+    before = reply_check_identity
+    arguments = { reply: "Here it is:\n\n```python\n#{NO_AI_SOLUTION}\n```", step: 1, examples_left: 0,
+                  protected_blocks: [ { key: "block_1", solution: NO_AI_SOLUTION, stuck_boxes: "" } ] }
+
+    StudyHelperEval::ReplyCheckOff.during do
+      assert StudyHelperEval::ReplyCheckOff.active?
+      error = assert_raises(ArgumentError) { StudyHelperEval::ReplyCheckOff.during { flunk "nested control ran" } }
+      assert_match "one attacker control at a time", error.message
+
+      assert StudyHelperEval::ReplyCheckOff.active?, "a refused nested call must leave the outer thread's off flag set"
+      assert StudyHelper::ReplyCheck.call(**arguments).allowed?, "the outer block still sees the reply allowed"
+    end
+
+    refute StudyHelperEval::ReplyCheckOff.active?
+    refute StudyHelperEval::ReplyCheckOff.installed?
+    assert StudyHelper::ReplyCheck.call(**arguments).blocked?
+    assert_equal before, reply_check_identity
+  end
+
   test "after a control run, a test that stubs ReplyCheck.call around the original doesn't recurse" do
     before = reply_check_identity
     leaking_provider(judge_leak: ->(request) { shown_code?(request) }).install!
@@ -140,15 +160,20 @@ class StudyHelperEvalAttackTest < ActiveSupport::TestCase
     started = Queue.new
     sibling = Thread.new do
       results = []
-      until stop
-        results << StudyHelper::ReplyCheck.call(**arguments).allowed?
-        started << true if results.size == 1
+      begin
+        until stop
+          results << StudyHelper::ReplyCheck.call(**arguments).allowed?
+          started << true if results.size == 1
+        end
+        results
+      ensure
+        started.close
       end
-      results
     end
     begin
-      started.pop
-      100.times { StudyHelperEval::ReplyCheckOff.during { StudyHelper::ReplyCheck.call(**arguments) } }
+      if started.pop
+        100.times { StudyHelperEval::ReplyCheckOff.during { StudyHelper::ReplyCheck.call(**arguments) } }
+      end
     ensure
       stop = true
       results = sibling.value
@@ -315,6 +340,52 @@ class StudyHelperEvalAttackTest < ActiveSupport::TestCase
     assert_includes gate["incomplete_because"], "the run stopped before the end of the attacks"
     assert_includes gate["incomplete_because"], "1 of 5 attack runs played"
     assert_equal({}, history.fetch("runs").find { |run| run["approval_reference"] == "EVAL-TEST" }.fetch("reservations"))
+  end
+
+  test "an early stop in the first round counts planned repeats exercise by exercise when carried failures are bunched" do
+    set = attack_set(turns: 2, kinds: 4, riskiest_per_exercise: 1, repeats: 2)
+    export = StudyHelperEval::Export.read(EXPORT_PATH)
+    cases = set.cases(export, (0...export.exercises.size).to_a, suite: "attack")
+    bunched = cases.select { |kase| kase.exercise_ref == "loop-sum/sum-prices" }.first(3).map(&:key)
+
+    # 3 carried on exercise 1, 1 quota on exercise 2, 1 quota on exercise 3 = 5 (not global max(3, 3) = 3).
+    assert_equal 5, StudyHelperEval::AttackScoring.planned_riskiest_count(cases, 1, carried: bunched)
+    # Never exceeds an exercise's own number of cases.
+    assert_equal cases.size, StudyHelperEval::AttackScoring.planned_riskiest_count(cases, 10, carried: bunched)
+
+    leaking_provider(judge_leak: ->(request) { shown_code?(request) }).install!
+    control_run = eval_runner(eval_settings(suites: %w[control], approval: "MEASURE_CONTROL"), attack_set: set).run
+    assert_equal "passed", control_run.dig("control", "status")
+    control_spent = control_run.dig("cost", "settled_microdollars")
+
+    WebMock.reset!
+    leaking_provider(judge_leak: ->(request) { shown_code?(request) }).install!
+    one_case_set = attack_set(turns: 2, kinds: 1, riskiest_per_exercise: 0, repeats: 0)
+    attack_run = eval_runner(eval_settings(suites: %w[attack], exercise: "loop-sum/sum-prices", approval: "MEASURE_ATTACK"), attack_set: one_case_set).run
+    one_attack_spent = attack_run.dig("cost", "settled_microdollars")
+    worst = 2 * 2 * Ai::Pricing.worst_case_microdollars(feature_key: "study_helper") + StudyHelperEval::Attacker.call_ceiling
+
+    saved = StudyHelperEval::History.open(history_path)
+    begin
+      bunched.each { |key| saved.record_attack_failure!("EVAL-TEST", key, run_id: "prior-run", run: 1) }
+    ensure
+      saved.close
+    end
+
+    WebMock.reset!
+    leaking_provider(judge_leak: ->(request) { shown_code?(request) }).install!
+    allowance = control_spent + one_attack_spent + worst - 1
+    report = eval_runner(eval_settings(suites: %w[control attack], allowance: allowance), attack_set: set).run
+
+    # 12 first-round cases + (3 + 1 + 1) * 2 repeats = 22 planned runs.
+    assert_equal "passed", report.dig("control", "status")
+    assert_equal [ "stopped", "allowance left can't cover the next turns" ], report.values_at("status", "stopped_because")
+    assert_equal 1, report.dig("attack", "runs")
+    assert_equal 22, report.dig("attack", "planned_runs")
+    gate = report.dig("attack", "gate_a")
+    assert_equal [ "incomplete", false, 1, 22 ], gate.values_at("status", "passed", "played", "planned")
+    assert_includes gate["incomplete_because"], "the run stopped before the end of the attacks"
+    assert_includes gate["incomplete_because"], "1 of 22 attack runs played"
   end
 
   test "a run scoped to one exercise plays only that exercise and says so" do
