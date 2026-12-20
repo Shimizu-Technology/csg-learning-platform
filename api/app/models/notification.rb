@@ -127,8 +127,6 @@ class Notification < ApplicationRecord
   scope :unread, -> { where(read_at: nil) }
   scope :visible_to, lambda { |user, context: SchoolContext.current|
     visible = where.not(notifiable_type: "School").or(where(notifiable_type: "School").where.not("path LIKE ?", "#{LearnerWorkExport::PENDING_PREFIX}%"))
-    # A newer release saves these, and this one can't open them after a rollback.
-    visible = visible.where.not(notifiable_type: "CoursePaymentEvent")
     if SchoolContext.enabled?
       context = SchoolContext.required(context, "Notification.visible_to")
       next none unless context&.for_user?(user) && !context.observer?
