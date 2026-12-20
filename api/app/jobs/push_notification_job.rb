@@ -151,7 +151,8 @@ class PushNotificationJob < ApplicationJob
         exempt_user_ids: exempt, copy: copy)
     when ContentReport, DataDeletionRequest, CoursePurchase, CoursePaymentEvent
       # Only people who are still admins when the push goes out.
-      if SchoolContext.enabled? && notifiable.is_a?(DataDeletionRequest)
+      if SchoolContext.enabled? && (notifiable.is_a?(DataDeletionRequest) ||
+        (notifiable.is_a?(CoursePaymentEvent) && notifiable.owner_alert?))
         owner = PlatformOwner.user
         return unless owner
 

@@ -199,6 +199,14 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
     purchase = purchase_for(cohort)
     ENV["ACTIVE_SCHOOL_SLUGS"] = activation
     assert_purchase_needs_attention(purchase, owner, school_id: nil)
+    purchase.payment_attempts.create!(reference: "second", outcome: "expired", stripe_session_id: "cs_second",
+      price_cents: purchase.price_cents, stripe_price_id: purchase.stripe_price_id, terms_snapshot: purchase.terms_snapshot)
+    post_paid_webhook(purchase, session_id: "cs_second", intent_id: "pi_second")
+    assert_response :ok
+    alert = purchase.payment_events.unmatched.last
+    assert_match(/neither.*school assigned/i, alert.message)
+    notification = Notification.where(notifiable: alert).sole
+    assert_equal [ owner.id, nil ], [ notification.user_id, notification.school_id ]
   end
 
   private
@@ -252,10 +260,10 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
     assert enrollment.reload.active?
   end
 
-  def post_paid_webhook(purchase, signature: nil)
+  def post_paid_webhook(purchase, signature: nil, session_id: purchase.stripe_session_id, intent_id: "pi_test_slice9")
     payload = { id: "evt_test_slice9", object: "event", type: "checkout.session.completed", data: {
-      object: { object: "checkout.session", id: purchase.stripe_session_id, client_reference_id: purchase.id.to_s,
-        payment_status: "paid", currency: "usd", amount_subtotal: 14_900, payment_intent: "pi_test_slice9" }
+      object: { object: "checkout.session", id: session_id, client_reference_id: purchase.id.to_s,
+        payment_status: "paid", currency: "usd", amount_subtotal: 14_900, payment_intent: intent_id }
     } }.to_json
     timestamp = Time.current
     digest = Stripe::Webhook::Signature.compute_signature(timestamp, payload, ENV.fetch("STRIPE_WEBHOOK_SECRET"))

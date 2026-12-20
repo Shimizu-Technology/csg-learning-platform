@@ -37,7 +37,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     deliver(session.merge(payment_status: "unpaid"))
     deliver(session.merge(payment_status: "unpaid"), "checkout.session.expired")
     assert_status(attempt, "processing")
-    assert_raises(CourseCheckout::Unavailable) { start }
+    with_stripe_spy(retrieve_status: "complete") { assert_raises(CourseCheckout::Unavailable) { start } }
     deliver(session, "checkout.session.async_payment_succeeded")
     assert_status(attempt, "fulfilled")
   end
@@ -308,7 +308,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     attempt.course_purchase.update!(status: "refunded")
     %w[paid processing disputed].each do |state|
       attempt.update!(outcome: state)
-      assert_raises(CourseCheckout::Unavailable) { start }
+      with_stripe_spy(retrieve_status: "complete") { assert_raises(CourseCheckout::Unavailable) { start } }
     end
   end
 
@@ -318,7 +318,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     deliver(unpaid, "checkout.session.expired")
     deliver(unpaid)
     assert_status(attempt, "processing")
-    assert_raises(CourseCheckout::Unavailable) { start }
+    with_stripe_spy(retrieve_status: "complete") { assert_raises(CourseCheckout::Unavailable) { start } }
     deliver(unpaid, "checkout.session.async_payment_failed")
     deliver(unpaid)
     assert_equal "failed", attempt.reload.outcome
@@ -336,7 +336,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
             intents = Object.new
             intents.define_singleton_method(:retrieve) { |_| intent }
             CourseCheckout.client.v1.payment_intents = intents
-            CoursePurchaseFulfillment.revoke!(payment_intent_id: intent.id, status: "refunded")
+            CoursePurchaseFulfillment.revoke!(payment_intent_id: intent.id, status: "refunded", event: { livemode: false })
           else
             action = state == "failed" ? :payment_failed! : :expired!
             CoursePurchaseFulfillment.public_send(action, session, event: { livemode: false })
@@ -360,9 +360,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
 
   test "returning to a paid session gives access immediately" do
     attempt = checkout("cs_return")
-    with_stripe_spy do
-      session = OpenStruct.new(payment(attempt).merge(status: "complete"))
-      CourseCheckout.client.v1.checkout.sessions.define_singleton_method(:retrieve) { |_| session }
+    with_result(attempt, "paid") do
       assert_raises(CourseCheckout::Unavailable) { start }
     end
     assert_status(attempt, "fulfilled")
@@ -525,7 +523,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     sessions = [ first, second ].to_h { |a| [ a.stripe_session_id, OpenStruct.new(payment(a).merge(status: "complete")) ] }
     intents = sessions.values.to_h do |session|
       charge = OpenStruct.new(refunded: false, amount: session.amount_total, amount_refunded: 0, disputed: false)
-      [ session.payment_intent, OpenStruct.new(id: session.payment_intent, status: "succeeded", latest_charge: charge,
+      [ session.payment_intent, OpenStruct.new(id: session.payment_intent, status: "succeeded", latest_charge: charge, livemode: false,
         amount: session.amount_total, currency: "usd") ]
     end
     stripe = Object.new
@@ -541,8 +539,12 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       refute review.check[:can_resolve]
       charge.amount_refunded = charge.amount
       charge.refunded = true
+      refute review.check[:can_resolve]
+      CoursePurchaseFulfillment.revoke!(payment_intent_id: first.stripe_payment_intent_id, status: "refunded", event: { livemode: false })
       assert review.check[:can_resolve]
       intents.fetch(second.reload.stripe_payment_intent_id).latest_charge.disputed = true
+      client.v1.disputes = Object.new
+      client.v1.disputes.define_singleton_method(:list) { |_| OpenStruct.new(data: [ OpenStruct.new(status: "lost") ]) }
       assert_raises(CoursePaymentReview::Unconfirmed) do
         review.resolve!(actor: @admin, revision: event.id, note: "Checked both payments")
       end
@@ -593,7 +595,9 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     sequences = %w[paid refund dispute partial].permutation.to_a +
       %w[expired unpaid failed paid].permutation.to_a +
       %w[paid second refund reverse_second].permutation.to_a +
-      %w[paid second dispute partial].permutation.to_a
+      %w[paid second dispute partial].permutation.to_a +
+      [ %w[paid second dispute won], %w[second paid dispute won] ] +
+      %w[won lost warning_closed].flat_map { |result| [ [ "paid", "dispute", result, result ], [ "dispute", "refund", result, "paid" ] ] }
     sequences.each do |sequence|
       [ 1, 2 ].each do |copies|
         ApplicationRecord.transaction(requires_new: true) do
@@ -611,6 +615,12 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
                 reverse(attempt, action == "dispute" ? "disputed" : "refunded")
                 reversed |= [ attempt ]
                 held.delete(attempt)
+              when "won", "warning_closed", "lost"
+                reverse(attempt, action)
+                if action != "lost" && !sequence.include?("refund")
+                  reversed.delete(attempt)
+                  held |= [ attempt ]
+                end
               when "partial" then reverse(attempt, partial: true)
               when "unpaid" then deliver(payment(attempt).merge(payment_status: "unpaid"))
               else
@@ -634,7 +644,322 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "returning to a reversed payment never enrolls the buyer" do
+    %w[refunded disputed].each do |state|
+      ApplicationRecord.transaction(requires_new: true) do
+        attempt = checkout("cs_return")
+        with_result(attempt, state) do |_, intent|
+          intent.metadata = {}
+          assert_raises(CourseCheckout::Unavailable) { start }
+        end
+        assert_equal state, attempt.reload.outcome
+        assert_empty @buyer.enrollments
+        raise ActiveRecord::Rollback
+      end
+    end
+  end
+
+  test "a returned payment with a different total needs review" do
+    attempt = checkout("cs_total")
+    with_result(attempt, "paid") do |_, intent|
+      intent.amount = 1
+      assert_equal CourseCheckout::REVIEW, assert_raises(CourseCheckout::Unavailable) { start }.message
+    end
+    assert_empty @buyer.enrollments
+    assert attempt.course_purchase.reload.unmatched_payment?
+  end
+
+  test "a refund still matches a payment with the wrong total and edited purchase metadata" do
+    attempt = checkout("cs_wrong")
+    deliver(payment(attempt).merge(currency: "cad", amount_total: 1))
+    assert_empty @buyer.enrollments
+    reverse(attempt, amount: 1, currency: "cad")
+    assert_equal "refunded", attempt.reload.outcome
+    attempt.request["params"]["payment_intent_data"]["metadata"]["course_purchase_id"] = "123"
+    reverse(attempt)
+    assert_equal 1, CoursePaymentEvent.unmatched.count
+  end
+
+  test "a successful retry settles only its own alert" do
+    attempt = checkout("cs_retry")
+    %w[evt_retry evt_other evt_retry].each { |id| deliver(payment(attempt).merge(amount_total: 1), id: id) }
+    assert_equal 2, CoursePaymentEvent.unmatched.count
+    deliver(payment(attempt), id: "evt_retry")
+    assert_equal "unmatched-evt_other", CoursePaymentEvent.unmatched.sole.event_key
+  end
+
+  test "a refunded renewal allows another purchase" do
+    deliver(payment(checkout("cs_first")))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_renewal")
+    deliver(payment(renewal))
+    reverse(renewal)
+    assert_equal "cs_again", checkout("cs_again").stripe_session_id
+  end
+
+  test "a legacy payment with removed access stops another charge and alerts staff" do
+    attempt = checkout("cs_old")
+    deliver(payment(attempt))
+    attempt.delete
+    @buyer.enrollments.sole.update!(status: :dropped)
+    with_stripe_spy { assert_raises(CourseCheckout::Unavailable) { start } }
+    assert CoursePaymentEvent.unmatched.exists?
+  end
+
+  test "another payment gives access once membership is restored" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    first, second = two_attempts
+    @csg_buyer_membership.update_column(:state, :paused)
+    deliver(payment(second))
+    @csg_buyer_membership.update_column(:state, :active)
+    deliver(payment(first))
+    assert @buyer.enrollments.sole.active?
+    assert first.course_purchase.reload.granting_attempt
+    assert_match(/refund only/, CoursePaymentEvent.unresolved.sole.message)
+  end
+
+  test "neither payment gives access during a membership pause" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    first, second = two_attempts
+    @csg_buyer_membership.update_column(:state, :paused)
+    deliver(payment(second))
+    deliver(payment(first))
+    assert_match(/neither.*membership/i, CoursePaymentEvent.unresolved.last.message)
+    assert_empty @buyer.enrollments
+  end
+
+  test "staff hear about an ineligible paid course" do
+    attempt = checkout("cs_ineligible")
+    purchase = attempt.course_purchase
+    purchase.update_column(:terms_snapshot, purchase.terms_snapshot.merge("cohort_type" => "alumni"))
+    deliver(payment(attempt))
+    assert attempt.course_purchase.reload.fulfillment_needs_attention?
+    assert_match(/cannot be sold/, CoursePaymentEvent.unmatched.sole.message)
+  end
+
+  test "a missed bank failure can be checked after Stripe delivers it" do
+    attempt = checkout("cs_late_failure")
+    with_result(attempt, "paid") do |session, intent|
+      session.payment_status = "unpaid"
+      intent.status = "canceled"
+      intent.latest_charge = nil
+      assert_equal CourseCheckout::REVIEW, assert_raises(CourseCheckout::Unavailable) { start }.message
+      event = CoursePaymentEvent.unmatched.sole
+      refute CoursePaymentReview.new(event).check[:can_resolve]
+      CoursePurchaseFulfillment.payment_failed!(session, event: { type: "checkout.session.async_payment_failed", livemode: false })
+      CoursePaymentReview.new(event).resolve!(actor: @admin, revision: event.id, note: "Bank payment failed")
+      assert_match(%r{\Ahttps://}, start)
+    end
+  end
+
+  test "a bank failure saved on the purchase offers another checkout" do
+    attempt = checkout("cs_bank")
+    deliver(payment(attempt).merge(payment_status: "unpaid"))
+    attempt.course_purchase.update!(status: "failed")
+    assert_equal "failed", attempt.course_purchase.reload.checkout_state
+    assert_equal "cs_again", checkout("cs_again").stripe_session_id
+  end
+
+  test "a paid return reports a temporary failure if the enrollment cannot be saved" do
+    attempt = checkout("cs_save")
+    with_result(attempt, "paid") do
+      [ ActiveRecord::RecordNotSaved, CoursePaymentEvent::DeliveryFailed ].each do |error|
+        Enrollment.stub(:find_or_initialize_by, ->(*) { raise error }) do
+          post "/api/v1/course_checkouts", params: { cohort_id: @course.id }, headers: auth_headers(@buyer, school_slug: "csg")
+          assert_response :service_unavailable
+          assert_equal "Checkout is temporarily unavailable", response.parsed_body["error"]
+          assert_equal "pending", attempt.reload.outcome
+        end
+      end
+    end
+  end
+
+  test "a dispute win restores the original dates even after a late notice" do
+    attempt = checkout("cs_win")
+    deliver(payment(attempt))
+    enrollment = @buyer.enrollments.sole
+    dates = enrollment.attributes.slice("first_opened_at", "access_expires_at", "support_expires_at")
+    reverse(attempt, "disputed")
+    travel 1.day do
+      reverse(attempt, "won")
+      reverse(attempt, "won", type: "charge.dispute.created")
+    end
+    assert enrollment.reload.active?
+    assert_equal dates, enrollment.attributes.slice(*dates.keys)
+  end
+
+  test "a dispute won before a delayed notice stays paid during review" do
+    attempt = checkout("cs_winner")
+    deliver(payment(attempt))
+    reverse(attempt, "disputed")
+    reverse(attempt, "won")
+    event = CoursePaymentEvent.unmatched!(attempt.course_purchase, "evt_review", "Review payment.")
+    with_result(attempt, "disputed") do
+      disputes = Object.new
+      disputes.define_singleton_method(:list) { |_| OpenStruct.new(data: [ OpenStruct.new(status: "won") ], has_more: false) }
+      CourseCheckout.client.v1.disputes = disputes
+      assert CoursePaymentReview.new(event).check[:can_resolve]
+    end
+  end
+
+  test "payment review distinguishes a missing refund from removed access" do
+    attempt = checkout("cs_review")
+    deliver(payment(attempt))
+    event = CoursePaymentEvent.unmatched!(attempt.course_purchase, "evt_check", "Check payment.")
+    @buyer.enrollments.sole.update!(status: :dropped)
+    with_result(attempt, "paid") do
+      event.course_purchase.stub(:with_lock, ->(*) { flunk "The preview should not lock the purchase" }) do
+        assert_match(/restore/i, CoursePaymentReview.new(event).check[:findings].join)
+      end
+    end
+    with_result(attempt, "refunded") { assert_match(/resend.*refund/i, CoursePaymentReview.new(event).check[:findings].join) }
+  end
+
+  # Each row pairs the local outcome with a possible Stripe snapshot. An open
+  # checkout has no completed charge. Failed bank payments require a completed
+  # unpaid session. Only a paid attempt can grant access. A reversal may arrive
+  # before the grant or remove an existing enrollment. A second purchase here
+  # follows a refund. Separate event-order tests cover simultaneous payments.
+  test "no dead ends before or after payment review" do
+    rows = [
+      %w[pending open requires_payment_method never],
+      %w[pending expired canceled never],
+      %w[pending expired requires_payment_method never],
+      %w[expired expired canceled never],
+      %w[expired expired requires_payment_method never],
+      %w[failed complete canceled never],
+      %w[failed complete requires_payment_method never],
+      %w[pending complete requires_payment_method never],
+      %w[pending complete canceled never],
+      %w[processing complete requires_payment_method never],
+      %w[processing complete canceled never],
+      %w[pending complete processing never],
+      %w[processing complete processing never],
+      %w[pending complete paid never],
+      %w[processing complete paid never],
+      %w[pending complete disputed never],
+      %w[processing complete disputed never],
+      %w[pending complete refunded never],
+      %w[processing complete refunded never],
+      %w[expired complete refunded never],
+      %w[failed complete refunded never],
+      %w[paid complete paid live],
+      %w[paid complete paid ended],
+      %w[paid complete paid removed],
+      %w[paid complete refunded live],
+      %w[paid complete disputed live],
+      %w[refunded complete refunded removed],
+      %w[refunded complete refunded never],
+      %w[disputed complete disputed removed],
+      %w[disputed complete disputed never]
+    ]
+    rows.product(%w[none open released prior_release], [ 1, 2 ]).each do |row, alert, count|
+      outcome, session_state, payment_state, access = row
+      label = [ *row, alert, count ].join(" ")
+      ApplicationRecord.transaction(requires_new: true) do
+        reverse(checkout("cs_previous")) if count == 2
+        attempt = checkout("cs_review")
+        purchase = attempt.course_purchase
+        setup_payment(attempt, outcome, access)
+        assert_equal count, purchase.related_purchases.count, label
+        with_result(attempt, payment_state) do |session, intent|
+          session.status = session_state
+          session.url = "https://example.test/resume" if session_state == "open"
+          if payment_state.in?(%w[processing requires_payment_method canceled])
+            session.payment_status = "unpaid"
+            intent.status = payment_state
+            intent.latest_charge = nil
+          end
+          if alert == "prior_release"
+            CoursePaymentEvent.report!(purchase, "unmatched-prior", "Previous payment check.",
+              resolved_at: Time.current, resolved_by: @admin, resolution_note: "Checked earlier checkout.", stripe_states: [])
+          elsif alert != "none"
+            event = CoursePaymentEvent.unmatched!(purchase, "evt_review", "Check payment.")
+            review = CoursePaymentReview.new(event)
+            result = review.check
+            safe = session_state == "expired" || outcome.in?(%w[failed refunded disputed]) ||
+              (payment_state == "refunded" && outcome != "paid") ||
+              (outcome == "paid" && payment_state == "paid" && access != "removed")
+            assert_equal safe, result[:can_resolve], [ label, result ].inspect
+            assert_equal outcome, attempt.reload.outcome, label
+            if alert == "released"
+              before = @buyer.enrollments.reload.map(&:attributes)
+              release = -> { review.resolve!(actor: @admin, revision: result[:revision], note: "Checked Stripe") }
+              if safe
+                release.call
+                assert event.reload.resolved_at, label
+                assert_equal "refunded", attempt.reload.outcome if payment_state == "refunded"
+              else
+                assert_raises(CoursePaymentReview::Unconfirmed, label, &release)
+              end
+              assert_equal before, @buyer.enrollments.reload.map(&:attributes), label
+            end
+          end
+          assert_checkout_path(purchase, attempt, payment_state, label)
+        end
+        raise ActiveRecord::Rollback
+      end
+      @course.reload
+    end
+  end
+
   private
+
+  def setup_payment(attempt, outcome, access)
+    case outcome
+    when "paid", "disputed", "refunded"
+      deliver(payment(attempt)) unless access == "never"
+      reverse(attempt, outcome) unless outcome == "paid"
+      @buyer.enrollments.sole.update!(status: :dropped) if access == "removed"
+      @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago) if access == "ended"
+    when "processing", "failed", "expired"
+      type = { "failed" => "async_payment_failed", "expired" => "expired", "processing" => "completed" }.fetch(outcome)
+      deliver(payment(attempt).merge(payment_status: "unpaid"), "checkout.session.#{type}")
+    end
+    assert_equal outcome, attempt.reload.outcome
+  end
+
+  def assert_checkout_path(purchase, attempt, payment_state, label)
+    url = start
+    assert_match(%r{\Ahttps://}, url, label)
+    refute purchase.reload.live_access?, label
+    refute purchase.payment_events.unresolved.exists?, label
+    refute attempt.reload.outcome.in?(%w[processing paid disputed]) && !purchase.term_ended?, label
+  rescue CourseCheckout::Unavailable => error
+    purchase.reload
+    attempt.reload
+    if purchase.live_access?
+      assert_match(/already in your library/, error.message, label)
+    elsif purchase.payment_events.unresolved.exists? || attempt.outcome == "disputed"
+      assert_equal CourseCheckout::REVIEW, error.message, label
+    elsif payment_state == "processing"
+      assert_equal CourseCheckout::CONFIRMING, error.message, label
+    elsif payment_state == "refunded" && attempt.outcome == "refunded"
+      assert_match(/refunded/, error.message, label)
+      assert_match(%r{\Ahttps://}, start, label)
+    else
+      flunk "#{label} left the buyer blocked: #{error.message}"
+    end
+  end
+
+
+  def with_result(attempt, state)
+    session = OpenStruct.new(payment(attempt).merge(status: "complete"))
+    charge = OpenStruct.new(amount: attempt.price_cents, refunded: state == "refunded",
+      amount_refunded: state == "refunded" ? attempt.price_cents : 0, disputed: state == "disputed")
+    intent = OpenStruct.new(id: session.payment_intent, amount: attempt.price_cents, currency: "usd", livemode: false,
+      status: "succeeded", latest_charge: charge, metadata: attempt.request.dig("params", "payment_intent_data", "metadata"))
+    with_stripe_spy(session_id: "cs_next") do
+      stripe = CourseCheckout.client.v1
+      stripe.checkout.sessions.define_singleton_method(:retrieve) { |_| session }
+      stripe.disputes = Object.new
+      stripe.disputes.define_singleton_method(:list) { |_| OpenStruct.new(data: [ OpenStruct.new(status: "needs_response") ]) }
+      stripe.payment_intents = Object.new
+      stripe.payment_intents.define_singleton_method(:retrieve) { |_, *_| intent }
+      yield session, intent
+    end
+  end
+
 
   def two_attempts
     first = checkout("cs_one")
@@ -675,14 +1000,17 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       amount_total: attempt.price_cents, amount_subtotal: attempt.price_cents, currency: "usd", metadata: attempt.request.dig("params", "metadata") }
   end
 
-  def reverse(attempt, state = "refunded", partial: false)
-    intent = OpenStruct.new(id: payment(attempt)[:payment_intent], amount: attempt.price_cents, currency: "usd", livemode: false,
+  def reverse(attempt, state = "refunded", partial: false, amount: attempt.price_cents, currency: "usd", type: nil)
+    intent = OpenStruct.new(id: payment(attempt)[:payment_intent], amount: amount, currency: currency, livemode: false,
       metadata: attempt.request.dig("params", "payment_intent_data", "metadata"))
     intents = Object.new
     intents.define_singleton_method(:retrieve) { |_id| intent }
-    CourseCheckout.stub(:client, OpenStruct.new(v1: OpenStruct.new(payment_intents: intents))) do
-      deliver({ object: "charge", payment_intent: intent.id, amount_refunded: partial ? 1 : intent.amount, amount: intent.amount },
-        state == "refunded" ? "charge.refunded" : "charge.dispute.created")
+    disputes = Object.new
+    disputes.define_singleton_method(:retrieve) { |id| OpenStruct.new(id: id, status: state, payment_intent: intent.id) }
+    type ||= state == "disputed" ? "charge.dispute.created" : "charge.dispute.closed"
+    CourseCheckout.stub(:client, OpenStruct.new(v1: OpenStruct.new(payment_intents: intents, disputes: disputes))) do
+      deliver({ object: "charge", id: "dp_example", payment_intent: intent.id, amount_refunded: partial ? 1 : intent.amount, amount: intent.amount },
+        state == "refunded" ? "charge.refunded" : type)
     end
   end
 

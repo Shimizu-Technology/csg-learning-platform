@@ -125,7 +125,7 @@ module Api
         render json: payload, status: :unprocessable_entity
       rescue CourseCheckout::Unavailable => error
         render json: { error: error.message }, status: :unprocessable_entity
-      rescue Stripe::StripeError => error
+      rescue Stripe::StripeError, CoursePaymentEvent::DeliveryFailed, ActiveRecord::ActiveRecordError => error
         Rails.logger.error("[CourseCheckout] stripe_error=#{error.class.name}")
         render json: { error: "Checkout is temporarily unavailable" }, status: :service_unavailable
       end

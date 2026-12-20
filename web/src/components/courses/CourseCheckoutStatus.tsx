@@ -260,8 +260,9 @@ export function CourseCheckoutStatus({
               {setupFailed && !closed && <LinkButton to={retrySlug ? `/courses/${retrySlug}` : `/courses?offering_id=${result.cohort.id}`}>Try checkout again</LinkButton>}
               {canContinue && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Opening checkout…' : 'Continue checkout'}</Button>}
               {starting && result.can_resume && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Resuming…' : 'Resume checkout'}</Button>}
-              {(needsHelp || processing) && <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Check status</Button>}
-              {(stopped || problem) && !processing && !needsHelp && !canContinue && isSignedIn && purchaseId && <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>}
+              {(needsHelp || processing || ((stopped || problem) && !canContinue && isSignedIn && purchaseId)) &&
+                <Button variant="secondary" onClick={() => { setResumeError(''); setAttempt(value => value + 1) }}>Check status</Button>}
+
               <a className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={supportHref}>Contact support</a>
             </div>
             {resumeError && <p role="alert" className="mt-3 text-sm text-danger-ink">{resumeError}</p>}

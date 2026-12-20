@@ -28,7 +28,7 @@ module Api
           if charge.amount_refunded >= charge.amount
             CoursePurchaseFulfillment.revoke!(payment_intent_id: charge.payment_intent, status: "refunded", event: event)
           end
-        elsif event.type == "charge.dispute.created"
+        elsif event.type.in?(%w[charge.dispute.created charge.dispute.closed])
           CoursePurchaseFulfillment.revoke!(payment_intent_id: event.data.object.payment_intent, status: "disputed", event: event)
         end
         head :ok

@@ -420,7 +420,8 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    admins = if SchoolContext.enabled? && record.is_a?(DataDeletionRequest)
+    admins = if SchoolContext.enabled? && (record.is_a?(DataDeletionRequest) ||
+        (record.is_a?(CoursePaymentEvent) && record.owner_alert?))
       User.where(id: PlatformOwner.user&.id)
     elsif SchoolContext.enabled? && record.is_a?(CoursePurchase) && record.fulfillment_needs_attention?
       school_id = record.school_id
@@ -505,7 +506,7 @@ class NotificationDeliveryService
         return {
           actor: nil, notification_type: :course_purchase,
           title: "Paid checkout needs attention",
-          body: "Purchase ##{record.id} was paid but access could not be granted. Review its school and buyer membership.",
+          body: "Purchase ##{record.id} was paid but access could not be granted. #{record.fulfillment_instruction}",
           path: "/admin"
         }
       end

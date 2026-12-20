@@ -242,7 +242,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
     travel_to(first_buy) do
       session = fulfill_purchase(learner, session_id: "cs_rep_1", intent_id: "pi_rep_1")
       # Replay identical paid webhook
-      CoursePurchaseFulfillment.fulfill!(session)
+      CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
       fulfill_purchase(refunded_early, session_id: "cs_ref_early_1", intent_id: "pi_ref_early_1")
     end
 
@@ -594,7 +594,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
       customer_details: OpenStruct.new(email: user.email), currency: "usd",
       amount_subtotal: 14_900, payment_intent: intent_id
     )
-    CoursePurchaseFulfillment.fulfill!(session)
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
     session
   end
 
@@ -607,7 +607,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
     fake_client = Object.new
     fake_client.define_singleton_method(:v1) { fake_v1 }
     CourseCheckout.stub(:client, fake_client) do
-      CoursePurchaseFulfillment.revoke!(payment_intent_id: intent_id, status:)
+      CoursePurchaseFulfillment.revoke!(payment_intent_id: intent_id, status:, event: { livemode: false })
     end
   end
 

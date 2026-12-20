@@ -153,6 +153,14 @@ class CoursePurchase < ApplicationRecord
     status == "paid" && terms_snapshot&.key?("fulfillment_attention")
   end
 
+  def fulfillment_instruction
+    case terms_snapshot["fulfillment_attention"]
+    when "school_conflict" then "Check the school assigned to this course and curriculum. Correct it and resend the payment event, or refund in Stripe."
+    when "ineligible_course" then "This course cannot be sold here. Check the course and refund the payment in Stripe."
+    else "Restore the buyer’s school membership and resend the payment event, or refund the payment in Stripe."
+    end
+  end
+
   def fulfillment_alert_recipients
     return SchoolRecipients.admins(school: school_id) if school_id
 
@@ -188,6 +196,11 @@ class CoursePurchase < ApplicationRecord
     CoursePurchase.where(user_id: user_id, cohort_id: cohort_id, school_id: [ nil, school_id || cohort.school_id ])
   end
 
+  def term_ended?
+    related_purchases.where("id > ?", id).where.not(stripe_payment_intent_id: nil).exists? ||
+      user.enrollments.where(cohort_id: cohort_id).where("access_expires_at <= ?", Time.current).exists?
+  end
+
   def live_access?
     user.enrollments.with_read_access.exists?(cohort_id: cohort_id)
   end
@@ -196,7 +209,7 @@ class CoursePurchase < ApplicationRecord
     return "needs_help" if status == "pending" && stripe_session_id.nil? && checkout_attempt.present? && !checkout_resumable?
     return "refunded" if status == "refunded"
     return "needs_help" if unmatched_payment? && status != "paid"
-    if status != "paid" && payment_attempts.any? { |attempt| attempt.outcome == "processing" }
+    if status != "paid" && payment_attempts.any?(&:processing?)
       return "processing"
     end
     return "needs_attention" if SchoolContext.enabled? && fulfillment_needs_attention?

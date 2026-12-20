@@ -162,11 +162,12 @@ export function CourseCatalog() {
   const runCheckout = async (cohortId: number, acceptance?: PurchaseTermsAcceptanceInput, startedFrom = resumePage) => {
     const leftPage = () => currentPage.current !== startedFrom
     if (leftPage()) return
-    const checkPending = async () => {
+    const checkPending = async (refreshEnrollment = false) => {
       const latest = await api.getPendingCoursePurchases().catch(() => null)
       if (leftPage()) return
       const purchase = latest?.data?.purchases.find((row) => row.cohort_id === cohortId)
       if (purchase) navigate(`${location.pathname}?checkout=return&purchase_id=${purchase.id}&offering_id=${cohortId}`)
+      else if (refreshEnrollment && latest?.data) await syncSession()
     }
     setCheckingOut(cohortId)
     setError(null)
@@ -217,7 +218,7 @@ export function CourseCatalog() {
       if (isTermsStep) setTermsError(outcome.message)
       else setError(outcome.message)
       if (outcome.status === 409) setReloadKey((key) => key + 1)
-      else if (!outcome.status || outcome.status >= 500 || outcome.status === 422) await checkPending()
+      else if (!outcome.status || outcome.status >= 500 || outcome.status === 422) await checkPending(outcome.status === 422)
     } catch {
       if (leftPage()) return
       const message = 'We lost the connection. Check your enrollment before paying again.'

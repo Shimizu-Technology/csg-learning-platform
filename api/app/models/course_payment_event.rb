@@ -8,6 +8,10 @@ class CoursePaymentEvent < ApplicationRecord
   scope :unresolved, -> { where(resolved_at: nil) }
   scope :unmatched, -> { unresolved.where("event_key LIKE 'unmatched-%'") }
 
+  def owner_alert?
+    course_purchase && !school_id && !course_purchase.cohort.school_id
+  end
+
   def reviewable?
     !resolved_at && event_key.start_with?("unmatched-")
   end
@@ -18,7 +22,8 @@ class CoursePaymentEvent < ApplicationRecord
     else
       "We could not identify the buyer."
     end
-    report!(purchase, "unmatched-#{key}", "#{reason} #{access} Check Stripe event #{key} before taking another payment.",
+    reference = key.to_s.start_with?("evt_") ? "event #{key}" : (intent_id || session_id || key)
+    report!(purchase, "unmatched-#{key}", "#{reason} #{access} Check Stripe #{reference} before taking another payment.",
       stripe_session_id: session_id, stripe_payment_intent_id: intent_id)
   end
 

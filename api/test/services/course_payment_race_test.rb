@@ -78,6 +78,43 @@ class CoursePaymentRaceTest < ActiveSupport::TestCase
     end
   end
 
+  %w[paid unpaid transfer].each do |state|
+    test "late #{state} checkout closes the replacement after commit" do
+      with_course do |course, buyer, sessions, sent, resume, workers|
+        session = open_session(course, buyer, sessions, sent, resume)
+        original = course.course_purchases.sole
+        original.payment_attempts.sole.finish!("expired")
+        original.update!(status: "refunded", stripe_payment_intent_id: "pi_previous")
+        if state == "transfer"
+          admin = User.create!(role: :admin, clerk_id: "transfer_admin", email: "transfer@example.test")
+          membership = School.find(course.school_id).school_memberships.find_or_create_by!(user: admin, role: :admin, state: :active)
+          course.enrollments.create!(user: buyer, status: :dropped, access_expires_at: 1.month.from_now)
+        end
+        replacement = course.course_purchases.create!(user: buyer, status: "pending", stripe_price_id: course.stripe_price_id,
+          price_cents: original.price_cents, stripe_session_id: "cs_replacement")
+        attempt = CoursePaymentAttempt.capture!(replacement)
+        sessions.define_singleton_method(:expire) do |id|
+          sent << [ id, ApplicationRecord.with_connection(&:transaction_open?) ]
+          OpenStruct.new(status: "expired")
+        end
+        session.payment_status = "unpaid" if state == "unpaid"
+        workers << Thread.new do
+          ActiveRecord::Base.with_connection { CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false }) }
+        end
+        Timeout.timeout(10) { workers.last.value }
+        assert_equal "expired", attempt.reload.outcome
+        assert_equal [ "cs_replacement", false ], sent.pop(true)
+        assert course.enrollments.sole.active? if state == "transfer"
+      ensure
+        if admin
+          Notification.where(user: admin).delete_all
+          membership&.delete
+          delete_test_users(admin)
+        end
+      end
+    end
+  end
+
   private
 
   def open_session(course, buyer, sessions, sent, resume)
@@ -112,7 +149,11 @@ class CoursePaymentRaceTest < ActiveSupport::TestCase
     end
     prices = Object.new
     prices.define_singleton_method(:retrieve) { |_| OpenStruct.new(active: true, currency: "usd", type: "one_time", unit_amount: 100) }
-    client = OpenStruct.new(v1: OpenStruct.new(checkout: OpenStruct.new(sessions: sessions), prices: prices))
+    intents = Object.new
+    intents.define_singleton_method(:retrieve) do |id, _|
+      OpenStruct.new(id: id, status: "succeeded", currency: "usd", amount: 100, latest_charge: OpenStruct.new(disputed: false, refunded: false))
+    end
+    client = OpenStruct.new(v1: OpenStruct.new(payment_intents: intents, checkout: OpenStruct.new(sessions: sessions), prices: prices))
     workers = []
     CourseCheckout.stub(:enabled?, true) do
       CourseCheckout.stub(:client, client) do
@@ -128,7 +169,7 @@ class CoursePaymentRaceTest < ActiveSupport::TestCase
       CoursePaymentAttempt.where(course_purchase: course.course_purchases).delete_all
       CoursePurchase.where(cohort: course).delete_all
       course.enrollments.destroy_all
-      course.destroy!
+      course.reload.destroy!
     end
     curriculum&.destroy!
     membership&.delete

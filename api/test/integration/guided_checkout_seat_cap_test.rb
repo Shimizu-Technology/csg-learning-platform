@@ -92,7 +92,8 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
     # Even if a forged purchase existed for a program cohort, fulfillment refuses it.
     program_purchase = CoursePurchase.create!(user: @learner_a, cohort: @program, stripe_price_id: "price_program_blocked", price_cents: 14_900, stripe_session_id: "cs_program")
     session = paid_session("cs_program", program_purchase)
-    assert_raises(RuntimeError) { CoursePurchaseFulfillment.fulfill!(session) }
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
+    assert program_purchase.reload.fulfillment_needs_attention?
     assert_nil Enrollment.find_by(user: @learner_a, cohort: @program)
   end
 
@@ -166,9 +167,9 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
     session = paid_session(first_purchase.stripe_session_id, first_purchase, intent: "pi_initial")
 
     perform_enqueued_jobs(only: AdminAlertJob) do
-      CoursePurchaseFulfillment.fulfill!(session)
+      CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
       # Duplicate webhook replay is idempotent.
-      CoursePurchaseFulfillment.fulfill!(session)
+      CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
     end
 
     as_user(@learner_a) { get "/api/v1/course_checkouts/#{first_purchase.id}/status", headers: auth_headers }
@@ -218,7 +219,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
       assert_equal "pending", second_purchase.status
       assert_equal "cs_repurchase", second_purchase.stripe_session_id
 
-      CoursePurchaseFulfillment.fulfill!(paid_session("cs_repurchase", second_purchase, intent: "pi_repurchase"))
+      CoursePurchaseFulfillment.fulfill!(paid_session("cs_repurchase", second_purchase, intent: "pi_repurchase"), event: { livemode: false })
       enrollment.reload
       assert enrollment.active?
       assert_equal Date.new(2026, 11, 27), enrollment.starts_on
@@ -229,7 +230,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
 
       # Delayed refund webhook for the OLD purchase must NOT drop the renewed enrollment!
       with_payment_intent_client(purchase: first_purchase) do
-        CoursePurchaseFulfillment.revoke!(payment_intent_id: "pi_initial", status: "refunded")
+        CoursePurchaseFulfillment.revoke!(payment_intent_id: "pi_initial", status: "refunded", event: { livemode: false })
       end
       assert_equal "refunded", first_purchase.reload.status
       assert_equal "paid", second_purchase.reload.status
@@ -260,7 +261,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
     fixed_purchase = CoursePurchase.create!(user: @learner_b, cohort: fixed_cohort, stripe_price_id: "price_fixed_python", price_cents: 14_900, stripe_session_id: "cs_fixed")
     assert_nil fixed_purchase.access_months
     assert_nil fixed_purchase.support_weeks
-    CoursePurchaseFulfillment.fulfill!(paid_session("cs_fixed", fixed_purchase, intent: "pi_fixed"))
+    CoursePurchaseFulfillment.fulfill!(paid_session("cs_fixed", fixed_purchase, intent: "pi_fixed"), event: { livemode: false })
     fixed_enrollment = Enrollment.find_by!(user: @learner_b, cohort: fixed_cohort)
     assert_equal ZONE.local(2027, 7, 1), fixed_enrollment.access_expires_at
     assert_equal ZONE.local(2027, 5, 1), fixed_enrollment.support_expires_at
@@ -318,7 +319,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
     end
 
     assert_not @guided.reload.public_checkout_enabled?
-    CoursePurchaseFulfillment.fulfill!(paid_session("cs_open_session", purchase, intent: "pi_after_sales_off"))
+    CoursePurchaseFulfillment.fulfill!(paid_session("cs_open_session", purchase, intent: "pi_after_sales_off"), event: { livemode: false })
     assert_equal "paid", purchase.reload.status
     assert Enrollment.find_by!(user: @learner_a, cohort: @guided).active?
   end
@@ -356,7 +357,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
     purchase = CoursePurchase.find_by!(user: @learner_a, cohort: @guided)
     @guided.update!(guided_access_months: 1, guided_support_weeks: 1)
 
-    CoursePurchaseFulfillment.fulfill!(paid_session("cs_mid_edit", purchase, intent: "pi_mid_edit"))
+    CoursePurchaseFulfillment.fulfill!(paid_session("cs_mid_edit", purchase, intent: "pi_mid_edit"), event: { livemode: false })
     enrollment = Enrollment.find_by!(user: @learner_a, cohort: @guided)
     assert_equal ZONE.local(2027, 11, 23), enrollment.access_expires_at
     assert_equal ZONE.local(2027, 1, 18), enrollment.support_expires_at
@@ -392,7 +393,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
     legacy_purchase.update_columns(terms_snapshot: {})
     self_paced.update!(self_paced_access_months: 1, self_paced_support_weeks: 1)
 
-    CoursePurchaseFulfillment.fulfill!(paid_session("cs_legacy_sp", legacy_purchase, intent: "pi_legacy_sp"))
+    CoursePurchaseFulfillment.fulfill!(paid_session("cs_legacy_sp", legacy_purchase, intent: "pi_legacy_sp"), event: { livemode: false })
     legacy_enrollment = Enrollment.find_by!(user: @learner_c, cohort: self_paced)
     assert_in_delta (NOW + 12.months).to_i, legacy_enrollment.access_expires_at.to_i, 5
     assert_equal 8, legacy_enrollment.self_paced_support_weeks
@@ -424,7 +425,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
     open_purchase = CoursePurchase.find_by!(user: @learner_c, cohort: open_ended)
     open_ended.update!(guided_access_ends_on: Date.new(2027, 1, 31), guided_support_ends_on: Date.new(2026, 12, 31))
 
-    CoursePurchaseFulfillment.fulfill!(paid_session("cs_open_ended", open_purchase, intent: "pi_open_ended"))
+    CoursePurchaseFulfillment.fulfill!(paid_session("cs_open_ended", open_purchase, intent: "pi_open_ended"), event: { livemode: false })
     open_enrollment = Enrollment.find_by!(user: @learner_c, cohort: open_ended)
     assert open_enrollment.active?
     assert_nil open_enrollment.access_expires_at
@@ -456,7 +457,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
     closing_purchase = CoursePurchase.find_by!(user: @learner_b, cohort: closing_fixed)
 
     travel 2.days do
-      CoursePurchaseFulfillment.fulfill!(paid_session("cs_closing_fixed", closing_purchase, intent: "pi_closing_fixed"))
+      CoursePurchaseFulfillment.fulfill!(paid_session("cs_closing_fixed", closing_purchase, intent: "pi_closing_fixed"), event: { livemode: false })
       assert_equal "paid", closing_purchase.reload.status
       assert closing_purchase.fulfilled_after_access_end?
       assert Enrollment.exists?(user: @learner_b, cohort: closing_fixed)
@@ -518,11 +519,11 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
 
       # Learner C completes payment; then a full refund drops Learner C and frees the seat.
       purchase_c = CoursePurchase.find_by!(user: @learner_c, cohort: @guided)
-      CoursePurchaseFulfillment.fulfill!(paid_session("cs_seat_c_after_expiry", purchase_c, intent: "pi_refund_c"))
+      CoursePurchaseFulfillment.fulfill!(paid_session("cs_seat_c_after_expiry", purchase_c, intent: "pi_refund_c"), event: { livemode: false })
       assert_equal 2, @guided.seats_taken
 
       with_payment_intent_client(purchase: purchase_c) do
-        CoursePurchaseFulfillment.revoke!(payment_intent_id: "pi_refund_c", status: "refunded")
+        CoursePurchaseFulfillment.revoke!(payment_intent_id: "pi_refund_c", status: "refunded", event: { livemode: false })
       end
 
       assert_equal "dropped", Enrollment.find_by!(user: @learner_c, cohort: @guided).status
@@ -552,7 +553,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
     original_push = WebPushNotificationService.method(:admin_alert)
     WebPushNotificationService.define_singleton_method(:admin_alert) { |_record, _notifications| raise "push gateway down" }
     begin
-      CoursePurchaseFulfillment.fulfill!(paid_session("cs_late_paid", late_purchase, intent: "pi_late_paid"))
+      CoursePurchaseFulfillment.fulfill!(paid_session("cs_late_paid", late_purchase, intent: "pi_late_paid"), event: { livemode: false })
     ensure
       WebPushNotificationService.define_singleton_method(:admin_alert, original_push)
     end
@@ -641,7 +642,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
       client_reference_id: purchase.id.to_s,
       payment_status: "paid",
       currency: "usd",
-      amount_subtotal: purchase.price_cents,
+      amount_subtotal: purchase.price_cents, amount_total: purchase.price_cents, mode: "payment", livemode: false,
       payment_intent: intent
     )
   end
@@ -649,7 +650,7 @@ class GuidedCheckoutSeatCapTest < ActionDispatch::IntegrationTest
   def with_payment_intent_client(purchase:)
     payment_intent = OpenStruct.new(metadata: { "course_purchase_id" => purchase.id.to_s }, amount: purchase.price_cents)
     intents = Object.new
-    intents.define_singleton_method(:retrieve) { |_id| payment_intent }
+    intents.define_singleton_method(:retrieve) { |id| payment_intent.tap { |intent| intent.id = id; intent.livemode = false } }
     original_client = CourseCheckout.method(:client)
     CourseCheckout.define_singleton_method(:client) { OpenStruct.new(v1: OpenStruct.new(payment_intents: intents)) }
     yield

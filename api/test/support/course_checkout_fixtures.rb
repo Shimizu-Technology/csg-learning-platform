@@ -119,7 +119,11 @@ module CourseCheckoutFixtures
       calls << :session_create
       OpenStruct.new(id: session_id, url: session_url, expires_at: 1.hour.from_now.to_i)
     end
-    client = OpenStruct.new(v1: OpenStruct.new(prices: prices, checkout: OpenStruct.new(sessions: sessions)))
+    intents = Object.new
+    intents.define_singleton_method(:retrieve) do |id, _|
+      OpenStruct.new(id: id, status: "succeeded", currency: "usd", amount: 14_900, latest_charge: OpenStruct.new(disputed: false, refunded: false))
+    end
+    client = OpenStruct.new(v1: OpenStruct.new(payment_intents: intents, prices: prices, checkout: OpenStruct.new(sessions: sessions)))
     CourseCheckout.stub(:client, client) { yield calls }
   end
 end

@@ -35,6 +35,11 @@ class CoursePaymentAttempt < ApplicationRecord
     outcome.in?(%w[refunded disputed])
   end
 
+  def processing?
+    outcome == "processing" && !(course_purchase.status == "failed" && stripe_session_id.present? &&
+      course_purchase.stripe_session_id == stripe_session_id)
+  end
+
   def resolved?
     return true if outcome == "refunded"
     return false unless outcome.in?(%w[expired failed])

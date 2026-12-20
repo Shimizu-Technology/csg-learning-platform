@@ -604,7 +604,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     with_stripe_spy(retrieve_status: "complete", retrieve_payment_status: "paid") do |calls|
       post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
       assert_response :unprocessable_entity
-      assert_includes response.parsed_body.fetch("error"), "being confirmed"
+      assert_includes response.parsed_body.fetch("error"), "already in your library"
       assert_equal [ :session_retrieve ], calls
     end
   end
@@ -817,13 +817,13 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     assert_equal original_acceptance, purchase.purchase_terms_acceptance
 
     CoursePurchase.transaction(requires_new: true) do
-      # Stripe state is checked first: a paid session still says payment is being confirmed.
+      # Stripe state is checked first: a paid session grants access on the original terms.
       with_stripe_spy(retrieve_status: "complete", retrieve_payment_status: "paid", retrieve_url: nil) do
         post "/api/v1/course_checkouts",
           params: { cohort_id: @csg_self_paced.id, purchase_terms_version: v2, confirmed_adult: true },
           headers: headers, as: :json
         assert_response :unprocessable_entity
-        assert_equal "Your payment is being confirmed", response.parsed_body.fetch("error")
+        assert_equal "This course is already in your library", response.parsed_body.fetch("error")
       end
       raise ActiveRecord::Rollback
     end
@@ -1047,7 +1047,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     intents = Object.new
     intents.define_singleton_method(:retrieve) { |_id| OpenStruct.new(amount: paid.price_cents, metadata: { "course_purchase_id" => paid.id }) }
     CourseCheckout.stub(:client, OpenStruct.new(v1: OpenStruct.new(payment_intents: intents))) do
-      CoursePurchaseFulfillment.revoke!(payment_intent_id: paid.stripe_payment_intent_id, status: "refunded")
+      CoursePurchaseFulfillment.revoke!(payment_intent_id: paid.stripe_payment_intent_id, status: "refunded", event: { livemode: false })
     end
     assert enrollment.reload.dropped?
     assert_equal 0, course.seats_taken
@@ -1199,7 +1199,8 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       purchase = course.course_purchases.sole
       assert_equal [ index == 1 ? "pending" : "expired", "cs_late_#{index}" ], [ purchase.status, purchase.stripe_session_id ]
       assert_equal index == 1 ? 1 : 0, course.reload.seats_taken
-      CoursePurchaseFulfillment.expired!(OpenStruct.new(id: purchase.stripe_session_id))
+      CoursePurchaseFulfillment.expired!(OpenStruct.new(id: purchase.stripe_session_id, mode: "payment", livemode: false,
+        currency: "usd", amount_total: purchase.price_cents, amount_subtotal: purchase.price_cents), event: { livemode: false })
     end
   end
 

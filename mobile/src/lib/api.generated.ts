@@ -19947,6 +19947,8 @@ export interface components {
                     resolved_at: string | null;
                     reviewable: boolean;
                     resolution_note: string | null;
+                    resolved_by_id?: number | null;
+                    intent_id?: string | null;
                 }[];
             }[];
             unlisted: boolean;
@@ -22887,6 +22889,10 @@ export interface components {
             resolved: boolean;
             /** @enum {unknown} */
             checkout_state: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired" | "starting" | "setup_failed" | "needs_attention" | "processing" | "needs_help";
+            resolved_at?: string;
+            refunded_attempts?: {
+                [key: string]: string;
+            };
         };
     };
     responses: {
@@ -24517,6 +24523,29 @@ export interface operations {
                     "application/json": components["schemas"]["CoursePaymentCheck"];
                 };
             };
+            401: components["responses"]["401"];
+            403: components["responses"]["403"];
+            404: components["responses"]["404"];
+            /** @description The payment alert has changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            422: components["responses"]["422"];
+            429: components["responses"]["429"];
+            /** @description Stripe could not confirm the payment */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
         };
     };
     resolvePayment: {
@@ -24544,6 +24573,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CoursePaymentResolution"];
+                };
+            };
+            401: components["responses"]["401"];
+            403: components["responses"]["403"];
+            404: components["responses"]["404"];
+            /** @description The payment alert has changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            422: components["responses"]["422"];
+            429: components["responses"]["429"];
+            /** @description Stripe could not confirm the payment */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };

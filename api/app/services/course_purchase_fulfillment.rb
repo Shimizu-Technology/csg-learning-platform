@@ -1,11 +1,25 @@
 class CoursePurchaseFulfillment
-  def self.revoke!(payment_intent_id:, status:, event: nil)
+  CLEARED_DISPUTES = %w[won warning_closed].freeze
+
+  def self.revoke!(payment_intent_id:, status:, event:, intent: nil, session_id: nil)
     return if payment_intent_id.blank?
 
-    intent = retrieve_intent(payment_intent_id, event)
+    intent ||= retrieve_intent(payment_intent_id, event)
     return unless intent
-    CoursePaymentMatch.new(intent, intent_id: payment_intent_id, event: event).with_attempt do |purchase, attempt|
-      next if attempt.outcome == "refunded" || attempt.outcome == status
+    CoursePaymentMatch.new(intent, intent_id: payment_intent_id, session_id: session_id, event: event).with_attempt do |purchase, attempt|
+      next if attempt.outcome == "refunded"
+      if event[:type].in?(%w[charge.dispute.created charge.dispute.closed])
+        dispute = CourseCheckout.client.v1.disputes.retrieve(event.data.object.id)
+        raise CoursePaymentEvent::DeliveryFailed unless dispute.payment_intent == payment_intent_id
+        if dispute.status.in?(CLEARED_DISPUTES)
+          next unless attempt.outcome == "disputed"
+          unless intent.amount == attempt.price_cents && intent.currency == "usd"
+            raise ActiveRecord::RecordNotSaved, "Payment total does not match"
+          end
+          status = "paid"
+        end
+      end
+      next if attempt.outcome == status
 
       attempt.update!(outcome: status)
       reconcile!(purchase, attempt)
@@ -15,13 +29,13 @@ class CoursePurchaseFulfillment
   def self.retrieve_intent(id, event)
     CourseCheckout.client.v1.payment_intents.retrieve(id)
   rescue Stripe::InvalidRequestError, Stripe::PermissionError, Stripe::AuthenticationError, ActiveRecord::ActiveRecordError => error
-    raise unless event
+    raise unless event[:id]
 
     metadata = event.data.object[:metadata].to_h.stringify_keys
     attempt = CoursePaymentAttempt.find_by(stripe_payment_intent_id: id)
     attempt ||= CoursePaymentAttempt.find_by(reference: metadata["course_attempt"]) if metadata["course_attempt"].present?
     purchase = attempt&.course_purchase || CoursePurchase.find_by(stripe_payment_intent_id: id)
-    if metadata["course_purchase_id"].present?
+    if metadata["course_purchase_id"].to_s.match?(/\A[1-9]\d*\z/)
       purchase ||= CoursePurchase.find_by(id: metadata["course_purchase_id"])
     end
     if !purchase && error.is_a?(Stripe::InvalidRequestError) && (error.code == "resource_missing" || error.http_status == 404)
@@ -32,11 +46,16 @@ class CoursePurchaseFulfillment
   end
   private_class_method :retrieve_intent
 
-  def self.fulfill!(session, event: nil)
+  def self.fulfill!(session, event:)
     CoursePaymentMatch.new(session, event: event).with_attempt do |purchase, attempt|
-      next if attempt.reversed? || attempt.outcome == "paid"
+      next if attempt.reversed?
+      if attempt.outcome == "paid"
+        reconcile!(purchase, attempt) if purchase.fulfillment_needs_attention? && session.payment_status == "paid"
+        next
+      end
       if session.payment_status != "paid"
         if attempt.outcome.in?(%w[pending expired])
+          CourseCheckout.close_other_sessions!(purchase) if attempt.outcome == "expired"
           attempt.update!(outcome: "processing", expire_required: false)
           purchase.update!(status: "pending", checkout_url: nil) if attempt.current? && purchase.status.in?(%w[pending expired])
         end
@@ -57,8 +76,8 @@ class CoursePurchaseFulfillment
       settle_duplicate!(purchase, changed) if changed.reversed?
       held = purchase.payment_attempts.where(outcome: "paid").order(:id).to_a
       previous = purchase.stripe_payment_intent_id
-      granting = held.find { |payment| payment.stripe_payment_intent_id == previous }
-      if granting
+      granting = purchase.granting_attempt
+      if granting&.outcome == "paid"
         duplicate!(purchase, changed, previous) if changed.outcome == "paid" && granting != changed
         next
       end
@@ -89,11 +108,19 @@ class CoursePurchaseFulfillment
         CourseCheckout.close_other_sessions!(purchase)
         payment.apply_terms! unless payment.current?
         grant!(purchase, payment.stripe_payment_intent_id, school)
+        unless purchase.fulfillment_needs_attention?
+          purchase.payment_events.unmatched.where("event_key LIKE 'unmatched-held-%'").each do |alert|
+            alert.update!(resolved_at: Time.current, resolution_note: "Course access granted.",
+              stripe_states: { paid: payment.stripe_payment_intent_id })
+          end
+          held.drop(1).each { |extra| duplicate!(purchase, extra, payment.stripe_payment_intent_id) }
+        end
       end
     end
   end
 
   def self.transfer!(purchase, payment, previous)
+    CourseCheckout.close_other_sessions!(purchase)
     payment.apply_terms!
     purchase.update!(status: "paid", stripe_payment_intent_id: payment.stripe_payment_intent_id, checkout_url: nil)
     purchase.user.enrollments.where(cohort_id: purchase.cohort_id, status: :dropped)
@@ -105,7 +132,11 @@ class CoursePurchaseFulfillment
   end
 
   def self.duplicate!(purchase, payment, granting_id)
-    CoursePaymentEvent.report!(purchase, "duplicate-#{payment.reference}",
+    key = "duplicate-#{payment.reference}"
+    # A dispute win can make a previously settled duplicate outstanding again.
+    previous = purchase.payment_events.find_by(event_key: key)
+    previous.update!(event_key: "settled-#{previous.id}") if previous&.resolved_at
+    CoursePaymentEvent.report!(purchase, key,
       "Payment #{granting_id} gives access. Check Stripe and refund only the extra payment #{payment.stripe_payment_intent_id} if still outstanding.",
       stripe_payment_intent_id: payment.stripe_payment_intent_id)
   end
@@ -126,7 +157,7 @@ class CoursePurchaseFulfillment
 
     cohort.with_lock do
       purchase.snapshot_terms
-      raise "Checkout purchase is not eligible for in-app checkout" unless purchase.sold_eligible_for_checkout?
+      return flag_for_attention!(purchase, intent_id, "ineligible_course") unless purchase.sold_eligible_for_checkout?
       if SchoolContext.enabled?
         unless school && cohort.school_id == school.id && cohort.curriculum.school_id == school.id
           return flag_for_attention!(purchase, intent_id, "school_conflict")
@@ -181,7 +212,7 @@ class CoursePurchaseFulfillment
       enrollment.assign_cohort_content_defaults!(context: context)
     end
 
-    snapshot = (purchase.terms_snapshot || {}).dup
+    snapshot = purchase.terms_snapshot.to_h.except("fulfillment_attention")
     snapshot["fulfilled_after_access_end"] = true if fixed_window_elapsed
     purchase.school_id ||= context.school_id if context
     purchase.update!(
@@ -220,24 +251,30 @@ class CoursePurchaseFulfillment
       terms_snapshot: purchase.terms_snapshot.to_h.merge("fulfillment_attention" => reason)
     )
     Rails.logger.warn("[CoursePurchaseFulfillment] needs_attention purchase_id=#{purchase.id} reason=#{reason}")
-    # The inbox keeps only one notification per purchase and recipient.
-    # A subsequent payment still needs a fresh notice.
+    ids = purchase.payment_attempts.where(outcome: "paid").order(:id).pluck(:stripe_payment_intent_id)
     if purchase.notifications.exists?
-      return CoursePaymentEvent.unmatched!(purchase, intent_id,
-        "Payment #{intent_id} succeeded. Check the buyer’s school membership.", intent_id: intent_id)
+      return if ids.one? && purchase.payment_events.unmatched.exists?(stripe_payment_intent_id: intent_id)
+
+      summary = ids.many? ? "Neither payment gives access (#{ids.join(', ')})." : "Payment #{intent_id} succeeded."
+      return CoursePaymentEvent.unmatched!(purchase, ids.join("-"),
+        "#{summary} #{purchase.fulfillment_instruction}", intent_id: intent_id)
     end
 
+    # The purchase notification already reaches the correct school or owner.
+    # Keep the review in Purchases without sending another notification.
+    purchase.payment_events.create!(event_key: "unmatched-held-#{intent_id}", school_id: purchase.school_id,
+      stripe_payment_intent_id: intent_id, message: "Payment #{intent_id} did not grant access. #{purchase.fulfillment_instruction}")
     notifications = NotificationDeliveryService.admin_alert(purchase, push: false)
     raise CoursePaymentEvent::DeliveryFailed if notifications.blank?
     PushNotificationJob.perform_later("CoursePurchase", purchase.id, notifications.map(&:id))
   end
   private_class_method :flag_for_attention!, :grant!, :reconcile!, :transfer!, :duplicate!, :settle_duplicate!
 
-  def self.payment_failed!(session, event: nil)
+  def self.payment_failed!(session, event:)
     CoursePaymentMatch.new(session, event: event).with_attempt { |_purchase, attempt| attempt.finish!("failed") }
   end
 
-  def self.expired!(session, event: nil)
+  def self.expired!(session, event:)
     CoursePaymentMatch.new(session, event: event).with_attempt { |_purchase, attempt| attempt.finish!("expired") }
   end
 end

@@ -281,8 +281,8 @@ class AdminSafetyTeamTest < ActionDispatch::IntegrationTest
 
     with_inline_jobs do
       with_push_calls(:admin_alert) do |calls|
-        CoursePurchaseFulfillment.fulfill!(session)
-        CoursePurchaseFulfillment.fulfill!(session)
+        CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
+        CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
         assert_sent_after_commit(calls, "purchase push")
         assert_equal [ @admin.id, @second_admin.id ].sort, pushed_user_ids(calls).sort
       end
@@ -303,7 +303,7 @@ class AdminSafetyTeamTest < ActionDispatch::IntegrationTest
 
     with_inline_jobs do
       ActiveRecord::Base.transaction(requires_new: true) do
-        CoursePurchaseFulfillment.fulfill!(session)
+        CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
         raise ActiveRecord::Rollback
       end
     end

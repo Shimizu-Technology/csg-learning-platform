@@ -86,7 +86,7 @@ class RecordDetail
             attempts: attempts_for(purchase),
             alerts: purchase.payment_events.sort_by(&:id).reverse.map do |alert|
               { id: alert.id, message: alert.message, resolved_at: iso(alert.resolved_at), reviewable: alert.reviewable?,
-                resolution_note: alert.resolution_note }
+                resolution_note: alert.resolution_note, resolved_by_id: alert.resolved_by_id, intent_id: alert.stripe_payment_intent_id }
             end,
             price_cents: purchase.price_cents,
             access_months: purchase.access_months,

@@ -1,9 +1,9 @@
 class CoursePaymentMatch
-  def initialize(object, event: nil, intent_id: nil)
+  def initialize(object, event:, intent_id: nil, session_id: nil)
     @object = object
     @event = event
     @intent = intent_id.present?
-    @session_id = object[:id] unless @intent
+    @session_id = @intent ? session_id : object[:id]
     @intent_id = intent_id || object[:payment_intent]
     metadata = object[:metadata].to_h.stringify_keys
     @reference = metadata["course_attempt"]
@@ -16,18 +16,23 @@ class CoursePaymentMatch
 
     target = CoursePaymentAttempt.find_by(identity)
     target ||= CoursePaymentAttempt.find_by(stripe_payment_intent_id: @intent_id) if !@intent && @intent_id.present?
-    target ||= CoursePaymentAttempt.find_by(reference: @reference) if @reference.present?
+    target ||= CoursePaymentAttempt.find_by(stripe_session_id: @session_id) if @intent && @session_id
     @purchase = target&.course_purchase || CoursePurchase.find_by(identity)
+    @purchase ||= CoursePurchase.find_by(stripe_session_id: @session_id) if @intent && @session_id
+    if !@purchase && @reference.present?
+      target = CoursePaymentAttempt.find_by(reference: @reference)
+      @purchase = target&.course_purchase
+    end
     @purchase ||= purchase_from_metadata
     return unmatched unless @purchase
 
-    if !target && @intent && @event && @reference.blank? && @purchase.stripe_payment_intent_id != @intent_id
+    if !target && @intent && !@session_id && @reference.blank? && @purchase.stripe_payment_intent_id != @intent_id
       @sessions = CourseCheckout.client.v1.checkout.sessions.list({ payment_intent: @intent_id })
     end
 
-    with_purchase_lock do
-      return if !@intent && !target && !course_event? && @purchase_id.empty? && @purchase.stripe_session_id != @session_id
-
+    CoursePurchase.transaction do
+      @purchase.related_purchases.order(:id).lock.pluck(:id)
+      @purchase.reload
       attempt = target ? @purchase.payment_attempts.find(target.id) : legacy_attempt
       return unmatched unless attempt && valid?(attempt)
 
@@ -37,9 +42,13 @@ class CoursePaymentMatch
       end
       bind!(attempt)
       yield @purchase, attempt
+      if @event[:id]
+        @purchase.payment_events.unmatched.find_by(event_key: "unmatched-#{@event[:id]}")&.update!(
+          resolved_at: Time.current, resolution_note: "Stripe retried the update successfully.", stripe_states: { attempt.reference => attempt.outcome })
+      end
     end
   rescue Stripe::InvalidRequestError, Stripe::PermissionError, Stripe::AuthenticationError, ActiveRecord::ActiveRecordError => error
-    raise unless @event && @event[:id] && @purchase
+    raise unless @event[:id] && @purchase
 
     # The transaction has unwound. Keep the owner identified from Stripe,
     # including for a legacy refund without a locally stored intent.
@@ -49,7 +58,7 @@ class CoursePaymentMatch
   def self.report_failure!(event, error, purchase, session_id, intent_id)
     Rails.logger.error("[CourseCheckoutWebhook] #{error.class.name}")
     report = -> {
-      CoursePaymentEvent.unmatched!(purchase, event.id, "We could not save the payment update. Stripe will retry.",
+      CoursePaymentEvent.unmatched!(purchase, event[:id], "We could not save the payment update. Stripe will retry.",
         session_id: session_id, intent_id: intent_id)
     }
     purchase ? purchase.with_lock(&report) : report.call
@@ -57,17 +66,6 @@ class CoursePaymentMatch
   end
 
   private
-
-  def with_purchase_lock(&block)
-    return @purchase.with_lock(&block) unless @intent
-
-    # A reversal can move access to a duplicate on a different purchase.
-    CoursePurchase.transaction do
-      @purchase.related_purchases.order(:id).lock.pluck(:id)
-      @purchase.reload
-      yield
-    end
-  end
 
   def course_event?
     @reference.present? || (@intent && @purchase_id.present?)
@@ -85,8 +83,8 @@ class CoursePaymentMatch
   end
 
   def legacy_attempt
-    return if @reference.present?
-    if @intent && @event && @purchase.stripe_payment_intent_id != @intent_id
+    return if @reference.present? && !(@intent && (@purchase.stripe_payment_intent_id == @intent_id || (@session_id && @purchase.stripe_session_id == @session_id)))
+    if @intent && !@session_id && @purchase.stripe_payment_intent_id != @intent_id
       # A legacy intent names the purchase only. Match its exact session before reversing.
       sessions = @sessions
       return unless sessions && sessions.data.one? && !sessions.has_more
@@ -101,7 +99,7 @@ class CoursePaymentMatch
         return unless session.metadata&.[]("purchase_id") == @purchase.id.to_s
 
         @session_id = session.id
-        return unless session.currency == "usd" && session.amount_total == @purchase.price_cents && session.mode == "payment"
+        return unless session.mode == "payment"
       end
     end
     return if !@intent && @purchase.stripe_session_id && @purchase.stripe_session_id != @session_id
@@ -112,40 +110,32 @@ class CoursePaymentMatch
 
   def valid?(attempt)
     return false if attempt.school_id && attempt.school_id != @purchase.school_id
-    return false if @purchase_id.present? && @purchase_id != @purchase.id.to_s
     return false unless same_account_and_mode? && compatible_ids?(attempt)
-    return false if @intent && @object[:amount] != attempt.price_cents
-    return false if @intent && @object[:currency] && @object[:currency] != "usd"
-    return false if @intent && @object[:id] && @object[:id] != @intent_id
-    return false if !@intent && @object[:client_reference_id] && @object[:client_reference_id] != @purchase.id.to_s
 
+    tracked = attempt.request&.dig("params", "metadata", "course_attempt").present?
+    return false if tracked && @object[:livemode].nil?
     if @intent
-      return true unless @event && attempt.request&.dig("params", "metadata", "course_attempt")
+      # A reversal identifies money already taken, even when the total was wrong.
+      return @object[:id] == @intent_id || (!tracked && !@object[:id])
+    end
 
-      return @object[:livemode] == live? && @object[:currency] == "usd" && @object[:id] == @intent_id
-    end
-    return false if @object[:mode] && @object[:mode] != "payment"
-    return false if @object[:currency] && @object[:currency] != "usd"
-    return false if @object[:amount_total] && @object[:amount_total] != attempt.price_cents
-    if @event && attempt.request&.dig("params", "metadata", "course_attempt")
-      return false unless @object[:mode] == "payment" && @object[:livemode] == live? &&
-        @object[:currency] == "usd" && @object[:amount_total] == attempt.price_cents && @object[:amount_subtotal] == attempt.price_cents
-    end
+    return false if @purchase_id.present? && @purchase_id != @purchase.id.to_s
+    return false if @object[:client_reference_id] && @object[:client_reference_id] != @purchase.id.to_s
+    paid = @object[:payment_status] == "paid"
+    return false if (tracked || @object[:mode]) && @object[:mode] != "payment"
+    return false if (tracked || @object[:amount_total]) && @object[:amount_total] != attempt.price_cents
+    return false if (tracked || paid || @object[:currency]) && @object[:currency] != "usd"
+    return false if (tracked || paid) && @object[:amount_subtotal] != attempt.price_cents
     if attempt.stripe_session_id.nil? && !@reference && !attempt.stripe_payment_intent_id
-      return false unless @event && !attempt.request&.dig("params", "metadata", "course_attempt") &&
-        @object[:customer_email].present? && @object[:customer_email] == attempt.request&.dig("params", "customer_email")
+      return false unless !tracked && @object[:customer_email].present? &&
+        @object[:customer_email] == attempt.request&.dig("params", "customer_email")
     end
-    if @object[:payment_status] == "paid" && @event&.[](:type).in?(%w[checkout.session.expired checkout.session.async_payment_failed])
+    if paid && @event[:type].in?(%w[checkout.session.expired checkout.session.async_payment_failed])
       return attempt.reversed? || attempt.outcome == "paid"
     end
-    return false if @event&.[](:type) == "checkout.session.async_payment_succeeded" && @object[:payment_status] != "paid"
-    return true unless @object[:payment_status] == "paid"
-    return false unless @intent_id.present?
-    return true if @object[:currency] == "usd" && @object[:amount_subtotal] == attempt.price_cents
+    return false if @event[:type] == "checkout.session.async_payment_succeeded" && !paid
 
-    raise "Checkout total changed" unless @event
-
-    false
+    !paid || @intent_id.present?
   end
 
   def compatible_ids?(attempt)
@@ -158,8 +148,8 @@ class CoursePaymentMatch
   end
 
   def same_account_and_mode?
-    return false if @event && (@event[:account].present? || @event[:context].present?)
-    return false if @event && !@event[:livemode].nil? && @event[:livemode] != live?
+    return false if @event[:account].present? || @event[:context].present?
+    return false if !@event[:livemode].nil? && @event[:livemode] != live?
 
     @object[:livemode].nil? || @object[:livemode] == live?
   end
@@ -181,7 +171,7 @@ class CoursePaymentMatch
   def unmatched
     return unless @purchase || course_event?
 
-    key = @event&.[](:id) || @session_id || @intent_id
+    key = @event[:id] || @session_id || @intent_id
     CoursePaymentEvent.unmatched!(@purchase, key, "We could not match this Stripe update to the checkout.",
       session_id: @session_id, intent_id: @intent_id)
   end

@@ -82,30 +82,44 @@ class CourseCheckout
   REVIEW = "We need to check your last payment. Contact support before paying again."
   CONFIRMING = "Your payment is being confirmed"
 
+  class Processing < Unavailable
+    attr_reader :attempt
+
+    def initialize(attempt)
+      @attempt = attempt
+      super(CONFIRMING)
+    end
+  end
+
   def self.check_payments!(purchases)
     raise Unavailable, REVIEW if CoursePaymentEvent.unresolved.where(course_purchase: purchases).exists?
 
     purchases.includes(:payment_attempts).each do |purchase|
       raise Unavailable, REVIEW if purchase.fulfillment_needs_attention? || purchase.status == "disputed"
 
+      if purchase.status == "paid" && !purchase.term_ended? && !purchase.live_access?
+        raise MissingAccess.new(purchase)
+      end
       purchase.payment_attempts.each do |attempt|
+        raise Processing.new(attempt) if attempt.processing?
         case attempt.outcome
-        when "processing"
-          next if purchase.status == "failed" && purchase.stripe_session_id.present? && purchase.stripe_session_id == attempt.stripe_session_id
-
-          raise Unavailable, CONFIRMING
         when "paid"
-          # A payment that provided its full term does not prevent renewal.
-          next if attempt == purchase.granting_attempt &&
-            purchase.user.enrollments.where(cohort_id: purchase.cohort_id).where("access_expires_at <= ?", Time.current).exists?
-
-          raise Unavailable, REVIEW
+          raise Unavailable, REVIEW unless attempt == purchase.granting_attempt && purchase.term_ended?
         when "disputed"
           raise Unavailable, REVIEW
         when "pending"
           raise Unavailable, REVIEW unless purchase.status.in?(CoursePurchase::OPEN_ATTEMPT_STATUSES)
         end
       end
+    end
+  end
+
+  class MissingAccess < Unavailable
+    attr_reader :purchase
+
+    def initialize(purchase)
+      @purchase = purchase
+      super(REVIEW)
     end
   end
 
@@ -144,14 +158,10 @@ class CourseCheckout
     session_id = purchase.stripe_session_id if purchase.status == "pending"
     if session_id
       session = client.v1.checkout.sessions.retrieve(session_id)
-      if session.payment_status == "paid"
+      if session.payment_status == "paid" || session.status == "complete"
         raise Unavailable, REVIEW unless session.id == session_id
 
-        CoursePurchaseFulfillment.fulfill!(session, event: { livemode: session[:livemode] })
-        raise Unavailable, REVIEW if purchase.reload.unmatched_payment?
-        raise Unavailable, CONFIRMING if purchase.status == "paid"
-
-        explain!(purchase.payment_attempts.find_by!(stripe_session_id: session_id))
+        confirm_payment!(purchase, session)
       end
     end
     expire = nil
@@ -232,9 +242,73 @@ class CourseCheckout
     raise setup_error if setup_error
 
     deliver!(attempt, user, cohort)
+  rescue Processing => error
+    attempt = error.attempt
+    raise unless attempt.stripe_session_id
+
+    session = client.v1.checkout.sessions.retrieve(attempt.stripe_session_id)
+    raise unless session.id == attempt.stripe_session_id && session.status == "complete"
+
+    confirm_payment!(attempt.course_purchase, session)
+    raise
+  rescue MissingAccess => error
+    # Let the checkout transaction unwind before saving the staff alert.
+    held = error.purchase
+    held.with_lock do
+      if held.status == "paid" && !held.term_ended? && !held.live_access? && !held.unmatched_payment?
+        CoursePaymentEvent.unmatched!(held, "access-#{held.id}-#{held.payment_events.maximum(:id)}",
+          "Restore course access or refund the payment in Stripe.", intent_id: held.stripe_payment_intent_id)
+      end
+    end
+    raise
+  end
+
+  def self.confirm_payment!(purchase, session)
+    event = { livemode: session[:livemode] }
+    id = session.payment_intent
+    raise Unavailable, REVIEW if id.blank?
+
+    intent = client.v1.payment_intents.retrieve(id, { expand: [ "latest_charge" ] })
+    raise Unavailable, REVIEW unless intent.id == id
+    if session.payment_status == "unpaid"
+      return unless intent.status.in?(%w[canceled requires_payment_method])
+
+      purchase.with_lock do
+        CoursePaymentEvent.unmatched!(purchase, id, "Resend the failed payment event from Stripe.",
+          session_id: session.id, intent_id: id)
+      end
+      raise Unavailable, REVIEW
+    end
+
+    charge = intent.latest_charge
+    raise Unavailable, REVIEW unless session.payment_status == "paid" && charge && !charge.is_a?(String)
+
+    refunded = fully_refunded?(charge)
+    if refunded || charge.disputed
+      CoursePurchaseFulfillment.revoke!(payment_intent_id: id, intent: intent, session_id: session.id,
+        status: refunded ? "refunded" : "disputed", event: event)
+    elsif intent.status == "succeeded" && intent.amount == session.amount_total && intent.currency == session.currency
+      CoursePurchaseFulfillment.fulfill!(session, event: event)
+    else
+      purchase.with_lock do
+        CoursePaymentEvent.unmatched!(purchase, id, "The payment does not match this checkout.",
+          session_id: session.id, intent_id: id)
+      end
+    end
+    raise Unavailable, REVIEW if purchase.reload.unmatched_payment? || purchase.fulfillment_needs_attention?
+    raise Unavailable, "This course is already in your library" if purchase.live_access?
+
+    explain!(purchase.payment_attempts.find_by!(stripe_session_id: session.id))
+  end
+  private_class_method :confirm_payment!
+
+  def self.fully_refunded?(charge)
+    charge && charge.refunded && charge.amount_refunded == charge.amount && charge.amount.to_i.positive?
   end
 
   def self.explain!(attempt)
+    raise Unavailable, REVIEW if attempt.course_purchase.reload.fulfillment_needs_attention?
+
     message = case attempt.outcome
     when "paid", "processing" then CONFIRMING
     when "refunded" then "Your purchase was refunded. Contact support with any questions."
@@ -282,15 +356,6 @@ class CourseCheckout
       end
       closed
     end
-    if !closed && !cohort.reload.checkout_open_to?(user)
-      closed = true
-      purchase.with_lock do
-        if attempt.reload.outcome == "pending"
-          attempt.update!(expire_required: true)
-          purchase.update!(checkout_url: nil) if attempt.current?
-        end
-      end
-    end
     if closed
       expire_session!(attempt) if attempt.expire_required?
       check_sales!(cohort, user)
@@ -328,7 +393,10 @@ class CourseCheckout
     Rails.logger.warn("Could not expire checkout session after sales closed: #{error.class}")
   end
   def self.close_other_sessions!(purchase)
-    purchase.payment_attempts.where(outcome: "pending").find_each do |other|
+    CoursePaymentAttempt.where(course_purchase: purchase.related_purchases, outcome: "pending").find_each do |other|
+      if other.current? && other.course_purchase.checkout_url
+        other.course_purchase.update!(checkout_url: nil)
+      end
       other.update!(expire_required: true)
       if other.stripe_session_id
         ActiveRecord.after_all_transactions_commit { expire_session!(other) }
