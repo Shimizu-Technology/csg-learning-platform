@@ -53174,6 +53174,12 @@
             "items": {
               "type": "integer"
             }
+          },
+          "enrolled_cohort_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
           }
         },
         "required": [

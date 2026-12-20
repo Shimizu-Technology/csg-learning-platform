@@ -40,6 +40,16 @@ it('polls pending until fulfilled, then stops and offers the exact course', asyn
   await act(async () => vi.advanceTimersByTimeAsync(120000))
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledTimes(2)
 })
+it('loads the new course before offering to open it', async () => {
+  let finish: (synced: boolean) => void = () => {}
+  state.syncSession.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  state.getCourseCheckoutStatus.mockResolvedValue(response('fulfilled'))
+  await render()
+  expect(container.textContent).toContain('Confirming your enrollment…')
+  expect(container.textContent).not.toContain('Open Python')
+  await act(async () => finish(true))
+  expect(container.textContent).toContain('Open Python')
+})
 it('bounds pending polling at one minute and retries without offering checkout', async () => {
   await render()
   await act(async () => vi.advanceTimersByTimeAsync(60000))

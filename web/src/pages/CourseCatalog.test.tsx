@@ -591,6 +591,7 @@ it.each([false, true])('uses CSG guidelines before terms even without a CSG sess
   </MemoryRouter>))
   expect(container.textContent).toContain('Before class: our community guidelines')
   expect(container.textContent).not.toContain('School access required')
+  expect(document.activeElement?.id).toBe('community-gate-title')
   await act(async () => container.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
   await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Agree and continue')!.click())
   expect(state.acceptCheckoutGuidelines).toHaveBeenCalledWith('csg-current')
@@ -639,4 +640,41 @@ it('says sign-up is closed when a new account is refused', async () => {
   await render('/courses?offering_id=13&checkout=terms')
   expect(container.querySelector('h1')?.textContent).toBe('Course sign-up is closed')
   expect(container.textContent).not.toContain('administrator')
+})
+
+it.each([true, false])('opens a course the buyer already has from another school (terms step %s)', async termsStep => {
+  state.auth.isSignedIn = true
+  state.auth.schoolSlug = 'other'
+  state.auth.user = { id: 7, is_staff: true }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, purchase_terms_required: true, purchase_terms_version: 'v1', purchase_terms_text: 'Sample purchase terms' }] } })
+  state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [], enrolled_cohort_ids: [13], buyer: {
+    id: 7, email: 'example@example.test', community_policy: { accepted: true, version: 'v1' },
+  } } })
+  await act(async () => root.render(<MemoryRouter initialEntries={[`/courses?offering_id=13${termsStep ? '&checkout=terms' : ''}`]}>
+    <Routes><Route path="/courses" element={<CourseCatalog />} /><Route path="/dashboard" element={<p>Dashboard</p>} /></Routes>
+  </MemoryRouter>))
+  expect(container.textContent).not.toContain('Sample purchase terms')
+  expect(container.textContent).not.toContain('Continue to enrollment')
+  const open = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Open course'))!
+  await act(async () => open.click())
+  expect(container.textContent).toBe('Dashboard')
+})
+
+it('never shows the staff preview to staff of another school', async () => {
+  state.auth.isSignedIn = true
+  state.auth.schoolSlug = 'other'
+  state.auth.user = { id: 7, is_staff: true }
+  state.getPendingCoursePurchases.mockResolvedValue({ status: 500, error: 'Unavailable' })
+  await render('/courses')
+  expect(container.textContent).not.toContain('Staff preview')
+  expect(container.textContent).toContain('We couldn’t check your purchases')
+})
+
+it('offers a retry when the account couldn’t load', async () => {
+  state.auth.isSignedIn = true
+  state.auth.sessionError = 'Could not connect'
+  await render('/courses?offering_id=13')
+  expect(container.textContent).not.toContain('Checking your purchases')
+  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Try again')!.click())
+  expect(state.auth.syncSession).toHaveBeenCalledOnce()
 })

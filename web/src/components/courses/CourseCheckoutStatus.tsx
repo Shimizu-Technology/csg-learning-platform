@@ -67,13 +67,15 @@ export function CourseCheckoutStatus({
         const response = await api.getCourseCheckoutStatus(purchaseId)
         if (!active) return
         if (response.data && !response.error) {
+          if (response.data.status === 'fulfilled') {
+            // Load the new course first, so "Open" works on the first tap.
+            await syncSession()
+            if (!active) return
+            setAlreadyOpenNotice(null)
+          }
           setResult(response.data)
           if (canceled || !['pending', 'processing'].includes(response.data.status)) {
             clearTimeout(timeout)
-            if (response.data.status === 'fulfilled') {
-              setAlreadyOpenNotice(null)
-              void syncSession()
-            }
             return
           }
         }

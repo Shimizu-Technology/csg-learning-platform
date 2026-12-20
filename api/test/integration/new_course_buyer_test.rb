@@ -132,6 +132,10 @@ class NewCourseBuyerTest < ActionDispatch::IntegrationTest
     assert_equal @csg.id, CommunityPolicyAcceptance.where(user: buyer).sole.school_id
     get "#{PATH}/#{purchase.id}/status", headers: @headers
     assert_equal "fulfilled", response.parsed_body["status"]
+    get PATH, headers: @headers
+    assert_equal [ [], [ @course.id ] ], response.parsed_body.values_at("purchases", "enrolled_cohort_ids")
+    get PATH, headers: auth_headers(stranger)
+    refute response.parsed_body.key?("enrolled_cohort_ids")
   end
 
   test "receipt is history and an old version never counts as the current one" do
@@ -158,8 +162,8 @@ class NewCourseBuyerTest < ActionDispatch::IntegrationTest
   test "inactive and observer CSG memberships cannot pay even with another school selected" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,other-terms"
     with_stripe_spy do |calls|
-      [ :paused, :pending, :revoked, :observer ].each do |state|
-        @csg_buyer_membership.update!(state == :observer ? { role: state, state: :active } : { state: state })
+      [ :paused, :pending, :revoked, :observer, :instructor, :admin ].each do |state|
+        @csg_buyer_membership.update!(state.in?(%i[observer instructor admin]) ? { role: state, state: :active } : { state: state })
         headers = auth_headers(@buyer, school_slug: @other_school.slug)
         post PATH, params: @terms, headers: headers, as: :json
         assert_response :forbidden

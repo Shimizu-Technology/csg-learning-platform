@@ -22905,6 +22905,7 @@ export interface components {
                 checkout_closed?: boolean;
             }[];
             available_cohort_ids?: number[];
+            enrolled_cohort_ids?: number[];
         };
         CoursePaymentCheck: {
             revision: number;

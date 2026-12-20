@@ -1,6 +1,6 @@
 import { EmailSupportButton } from '../ui/EmailSupportButton'
 import { mailtoHref } from '../../lib/mailto'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Check, Loader2, LogOut, ShieldCheck } from 'lucide-react'
 import { api } from '../../lib/api'
@@ -48,6 +48,15 @@ export function CommunityStandardsGate({ checkout, version, onAccepted, accountE
   const [saving, setSaving] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [error, setError] = useState('')
+  const topRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+
+  // Checkout swaps this in on the same page, so start at the top.
+  useEffect(() => {
+    if (!checkout) return
+    headingRef.current?.focus({ preventScroll: true })
+    topRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
+  }, [checkout, version])
 
   const accept = async () => {
     if (!agree || saving || signingOut) return
@@ -78,7 +87,7 @@ export function CommunityStandardsGate({ checkout, version, onAccepted, accountE
   }
 
   return (
-    <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
+    <div ref={topRef} className="flex min-h-svh flex-col bg-brand-cream text-ink">
       <GateHeader checkout={checkout} />
       <main className="safe-px flex flex-1 items-center justify-center py-4 sm:py-6">
         <div className="w-full max-w-2xl">
@@ -88,7 +97,7 @@ export function CommunityStandardsGate({ checkout, version, onAccepted, accountE
                 <ShieldCheck className="hidden size-5 shrink-0 text-primary-ink sm:block" aria-hidden="true" />
                 <p className="brand-eyebrow">Welcome to {brand.productName}</p>
               </div>
-              <h1 id="community-gate-title" tabIndex={canSwitchSchools ? -1 : undefined} className="mt-2 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink sm:text-4xl">Before class: our community guidelines</h1>
+              <h1 ref={headingRef} id="community-gate-title" tabIndex={canSwitchSchools || checkout ? -1 : undefined} className="mt-2 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink sm:text-4xl">Before class: our community guidelines</h1>
               <p className="mt-2 text-base leading-6 text-ink-secondary">These apply when you send messages, upload work, ask for help, or share files. You only need to agree once.</p>
             </div>
             <div className="space-y-3 px-5 py-4 sm:px-8 sm:py-5">

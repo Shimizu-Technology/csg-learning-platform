@@ -24,6 +24,10 @@ module Api
         if SchoolContext.enabled?
           payload[:buyer] = { id: current_user.id, email: current_user.email,
             community_policy: checkout_policy.slice(:version, :accepted) }
+          # The session lists only the selected school's enrollments.
+          enrolled = current_school_context ? current_user.enrollments.with_read_access
+            .merge(Enrollment.for_school(context: current_school_context)).pluck(:cohort_id) : []
+          payload[:enrolled_cohort_ids] = enrolled if enrolled.any?
         end
         payload[:available_cohort_ids] = available if available.present?
         render json: payload
