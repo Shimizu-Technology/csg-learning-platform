@@ -132,6 +132,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_equal [ :session_retrieve ], calls
     end
     verified = course.settings.to_h["offering_price_verified"]
+    assert verified, "The course starts with a verified price"
     course.update!(review_response_time: "within 3 Guam business days", public_price_cents: course.public_price_cents + 100)
     with_stripe_spy(retrieve_status: "expired") do |calls|
       post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
@@ -139,7 +140,8 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_not_includes calls, :session_create
     end
     assert_equal "pending", CoursePurchase.find_by!(user: @buyer, cohort: course).status, "An unverified price refuses as before"
-    course.update!(review_response_time: nil, public_price_cents: course.public_price_cents - 100, settings: course.settings.to_h.merge("offering_price_verified" => verified))
+    course.update!(review_response_time: nil, public_price_cents: course.public_price_cents - 100)
+    course.update!(settings: course.settings.to_h.merge("offering_price_verified" => verified))
     assert course.reload.offering_price_verification
 
     with_stripe_spy(retrieve_status: "expired") do |calls|
