@@ -28,7 +28,7 @@ describe('study helper readiness on the roster', () => {
 
   function render(readiness: StudyHelperReadiness | null) {
     act(() => root.render(
-      <StudyHelperReadinessControl cohortId={4} userId={11} name="Lance Learner" readiness={readiness} onSaved={onSaved} />,
+      <StudyHelperReadinessControl cohortId={4} userId={11} name="Kelvan Learner" readiness={readiness} onSaved={onSaved} />,
     ))
   }
 

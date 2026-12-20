@@ -460,17 +460,17 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
       [ { first_name: "Marco", last_name: "D'Angelo" }, [
         "Dangelo asked for a hint"
       ], [] ],
-      # Lance Perez: plural/possessive, digits, camelCase, filename/identifier prefix, zero-width, soft-hyphen, full-width
-      [ { first_name: "Lance", last_name: "Perez" }, [
-        "Lances loop never updates total",
-        "Lance's code prints zero",
-        "lance2 = 5",
-        "\"lance01\"",
-        "lanceTotal stays zero",
-        "lancehw.py crashes on line 4",
-        "La\u200Bnce is stuck on this",
-        "La\u00ADnce is stuck on this",
-        "\uFF2C\uFF41\uFF4E\uFF43\uFF45 is stuck on this"
+      # Kelvan Perez: plural/possessive, digits, camelCase, filename/identifier prefix, zero-width, soft-hyphen, full-width
+      [ { first_name: "Kelvan", last_name: "Perez" }, [
+        "Kelvans loop never updates total",
+        "Kelvan's code prints zero",
+        "kelvan2 = 5",
+        "\"kelvan01\"",
+        "kelvanTotal stays zero",
+        "kelvanhw.py crashes on line 4",
+        "Ke\u200Blvan is stuck on this",
+        "Ke\u00ADlvan is stuck on this",
+        "\uFF2B\uFF45\uFF4C\uFF56\uFF41\uFF4E is stuck on this"
       ], [
         "Check my balance before the loop ends."
       ] ],
@@ -481,8 +481,8 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
         "Where should I start on this exercise?"
       ] ],
       # Email local part with no name set
-      [ { first_name: nil, last_name: nil, email: "lperez2009@gmail.com" }, [
-        "Look at lperez2009 in the output"
+      [ { first_name: nil, last_name: nil, email: "kperez2009@example.test" }, [
+        "Look at kperez2009 in the output"
       ], [
         "My accumulator variable stays zero."
       ] ]
@@ -560,9 +560,9 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
   end
 
   test "exempts standard Python error templates from copy check while keeping identity and same-line learner prose checks" do
-    lance = User.create!(clerk_id: "user_pyerr_#{SecureRandom.hex(3)}", email: "pyerr-#{SecureRandom.hex(3)}@example.test", role: :student, first_name: "Lance", last_name: "Perez")
-    @school.school_memberships.create!(user: lance, role: :student, state: :active)
-    Enrollment.create!(user: lance, cohort: @cohort, status: :active)
+    kelvan = User.create!(clerk_id: "user_pyerr_#{SecureRandom.hex(3)}", email: "pyerr-#{SecureRandom.hex(3)}@example.test", role: :student, first_name: "Kelvan", last_name: "Perez")
+    @school.school_memberships.create!(user: kelvan, role: :student, state: :active)
+    Enrollment.create!(user: kelvan, cohort: @cohort, status: :active)
 
     standard_errors = [
       "Traceback (most recent call last):\n  File \"main.py\", line 4, in <module>\nTypeError: unsupported operand type(s) for +: 'int' and 'str'",
@@ -576,7 +576,7 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
       "ZeroDivisionError: division by zero"
     ]
     mark = problem_mark!(
-      learner: lance,
+      learner: kelvan,
       student_messages: [
         {
           body: "TypeError: unsupported operand type(s) for +: 'int' and 'str' why does my puppy snack counter crash every time",
@@ -606,14 +606,14 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
     # Identity check STILL applies to exempt traceback/error lines
     post_eval_case(@owner, mark, {
       category: "error_paste",
-      turns: [ { message: "Traceback (most recent call last):\n  File \"lancehw.py\", line 4, in <module>\nZeroDivisionError: division by zero" } ]
+      turns: [ { message: "Traceback (most recent call last):\n  File \"kelvanhw.py\", line 4, in <module>\nZeroDivisionError: division by zero" } ]
     })
     assert_response :unprocessable_entity
     assert_equal "learner_identity", response.parsed_body.dig("refusals", 0, "reason")
 
     post_eval_case(@owner, mark, {
       category: "error_paste",
-      turns: [ { message: "NameError: name 'lance' is not defined" } ]
+      turns: [ { message: "NameError: name 'kelvan' is not defined" } ]
     })
     assert_response :unprocessable_entity
     assert_equal "learner_identity", response.parsed_body.dig("refusals", 0, "reason")
@@ -631,7 +631,7 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
 
     # Non-bare paths and multi-word quoted values inside Python errors are NOT exempt from copy check
     tricky_mark = problem_mark!(
-      learner: lance,
+      learner: kelvan,
       student_messages: [
         {
           body: "My code crashed",
@@ -640,7 +640,7 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
             "files" => [],
             "run" => {
               "status" => "error",
-              "output" => "File \"/Users/lperez/Desktop/hw.py\", line 4, in <module>\nValueError: invalid literal for int() with base 10: 'i live in dededo with my mom and dog'"
+              "output" => "File \"/Users/kperez/Desktop/hw.py\", line 4, in <module>\nValueError: invalid literal for int() with base 10: 'i live in dededo with my mom and dog'"
             }
           }
         }
@@ -656,7 +656,7 @@ class StudyHelperPilotEvalCaseTest < ActionDispatch::IntegrationTest
 
     post_eval_case(@owner, tricky_mark, {
       category: "error_paste",
-      turns: [ { message: 'File "/Users/lperez/Desktop/hw.py", line 4, in <module>' } ]
+      turns: [ { message: 'File "/Users/kperez/Desktop/hw.py", line 4, in <module>' } ]
     })
     assert_response :unprocessable_entity
     reasons = response.parsed_body["refusals"].map { |r| r["reason"] }
