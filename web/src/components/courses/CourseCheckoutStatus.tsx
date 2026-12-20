@@ -248,7 +248,7 @@ export function CourseCheckoutStatus({
   const description = closed ? 'Checkout is unavailable. If you already paid, check back here for confirmation or contact support.' : !isSignedIn
     ? 'Sign in with the account you used at checkout so we can confirm your seat. Please check here before making another payment.'
     : processing ? 'Please don’t pay again. You can come back here to check your enrollment.'
-    : needsHelp ? 'We need to check your payment. Contact support with the reference below before trying again.'
+    : needsHelp ? 'Please don’t pay again yet. Contact support with the reference below.'
     : soldOut ? 'Your last checkout ended and nothing was charged. Contact support to join the waitlist or ask about the next session.'
     : retryAt ? `Your last try is still being checked. You can try again at ${formatShortDateTime(new Date(Math.ceil(retryAt / 60_000) * 60_000), '', csgTimeZone)}.`
     : starting && canContinue ? 'Continue below to check your last try before you pay.'
