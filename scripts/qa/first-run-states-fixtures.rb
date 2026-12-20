@@ -1,6 +1,6 @@
 require_relative "boot"
 # Keep all QA data synthetic; no production reads or provider sends.
-User.find(3).update!(first_name: "Lance", last_name: "Synthetic")
+User.find(3).update!(first_name: "Kelvan", last_name: "Synthetic")
 User.find(7).update!(first_name: "Eli", last_name: "Synthetic")
 program = Cohort.find_by!(name: "QA Program")
 solo = Cohort.find_by!(name: "QA Self paced")
@@ -27,7 +27,7 @@ Submission.create!(user_id: 4, enrollment: program.enrollments.find_by!(user_id:
 Enrollment.find_or_create_by!(user_id: 4, cohort: alumni) { |row| row.status = :completed }
 recording = alumni.recordings.create!(title: "Alumni workshop", source_kind: "external", source_url: "https://example.invalid/alumni-workshop", status: :published, position: 0, recorded_date: LearningCalendar.today)
 User.find(8).watch_progresses.create!(recording: recording, last_position_seconds: 30, total_watched_seconds: 30, duration_seconds: 600, last_watched_at: Time.current)
-# Active Off fixture matches Lance's program shape without using real learner data.
+# Active Off fixture matches the running-program shape without using real learner data.
 off = Cohort.create!(name: "QA Cohort 3 Off", curriculum: program.curriculum, start_date: LearningCalendar.today - 90, end_date: Date.new(2026, 12, 19), settings: { "features" => { "student_experience_v2" => false } })
 off.instructors << User.find(2)
 e = Enrollment.create!(user_id: 3, cohort: off); e.assign_cohort_content_defaults!
