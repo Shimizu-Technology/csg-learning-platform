@@ -1237,6 +1237,32 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     assert_equal false, course.feature_switch_changes.last.after["public_checkout_enabled"]
   end
 
+  test "archiving or finishing an open course closes its sales until staff open them again" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    headers = auth_headers(@admin, school_slug: "csg")
+    path = "/api/v1/cohorts/#{@csg_self_paced.id}"
+    %w[archived completed].each do |status|
+      @csg_self_paced.update!(status: :active, public_checkout_enabled: true)
+      assert_difference -> { @csg_self_paced.feature_switch_changes.count }, 1, status do
+        patch path, params: { status: status }, headers: headers, as: :json
+        assert_response :ok
+      end
+      assert_not @csg_self_paced.reload.public_checkout_enabled?, status
+      assert_not @csg_self_paced.checkout_open_to?(@buyer), status
+
+      patch path, params: { status: "active" }, headers: headers, as: :json
+      assert_response :ok
+      assert_not @csg_self_paced.reload.public_checkout_enabled?, status
+    end
+  end
+
+  test "a checkout for an archived or finished course reports that sales are closed" do
+    %w[archived completed].each do |status|
+      @csg_self_paced.update_columns(status: Cohort.statuses.fetch(status), public_checkout_enabled: true)
+      assert_not @csg_self_paced.reload.checkout_open_to?(@buyer), status
+    end
+  end
+
   test "choosing a test student locks their account before the course" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
     locks = []

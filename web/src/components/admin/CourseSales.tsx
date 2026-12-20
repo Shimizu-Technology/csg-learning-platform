@@ -37,9 +37,9 @@ export function CourseSales({ id, sales, enabled, ready, dirty, onChange }: {
     setError('')
     try {
       const response = change ? await api.updateCohort(id, {
-        sales_revision: sales.revision,
         public_checkout_enabled: change === 'test' || change === 'open',
-        ...(change === 'close' ? {} : { test_student_email: change === 'test' ? testEmail : null }),
+        // Closing always goes through, even if another admin changed sales since this page loaded.
+        ...(change === 'close' ? {} : { sales_revision: sales.revision, test_student_email: change === 'test' ? testEmail : null }),
       }) : await api.getCohort(id)
       const next = response.data?.cohort
       if (response.error || response.fromCache || !next?.course_sales) {
