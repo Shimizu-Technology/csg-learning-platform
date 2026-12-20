@@ -123,6 +123,8 @@ module Api
         payload = { error: error.message, code: "purchase_terms_required" }
         terms = cohort&.current_purchase_terms
         payload[:purchase_terms] = terms if terms
+        # The review shown beside the terms, so a refreshed page doesn't keep an old one.
+        payload[:course_review] = cohort.course_review if terms
         render json: payload, status: :unprocessable_entity
       rescue CourseCheckout::Unavailable => error
         render json: { error: error.message }, status: :unprocessable_entity
