@@ -135,7 +135,8 @@ module LessonSerialization
           block[:course_review_work] = cb.course_review_work if cb.exercise_like? || cb.course_review_work
           block[:study_helper_check] = study_helper_checks[cb.id] if study_helper_checks.key?(cb.id)
         elsif feature_cohort
-          block[:course_review_included] = cb.course_review_work && cb.exercise_like? && %w[project check_card].include?(feature_cohort[:review_offer])
+          block[:course_review_included] = cb.course_review_work && cb.exercise_like? &&
+            ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(submission_type) && %w[project check_card].include?(feature_cohort[:review_offer])
         end
 
         block[:study_helper_panel] = study_helper_panels[cb.id] if study_helper_panels.key?(cb.id)

@@ -172,6 +172,12 @@ class CourseReviewWorkTest < ActionDispatch::IntegrationTest
       assert_equal true, block.fetch("course_review_included")
       refute block.key?("course_review_work"), "students never receive the raw staff mark"
 
+      # A marked block students no longer submit work on promises nothing
+      @project_block.update!(submission_type: :manual_complete)
+      as_user(@student) { get "/api/v1/lessons/#{@project_lesson.id}", params: { cohort_id: project_cohort.id }, headers: auth_headers(school_slug: slug) }
+      assert_equal false, response.parsed_body.dig("lesson", "content_blocks").sole.fetch("course_review_included")
+      @project_block.update!(submission_type: :repo_url_submission)
+
       # Project cohort on unmarked lesson: course_review_included: false
       as_user(@student) { get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: project_cohort.id }, headers: auth_headers(school_slug: slug) }
       assert_response :ok
