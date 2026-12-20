@@ -52,12 +52,13 @@ export function CourseCatalog() {
 
   // A resumed purchase belongs to the page it was resumed on. If the buyer has
   // gone elsewhere by the time it answers, that answer is dropped.
-  const pageUrl = `${location.pathname}${location.search}`
-  const currentPage = useRef<string | null>(pageUrl)
+  const returnedPurchase = returning ? searchParams.get('purchase_id') : null
+  const resumePage = returnedPurchase ? `purchase:${returnedPurchase}` : `${location.pathname}${location.search}`
+  const currentPage = useRef<string | null>(resumePage)
   useEffect(() => {
-    currentPage.current = pageUrl
+    currentPage.current = resumePage
     return () => { currentPage.current = null }
-  }, [pageUrl])
+  }, [resumePage])
 
   useEffect(() => {
     let active = true
@@ -137,7 +138,7 @@ export function CourseCatalog() {
   }, [isSignedIn, user])
 
   const requireCommunityStandardsForCheckout = (cohortId: number, version: string, resumeAfterAccept = true) => {
-    setPendingCommunityCheckout({ cohortId, version, resumeAfterAccept, resumedFrom: pageUrl })
+    setPendingCommunityCheckout({ cohortId, version, resumeAfterAccept, resumedFrom: resumePage })
   }
 
   const exitTermsStep = () => {

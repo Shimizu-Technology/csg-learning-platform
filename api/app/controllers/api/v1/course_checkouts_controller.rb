@@ -39,14 +39,16 @@ module Api
         default_name = purchase.cohort.guided? ? "Small-class course" : "Self-paced course"
         can_resume = purchase.checkout_resumable?
         can_continue = purchase.status == "expired" || (purchase.status == "pending" && purchase.stripe_session_id.present?)
-        # Past its expiry, the next checkout follows the course as it is now,
-        # even if Stripe's expiry notice hasn't arrived yet. Stripe is still
-        # checked before any new link is issued.
+        # Past its expiry, a checkout for a course that no longer needs terms can
+        # continue without them. Stripe is still checked first, and asks for them
+        # if the old session turns out to be open. Accepted checkouts never ask
+        # here: only Stripe knows whether they need a fresh acceptance.
         lapsed = purchase.status == "pending" && purchase.stripe_session_id.present? && purchase.checkout_expires_at&.past?
-        needs_terms = if purchase.status == "expired" || lapsed
+        needs_terms = if purchase.status == "expired"
           purchase.cohort.purchase_terms_required? && can_continue
         else
-          purchase.purchase_terms_required? && (can_continue || can_resume) && !purchase.purchase_terms_accepted?
+          purchase.purchase_terms_required? && (can_continue || can_resume) && !purchase.purchase_terms_accepted? &&
+            !(lapsed && !purchase.cohort.purchase_terms_required?)
         end
         terms = needs_terms ? purchase.cohort.current_purchase_terms : nil
         payload = {

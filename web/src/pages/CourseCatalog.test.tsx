@@ -447,19 +447,27 @@ it('drops a late resume answer that went through the community guidelines first'
   expect(window.location.hash).toBe('')
 })
 
-it('still opens checkout after the community guidelines when the buyer stays', async () => {
+it('still opens checkout after the community guidelines when the buyer stays on that purchase', async () => {
   window.location.hash = ''
   const policy = (accepted: boolean) => ({ id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted } })
   state.auth.isSignedIn = true; state.auth.user = policy(false)
   state.acceptCommunityPolicy.mockResolvedValue({ data: { community_policy: { version: '2026-08-17', accepted: true } } })
   state.auth.syncSession.mockImplementation(async () => { state.auth.user = policy(true); return true })
   state.getCourseCheckoutStatus.mockResolvedValue({ data: { status: 'pending', can_continue: true, cohort: { id: 13, name: 'Python' } } })
-  state.startCourseCheckout.mockResolvedValue({ data: { url: '#resumed-checkout' } })
-  await render('/courses?checkout=return&purchase_id=20&offering_id=13')
+  let answer: (value: unknown) => void = () => {}
+  state.startCourseCheckout.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/courses?checkout=return&purchase_id=20&offering_id=13']}>
+      <Link to="/courses?checkout=return&purchase_id=20">Same purchase</Link>
+      <CourseCatalog />
+    </MemoryRouter>,
+  ))
   const button = (label: string) => [...container.querySelectorAll('button')].find(el => el.textContent?.includes(label))!
   await act(async () => button('Continue checkout').click())
   for (const box of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
   await act(async () => button('Agree and continue').click())
+  await act(async () => [...container.querySelectorAll('a')].find(el => el.textContent === 'Same purchase')!.click())
+  await act(async () => answer({ data: { url: '#resumed-checkout' } }))
   expect(window.location.hash).toBe('#resumed-checkout')
   window.location.hash = ''
 })

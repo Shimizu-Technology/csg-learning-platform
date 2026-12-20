@@ -602,6 +602,40 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     assert_equal @csg_self_paced.purchase_terms_version, response.parsed_body.dig("purchase_terms", "version")
   end
 
+  test "a lapsed checkout with accepted terms resumes without asking again, even after the terms change" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    headers = auth_headers(@buyer, school_slug: "csg")
+    version = @csg_self_paced.purchase_terms_version
+    with_stripe_spy do
+      post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id, purchase_terms_version: version, confirmed_adult: true }, headers: headers, as: :json
+      assert_response :ok
+    end
+    purchase = @buyer.course_purchases.find_by!(cohort: @csg_self_paced)
+    @csg_self_paced.update!(purchase_terms_text: TERMS_V2)
+    refute_equal version, @csg_self_paced.purchase_terms_version
+    purchase.update!(checkout_expires_at: 1.minute.ago)
+
+    get "/api/v1/course_checkouts/#{purchase.id}/status", headers: headers
+    assert response.parsed_body.fetch("can_continue")
+    refute response.parsed_body.key?("purchase_terms"), "asking again would only end in a conflict"
+
+    # Still open at Stripe: it resumes on the terms the buyer agreed to.
+    with_stripe_spy(retrieve_status: "open", retrieve_url: "https://checkout.stripe.test/still-open") do
+      post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
+      assert_response :ok
+      assert_equal "https://checkout.stripe.test/still-open", response.parsed_body.fetch("url")
+    end
+
+    # Expired at Stripe: the new terms are asked for then, and shown to the buyer.
+    with_stripe_spy(retrieve_status: "expired") do |calls|
+      post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
+      assert_response :unprocessable_entity
+      assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+      assert_equal @csg_self_paced.purchase_terms_version, response.parsed_body.dig("purchase_terms", "version")
+      refute_includes calls, :session_create
+    end
+  end
+
   test "open purchase sold guided resumes without purchase terms after cohort switches to self-paced" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
     headers = auth_headers(@buyer, school_slug: "csg")
