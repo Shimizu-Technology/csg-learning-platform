@@ -190,7 +190,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     identifiers = []
     sessions.define_singleton_method(:create) do |params, _opts|
       identifiers << params.fetch(:integration_identifier)
-      OpenStruct.new(id: "cs_new", url: "https://checkout.stripe.test/new", expires_at: 1.day.from_now.to_i)
+      OpenStruct.new(id: identifiers.one? ? "cs_new" : "cs_retry", url: "https://checkout.stripe.test/new", expires_at: 1.day.from_now.to_i)
     end
     fake_client = OpenStruct.new(v1: OpenStruct.new(prices: prices, checkout: OpenStruct.new(sessions: sessions)))
     original_client = CourseCheckout.method(:client)
@@ -203,7 +203,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     assert_equal "cs_new", purchase.reload.stripe_session_id
     assert_equal "pending", purchase.status
     assert_match(/\Acsglearn[a-z]{8}\z/, purchase.integration_identifier)
-    purchase.update!(status: "failed", checkout_url: nil, checkout_expires_at: nil)
+    CoursePurchaseFulfillment.payment_failed!(OpenStruct.new(id: "cs_new"))
     CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args)
     assert_equal [ purchase.integration_identifier, purchase.integration_identifier ], identifiers
   ensure
@@ -797,10 +797,14 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
   test "failed and confirmed expired attempts renew current price and terms" do
     purchase = purchase_record
     %w[failed expired].each do |status|
-      purchase.update!(status: status, stripe_session_id: "cs_old", checkout_url: nil, checkout_expires_at: nil)
+      if status == "expired"
+        CoursePurchaseFulfillment.expired!(OpenStruct.new(id: purchase.reload.stripe_session_id))
+      else
+        purchase.update!(status: status, stripe_session_id: "cs_old", checkout_url: nil, checkout_expires_at: nil)
+      end
       @cohort.update!(stripe_price_id: "price_new_#{status}", public_price_cents: 19_900, self_paced_access_months: 3, self_paced_support_weeks: 2)
       stamp_verified_offering_price(@cohort)
-      with_checkout_client do |_sessions, requests|
+      with_checkout_client(session_id: "cs_new_#{status}") do |_sessions, requests|
         CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args)
         assert_equal [ 3, 2, 19_900, "price_new_#{status}" ], purchase.reload.attributes.values_at("access_months", "support_weeks", "price_cents", "stripe_price_id")
         assert_equal "price_new_#{status}", requests.sole.first.dig(:line_items, 0, :price)
@@ -1031,7 +1035,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     JSON.parse(response.body)
   end
 
-  def with_checkout_client(price_amount: nil)
+  def with_checkout_client(price_amount: nil, session_id: "cs_new")
     requests = []
     cohort = @cohort
     prices = Object.new
@@ -1040,7 +1044,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     sessions.define_singleton_method(:retrieve) { |_id| OpenStruct.new(status: "expired", payment_status: "unpaid") }
     sessions.define_singleton_method(:create) do |params, opts|
       requests << [ params, opts ]
-      OpenStruct.new(id: "cs_new", url: "https://checkout.stripe.test/new", expires_at: 1.day.from_now.to_i)
+      OpenStruct.new(id: session_id, url: "https://checkout.stripe.test/new", expires_at: 1.day.from_now.to_i)
     end
     original_client = CourseCheckout.method(:client)
     original_enabled = CourseCheckout.method(:enabled?)

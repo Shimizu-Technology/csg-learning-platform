@@ -47,6 +47,7 @@ class CohortContentDefaultsConcurrencyTest < ActiveSupport::TestCase
     assert_equal [ mod.id ], enrollment.module_assignments.pluck(:module_id)
   ensure
     finish_test_threads(worker)
+    CoursePaymentAttempt.where(course_purchase: purchase).delete_all if purchase
     purchase&.destroy!
     enrollment&.reload&.destroy!
     cohort&.destroy!

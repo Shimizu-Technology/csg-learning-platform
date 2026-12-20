@@ -489,6 +489,14 @@ class NotificationDeliveryService
         body: "Review the request in Safety before anything is deleted.",
         path: RecordDestination.to_web_path(RecordDestination.build(kind: "deletion_request", id: record.id))
       }
+    when CoursePaymentEvent
+      purchase = record.course_purchase
+      {
+        actor: nil, notification_type: :course_purchase,
+        title: purchase ? "Review course purchase ##{purchase.id}" : "Review a course payment",
+        body: record.message,
+        path: purchase ? "/admin/offerings/#{purchase.cohort_id}" : "/admin"
+      }
     when CoursePurchase
       return unless record.status == "paid"
 

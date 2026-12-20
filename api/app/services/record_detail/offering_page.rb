@@ -21,12 +21,35 @@ class RecordDetail
       admin? && (school_scoped? ? school_context.cohorts : Cohort).where(id: @id, course_delivery: Cohort::CHECKOUT_DELIVERIES).where.not(cohort_type: :alumni).exists?
     end
 
+    def attempts_for(purchase)
+      granted = purchase.granting_attempt
+      attempts = purchase.payment_attempts.sort_by(&:id).reverse.map do |attempt|
+        {
+          reference: attempt.reference, outcome: attempt.outcome,
+          session_id: attempt.stripe_session_id, intent_id: attempt.stripe_payment_intent_id,
+          grants_access: granted == attempt, terms_version: attempt.purchase_terms_acceptance&.[]("version"),
+          created_at: iso(attempt.created_at), expires_at: iso(attempt.expires_at)
+        }
+      end
+      reference = purchase.checkout_attempt_identifier || purchase.stripe_payment_intent_id
+      if reference && attempts.none? { |row| row[:reference] == reference }
+        attempts.unshift({
+          reference: reference, outcome: purchase.status,
+          session_id: purchase.stripe_session_id, intent_id: purchase.stripe_payment_intent_id,
+          grants_access: purchase.status == "paid" && !purchase.fulfillment_needs_attention?,
+          terms_version: purchase.purchase_terms_acceptance&.[]("version"),
+          created_at: iso(purchase.created_at), expires_at: iso(purchase.checkout_expires_at)
+        })
+      end
+      attempts
+    end
+
     def build
       cohort = Cohort.includes(:curriculum, :support_instructor).find(@id)
-      purchases = CoursePurchase.where(cohort_id: cohort.id)
+      purchases = CoursePurchase.where(cohort_id: cohort.id, school_id: [ nil, cohort.school_id ])
       page = @before ? purchases.where("course_purchases.id < ?", @before) : purchases
       # One past the page shows whether there is a next one.
-      rows = page.includes(:user).order(id: :desc).limit(PURCHASES_PER_PAGE + 1).to_a
+      rows = page.includes(:user, :payment_attempts, :payment_events).order(id: :desc).limit(PURCHASES_PER_PAGE + 1).to_a
       more = rows.size > PURCHASES_PER_PAGE
       rows = rows.first(PURCHASES_PER_PAGE)
       enrollments = Enrollment.where(cohort_id: cohort.id, user_id: rows.map(&:user_id)).pluck(:user_id, :id, :status)
@@ -60,6 +83,8 @@ class RecordDetail
             status: purchase.status,
             checkout_state: purchase.checkout_state,
             over_capacity: purchase.over_capacity?,
+            attempts: attempts_for(purchase),
+            alerts: purchase.payment_events.sort_by(&:id).reverse.map(&:message),
             price_cents: purchase.price_cents,
             access_months: purchase.access_months,
             support_weeks: purchase.support_weeks,

@@ -22,6 +22,8 @@ type Purchase = OfferingDetail['purchases'][number]
 const STATUS: Record<string, { label: string; tone: BadgeTone }> = {
   paid: { label: 'Paid', tone: 'success' },
   pending: { label: 'Checkout started', tone: 'pending' },
+  processing: { label: 'Confirming payment', tone: 'pending' },
+  needs_help: { label: 'Check payment', tone: 'danger' },
   starting: { label: 'Starting checkout', tone: 'pending' },
   setup_failed: { label: 'Checkout didn’t start', tone: 'danger' },
   refunded: { label: 'Refunded', tone: 'neutral' },
@@ -117,7 +119,7 @@ function OfferingPage({ detail }: { detail: OfferingDetail }) {
         {purchases.rows.length ? <ul className="divide-y divide-line">
           {purchases.rows.map((purchase) => {
             const status = STATUS[purchase.checkout_state] || { label: humanize(purchase.checkout_state), tone: 'neutral' as BadgeTone }
-            return <li key={purchase.id} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:gap-3 sm:px-5" data-purchase-row="">
+            return <li key={purchase.id} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 sm:px-5" data-purchase-row="">
               <div className="min-w-0 flex-1">
                 {purchase.enrollment
                   ? <RecordLink record={{ type: 'student', id: purchase.buyer.id, cohortId: cohort.id }} returnLabel={label} variant="plain" touchTarget className="font-semibold">{purchase.buyer.name}</RecordLink>
@@ -130,6 +132,21 @@ function OfferingPage({ detail }: { detail: OfferingDetail }) {
                 <span className="text-sm tabular-nums text-ink">{money(purchase.price_cents)}</span>
                 <span className="text-xs text-ink-muted">{purchase.enrollment ? `Enrolled · ${humanize(purchase.enrollment.status)}` : 'No enrollment'}</span>
                 <time dateTime={purchase.created_at} className="text-xs tabular-nums text-ink-muted">{formatShortDateTime(purchase.created_at)}</time>
+              </div>
+              <div className="min-w-0 basis-full space-y-2 text-sm [overflow-wrap:anywhere]">
+                {purchase.alerts?.map((alert) => <p key={alert} className="font-semibold text-danger-ink">{alert}</p>)}
+                {purchase.checkout_state === 'needs_help' && <p>Check the last checkout in Stripe before asking the buyer to pay again.</p>}
+                {purchase.checkout_state === 'processing' && <p>Wait for confirmation before taking another payment.</p>}
+                {Boolean(purchase.attempts?.length) && <details>
+                  <summary className="min-h-11 cursor-pointer py-3 font-semibold text-primary-ink">Payment attempts ({purchase.attempts?.length}) · Purchase #{purchase.id}</summary>
+                  <ol className="divide-y divide-line rounded-xl bg-surface px-3">
+                    {purchase.attempts?.map((attempt) => <li key={attempt.reference} className="space-y-1 py-3">
+                      <p className="font-semibold">{humanize(attempt.outcome)}{attempt.grants_access && ' · Granted access'}</p>
+                      <p className="text-xs text-ink-secondary">{formatShortDateTime(attempt.created_at)}{attempt.terms_version && ' · Terms ' + attempt.terms_version}</p>
+                      <p className="font-mono text-xs text-ink-secondary">{attempt.intent_id || attempt.session_id || attempt.reference}</p>
+                    </li>)}
+                  </ol>
+                </details>}
               </div>
             </li>
           })}

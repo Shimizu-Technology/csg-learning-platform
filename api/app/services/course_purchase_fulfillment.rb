@@ -1,17 +1,22 @@
 class CoursePurchaseFulfillment
-  def self.revoke!(payment_intent_id:, status:)
+  def self.revoke!(payment_intent_id:, status:, event: nil)
     return if payment_intent_id.blank?
 
-    payment_intent = CourseCheckout.client.v1.payment_intents.retrieve(payment_intent_id)
-    purchase_id = Integer(payment_intent.metadata&.[]("course_purchase_id"), exception: false)
-    purchase = purchase_id ? CoursePurchase.find_by(id: purchase_id) : CoursePurchase.find_by(stripe_payment_intent_id: payment_intent_id)
-    return unless purchase
-    return unless purchase.price_cents == payment_intent.amount
+    intent = CourseCheckout.client.v1.payment_intents.retrieve(payment_intent_id)
+    CoursePaymentMatch.new(intent, intent_id: payment_intent_id, event: event).with_attempt do |purchase, attempt|
+      return if attempt.outcome == "refunded" || attempt.outcome == status
 
-    purchase.with_lock do
-      return if %w[refunded disputed].include?(purchase.status)
+      attempt.update!(outcome: status)
+      if purchase.stripe_payment_intent_id.present?
+        return unless purchase.stripe_payment_intent_id == payment_intent_id
+      else
+        return unless attempt.current?
+      end
 
       was_paid = purchase.status == "paid" && !purchase.fulfillment_needs_attention?
+      if purchase.status.in?(CoursePurchase::OPEN_ATTEMPT_STATUSES)
+        purchase.terms_snapshot = purchase.terms_snapshot.to_h.merge("reversed_before_confirmation" => true)
+      end
       purchase.stripe_payment_intent_id ||= payment_intent_id
       purchase.update!(status: status)
       if was_paid
@@ -27,19 +32,25 @@ class CoursePurchaseFulfillment
     end
   end
 
-  def self.fulfill!(session)
-    return unless session.payment_status == "paid"
+  def self.fulfill!(session, event: nil)
+    CoursePaymentMatch.new(session, event: event).with_attempt do |purchase, attempt|
+      return if attempt.reversed? || attempt.outcome == "paid"
+      if session.payment_status != "paid"
+        attempt.update!(outcome: "processing") if attempt.outcome == "pending"
+        return
+      end
 
-    purchase_id = Integer(session.client_reference_id, exception: false)
-    return unless purchase_id
+      attempt.update!(outcome: "paid")
+      if purchase.status.in?(%w[paid refunded disputed]) && !purchase.terms_snapshot&.[]("reversed_before_confirmation")
+        return if purchase.stripe_payment_intent_id == session.payment_intent
 
-    purchase = CoursePurchase.find_by(id: purchase_id, stripe_session_id: session.id)
-    return unless purchase
-
-    purchase.with_lock do
-      return unless purchase.stripe_session_id == session.id
-      return if %w[paid refunded disputed].include?(purchase.status)
-
+        return CoursePaymentEvent.report!(purchase, "duplicate-#{attempt.reference}",
+          "Extra payment #{session.payment_intent}. Check its refund status in Stripe and refund only this payment if still outstanding.")
+      end
+      unless attempt.current?
+        CourseCheckout.close_other_sessions!(purchase)
+        attempt.apply_terms!
+      end
       cohort = purchase.cohort
       # Membership writers lock the school before the user. Hold the FK's
       # lock in that order when a paid sale may have to restore membership.
@@ -168,10 +179,11 @@ class CoursePurchaseFulfillment
   end
   private_class_method :flag_for_attention!
 
-  def self.payment_failed!(session)
-    purchase = CoursePurchase.find_by(stripe_session_id: session.id)
-    purchase&.with_lock do
-      purchase.update!(status: "failed", checkout_url: nil, checkout_expires_at: nil) if purchase.status == "pending" && purchase.stripe_session_id == session.id
-    end
+  def self.payment_failed!(session, event: nil)
+    CoursePaymentMatch.new(session, event: event).with_attempt { |_purchase, attempt| attempt.finish!("failed") }
+  end
+
+  def self.expired!(session, event: nil)
+    CoursePaymentMatch.new(session, event: event).with_attempt { |_purchase, attempt| attempt.finish!("expired") }
   end
 end

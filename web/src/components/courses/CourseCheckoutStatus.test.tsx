@@ -363,3 +363,15 @@ it.each(['pending', 'failed'])('says a canceled checkout can’t continue after 
   expect(container.textContent).toContain('Not open yet')
   expect(container.textContent).toContain('If you already paid')
 })
+
+it.each(['processing', 'needs_help'])('offers a status check and support without a second checkout for %s', async (status) => {
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response(status).data, can_continue: true } })
+  await render()
+  expect(container.textContent).toContain(status === 'processing' ? 'Your payment is being confirmed' : 'We’re checking your last payment')
+  expect(container.textContent).toContain('Contact support')
+  expect(container.textContent).not.toContain('Continue checkout')
+  state.getCourseCheckoutStatus.mockResolvedValue(response('fulfilled'))
+  await act(async () => container.querySelector('button')!.click())
+  expect(container.textContent).toContain('Open Python')
+  expect(state.startCourseCheckout).not.toHaveBeenCalled()
+})

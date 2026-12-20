@@ -13,8 +13,11 @@ module Api
         available = if CourseCheckout.enabled?
           cohort_scope.where(checkout_test_student_id: current_user.id, public_checkout_enabled: true).select(&:purchase_ready?).map(&:id)
         end
-        purchases = owned_purchases.where(status: %w[pending expired]).includes(:cohort).map do |purchase|
+        purchases = owned_purchases.where(status: %w[pending expired]).or(owned_purchases.where("terms_snapshot ? 'payment_review'"))
+          .includes(:cohort, :payment_attempts).map do |purchase|
           item = { id: purchase.id, cohort_id: purchase.cohort_id }
+          state = purchase.checkout_state
+          item[:payment_state] = state if state.in?(%w[processing needs_help])
           item[:checkout_closed] = true unless purchase.cohort.checkout_open_to?(current_user)
           item
         end
@@ -25,11 +28,12 @@ module Api
 
       # Local records only: never query Stripe from the confirmation loop.
       def status
-        purchases = owned_purchases.includes(:cohort)
+        purchases = owned_purchases.includes(:cohort, :payment_attempts)
         purchase = if params[:id].match?(/\A[1-9]\d*\z/)
           purchases.find_by(id: params[:id])
         else
-          purchases.find_by(stripe_session_id: params[:id])
+          purchases.find_by(stripe_session_id: params[:id]) ||
+            purchases.joins(:payment_attempts).find_by(course_payment_attempts: { stripe_session_id: params[:id] })
         end
         return render json: { error: "Purchase not found" }, status: :not_found unless purchase
 
@@ -40,19 +44,21 @@ module Api
         when "paid" then enrollment ? "fulfilled" : "failed"
         when "refunded" then "refunded"
         when "failed", "expired", "disputed", "needs_attention" then "failed"
-        when "setup_failed", "starting" then purchase.checkout_state
+        when "setup_failed", "starting", "processing", "needs_help" then purchase.checkout_state
         else "pending"
         end
         default_name = purchase.cohort.guided? ? "Small-class course" : "Self-paced course"
         open = purchase.cohort.checkout_open_to?(current_user)
-        can_resume = open && purchase.checkout_resumable?
-        can_continue = open && (purchase.status == "expired" || (purchase.status == "pending" && purchase.stripe_session_id.present?))
+        retryable = open && !state.in?(%w[processing needs_help])
+        can_resume = retryable && purchase.checkout_resumable?
+        delayed_failure = purchase.status == "failed" && purchase.payment_attempts.any? && purchase.stripe_session_id.present?
+        can_continue = retryable && (delayed_failure || purchase.status == "expired" || (purchase.status == "pending" && purchase.stripe_session_id.present?))
         # Past its expiry, a checkout for a course that no longer needs terms can
         # continue without them. Stripe is still checked first, and asks for them
         # if the old session turns out to be open. Accepted checkouts never ask
         # here: only Stripe knows whether they need a fresh acceptance.
         lapsed = purchase.status == "pending" && purchase.stripe_session_id.present? && purchase.checkout_expires_at&.past?
-        needs_terms = if purchase.status == "expired"
+        needs_terms = if purchase.status.in?(%w[expired failed])
           purchase.cohort.purchase_terms_required? && can_continue
         else
           purchase.purchase_terms_required? && (can_continue || can_resume) && !purchase.purchase_terms_accepted? &&

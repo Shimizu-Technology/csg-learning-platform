@@ -174,3 +174,18 @@ it('a failed load keeps Back from return_to and retries', async () => {
   await act(async () => { await Promise.resolve() })
   expect(container.querySelector('h1')?.textContent).toBe('Alex Rivera reported a message from Sam Peer')
 })
+
+it('distinguishes the payment that granted access from a duplicate', async () => {
+  const row = purchase(3, true)
+  const attempts = ['original', 'duplicate'].map((reference) => ({
+    reference, created_at: row.created_at, outcome: 'paid', grants_access: reference === 'original', intent_id: 'pi_' + reference,
+  }))
+  mocks.getRecordDetail.mockResolvedValue({ data: { detail: { ...offering, purchases: [{ ...row, attempts, alerts: ['Review the duplicate payment'] }] } } })
+  await render('/admin/offerings/8')
+  expect(container.textContent).toContain('Review the duplicate payment')
+  expect(container.textContent).toContain('Payment attempts (2)')
+  const items = container.querySelectorAll('details li')
+  expect(items[0].textContent).toContain('Granted access')
+  expect(items[1].textContent).toContain('pi_duplicate')
+  expect(items[1].textContent).not.toContain('Granted access')
+})

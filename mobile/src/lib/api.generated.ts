@@ -19879,7 +19879,7 @@ export interface components {
                 /** @enum {unknown} */
                 status: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired";
                 /** @enum {unknown} */
-                checkout_state: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired" | "starting" | "setup_failed" | "needs_attention";
+                checkout_state: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired" | "starting" | "setup_failed" | "needs_attention" | "processing" | "needs_help";
                 price_cents: number | null;
                 access_months: number | null;
                 support_weeks: number | null;
@@ -19897,6 +19897,17 @@ export interface components {
                     status: string;
                 } | null;
                 over_capacity: boolean;
+                attempts?: {
+                    reference: string;
+                    outcome: string;
+                    session_id: string | null;
+                    intent_id: string | null;
+                    terms_version: string | null;
+                    created_at: string;
+                    expires_at: string | null;
+                    grants_access: boolean;
+                }[];
+                alerts?: string[];
             }[];
             unlisted: boolean;
             seat_limit: number | null;
@@ -21631,7 +21642,7 @@ export interface components {
         };
         CourseCheckoutStatusResponse: {
             /** @enum {string} */
-            status: "pending" | "starting" | "setup_failed" | "fulfilled" | "failed" | "refunded";
+            status: "pending" | "starting" | "setup_failed" | "fulfilled" | "failed" | "refunded" | "processing" | "needs_help";
             can_resume: boolean;
             can_continue: boolean;
             purchase_id: number;
@@ -22820,6 +22831,8 @@ export interface components {
             purchases: {
                 id: number;
                 cohort_id: number;
+                /** @enum {string} */
+                payment_state?: "processing" | "needs_help";
                 checkout_closed?: boolean;
             }[];
             available_cohort_ids?: number[];

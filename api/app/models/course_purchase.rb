@@ -2,6 +2,8 @@ class CoursePurchase < ApplicationRecord
   PENDING_SEAT_HOLD_WINDOW = 24.hours
   OPEN_ATTEMPT_STATUSES = %w[pending failed expired].freeze
 
+  has_many :payment_attempts, class_name: "CoursePaymentAttempt", inverse_of: :course_purchase
+  has_many :payment_events, class_name: "CoursePaymentEvent"
   belongs_to :user
   belongs_to :cohort
   belongs_to :school, optional: true
@@ -139,7 +141,10 @@ class CoursePurchase < ApplicationRecord
   # Retrying within 23 hours leaves margin before Stripe can prune its key.
   def checkout_resumable?
     status == "pending" && stripe_session_id.blank? && checkout_attempt.present? &&
+      checkout_attempt["key"].present? && checkout_attempt["params"].present? &&
       Time.iso8601(checkout_attempt.fetch("requested_at")) > 23.hours.ago
+  rescue ArgumentError, KeyError, TypeError
+    false
   end
 
   scope :needs_fulfillment_attention, -> { where(status: "paid").where("terms_snapshot ? 'fulfillment_attention'") }
@@ -154,9 +159,19 @@ class CoursePurchase < ApplicationRecord
     User.where(id: PlatformOwner.user&.id)
   end
 
+  def granting_attempt
+    return unless stripe_payment_intent_id && status == "paid" && !fulfillment_needs_attention?
+
+    payment_attempts.detect { |attempt| attempt.stripe_payment_intent_id == stripe_payment_intent_id }
+  end
+
   def resolved_for_test_release?
+    return false unless payment_attempts.all?(&:resolved?)
+    return false if payment_review?
     return true if status == "refunded"
     return false if stripe_payment_intent_id.present? || checkout_url.present?
+
+    return true if payment_attempts.any? { |attempt| attempt.current? && attempt.outcome == status }
 
     case status
     when "expired" then stripe_session_id.present?
@@ -165,7 +180,16 @@ class CoursePurchase < ApplicationRecord
     end
   end
 
+  def payment_review?
+    terms_snapshot&.key?("payment_review") == true
+  end
+
   def checkout_state
+    return "needs_help" if status == "pending" && stripe_session_id.nil? && checkout_attempt.present? && !checkout_resumable?
+    return "needs_help" if payment_review? && status != "paid"
+    if status == "pending" && payment_attempts.any? { |attempt| attempt.outcome == "processing" }
+      return "processing"
+    end
     return "needs_attention" if SchoolContext.enabled? && fulfillment_needs_attention?
 
     return "setup_failed" if status == "failed" && stripe_session_id.blank?

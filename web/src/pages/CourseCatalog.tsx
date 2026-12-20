@@ -162,6 +162,12 @@ export function CourseCatalog() {
   const runCheckout = async (cohortId: number, acceptance?: PurchaseTermsAcceptanceInput, startedFrom = resumePage) => {
     const leftPage = () => currentPage.current !== startedFrom
     if (leftPage()) return
+    const checkPending = async () => {
+      const latest = await api.getPendingCoursePurchases().catch(() => null)
+      if (leftPage()) return
+      const purchase = latest?.data?.purchases.find((row) => row.cohort_id === cohortId)
+      if (purchase) navigate(`${location.pathname}?checkout=return&purchase_id=${purchase.id}&offering_id=${cohortId}`)
+    }
     setCheckingOut(cohortId)
     setError(null)
     setTermsError(null)
@@ -211,6 +217,13 @@ export function CourseCatalog() {
       if (isTermsStep) setTermsError(outcome.message)
       else setError(outcome.message)
       if (outcome.status === 409) setReloadKey((key) => key + 1)
+      else if (!outcome.status || outcome.status >= 500 || outcome.status === 422) await checkPending()
+    } catch {
+      if (leftPage()) return
+      const message = 'We lost the connection. Check your enrollment before paying again.'
+      if (isTermsStep) setTermsError(message)
+      else setError(message)
+      await checkPending()
     } finally {
       setCheckingOut(null)
     }
@@ -501,6 +514,12 @@ export function CourseCatalog() {
                 {user?.is_staff ? <p className="text-sm text-ink-secondary">Staff preview — students see the enrollment button here.</p>
                   : enrolled ? <LinkButton to={`/dashboard?cohort_id=${offering.id}`} size="lg" shape="brand">Open course <ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
                   : returning ? null
+                  : pendingPurchase?.payment_state ? (
+                    <div className="space-y-3">
+                      <p role="status" className="font-semibold">{pendingPurchase.payment_state === 'processing' ? 'Your payment is being confirmed' : 'We’re checking your last payment'}</p>
+                      <LinkButton to={`${returnCoursePath}?checkout=return&purchase_id=${pendingPurchase.id}&offering_id=${offering.id}`} variant="secondary">Check status and get help</LinkButton>
+                    </div>
+                  )
                   : notOpen ? (
                     <div className="flex flex-wrap items-center gap-x-4">
                       <span className="inline-flex min-h-12 items-center text-sm font-bold text-ink-muted">{isGuided ? 'Enrollment is not open yet' : 'Not open yet'}</span>

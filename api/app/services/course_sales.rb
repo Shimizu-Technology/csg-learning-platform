@@ -90,7 +90,7 @@ class CourseSales
 
   def unresolved_reason
     return unless @cohort.checkout_test_student_id
-    return if @cohort.course_purchases.where(user_id: @cohort.checkout_test_student_id).all?(&:resolved_for_test_release?)
+    return if @cohort.course_purchases.includes(:payment_attempts).where(user_id: @cohort.checkout_test_student_id).all?(&:resolved_for_test_release?)
 
     "Check Purchases. Wait for each checkout to expire unpaid or fail, or fully refund the payment before changing the test student or opening sales."
   end

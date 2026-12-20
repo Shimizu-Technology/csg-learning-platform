@@ -94,7 +94,12 @@ class CourseCheckout
       raise Unavailable, "This course is already in your library" if user.enrollments.with_read_access.exists?(cohort: cohort)
       raise Unavailable, "This purchase needs staff review" if CoursePurchase.where(user: user, cohort: cohort, status: "disputed").exists?
 
-      open_purchase = CoursePurchase.where(user: user, cohort: cohort, status: CoursePurchase::OPEN_ATTEMPT_STATUSES).order(id: :desc).first
+      purchases = user.course_purchases.where(cohort: cohort, school_id: [ nil, cohort.school_id ])
+      if purchases.where("terms_snapshot ? 'payment_review'").exists? ||
+          purchases.where(status: %w[paid refunded]).joins(:payment_attempts).where(course_payment_attempts: { outcome: %w[pending processing] }).exists?
+        raise Unavailable, "Your last checkout is still being checked. Contact support before paying again."
+      end
+      open_purchase = purchases.where(status: CoursePurchase::OPEN_ATTEMPT_STATUSES).order(id: :desc).first
       # Previously opened sessions and immutable requests can still resume on their agreed terms.
       if open_purchase
         open_purchase
@@ -118,11 +123,26 @@ class CourseCheckout
     attempt = purchase.with_lock do
       raise Unavailable, "This course is already purchased" if purchase.status == "paid"
       raise Unavailable, "This purchase needs staff review" if %w[refunded disputed].include?(purchase.status)
+      raise Unavailable, "Contact support before paying again." if purchase.payment_review?
+      previous = CoursePaymentAttempt.capture!(purchase) if purchase.checkout_attempt.present? || purchase.stripe_session_id.present?
+      raise Unavailable, "Your payment is being confirmed" if previous&.outcome.in?(%w[processing paid])
+      if purchase.status != "pending" && (purchase.stripe_payment_intent_id.present? || (previous && !previous.resolved?))
+        raise Unavailable, "Your last checkout is still being checked. Contact support before paying again."
+      end
       if purchase.status == "pending" && purchase.stripe_session_id.present?
         # Ask Stripe first. Only a session that is still open keeps the
         # requirements it was sold under; an expired one starts over below.
         session = client.v1.checkout.sessions.retrieve(purchase.stripe_session_id)
-        raise Unavailable, "Your payment is being confirmed" if session.payment_status == "paid"
+        if session.payment_status == "paid" || session.status == "complete"
+          previous.update!(outcome: "processing")
+          setup_error = Unavailable.new("Your payment is being confirmed")
+          next
+        end
+        if previous.expire_required? && session.status == "open"
+          expire_session!(previous)
+          setup_error = Unavailable.new("Checkout closed. Check your order before trying again.")
+          next
+        end
         if session.status == "open" && session.url.present?
           cohort.with_lock { check_sales!(cohort, user) }
           if purchase.purchase_terms_required? && !purchase.purchase_terms_accepted?
@@ -130,9 +150,11 @@ class CourseCheckout
           else
             verify_open_attempt_terms_match!(purchase: purchase, terms_version: purchase_terms_version)
           end
+          CoursePaymentAttempt.capture!(purchase)
           return session.url
         end
-        raise Unavailable, "Checkout needs a status check; contact support" unless session.status == "expired"
+        raise Unavailable, "Checkout needs a status check; contact support" unless session.status == "expired" && session.payment_status == "unpaid"
+        previous.finish!("expired")
       end
       if purchase.status == "pending" && purchase.stripe_session_id.blank?
         cohort.with_lock { check_sales!(cohort, user) }
@@ -144,14 +166,11 @@ class CourseCheckout
         else
           verify_open_attempt_terms_match!(purchase: purchase, terms_version: purchase_terms_version)
         end
-        purchase.checkout_attempt
+        CoursePaymentAttempt.capture!(purchase)
       else
         begin
           prepare_attempt!(purchase, user, cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
         rescue CohortFull, PriceChanged, PurchaseTermsRequired => error
-          if purchase.status == "pending" && purchase.stripe_session_id.present?
-            purchase.update!(status: "expired", checkout_url: nil, checkout_expires_at: nil)
-          end
           setup_error = error
           nil
         rescue SetupFailure => error
@@ -166,57 +185,97 @@ class CourseCheckout
 
     raise setup_error if setup_error
 
-    session_id = nil
-    url = purchase.with_lock do
-      # Read again without locking the course: the Stripe request below can be
-      # slow, and the course row must stay free for enrollments and staff edits.
-      check_sales!(cohort.reload, user)
-      # Another caller/webhook may have resolved this attempt while we waited.
-      raise Unavailable, "This purchase needs a status check" unless purchase.status == "pending" && purchase.checkout_attempt == attempt
-      next purchase.checkout_url if purchase.stripe_session_id.present? && purchase.checkout_url.present?
-      raise Unavailable, "Checkout needs a status check; contact support" unless purchase.checkout_resumable?
-
-      # Every creation error remains uncertain. Replay only the saved request
-      # and key; never replace it merely because Stripe's response was lost.
-      session = client.v1.checkout.sessions.create(attempt.fetch("params").deep_symbolize_keys,
-        { idempotency_key: attempt.fetch("key") })
-      purchase.update!(stripe_session_id: session.id, checkout_url: session.url, checkout_expires_at: Time.at(session.expires_at))
-      session_id = session.id
-      session.url
-    end
-
-    # Staff may have closed sales while Stripe was answering. The session is
-    # saved by now, so its expiry or a payment still finds this purchase.
-    unless cohort.reload.checkout_open_to?(user)
-      expire_session!(purchase, session_id) if session_id
-      raise Unavailable, "Not open yet"
-    end
-    url
+    deliver!(attempt, user, cohort)
   end
 
-  # Frees the seat right away once Stripe confirms. If Stripe can't be reached,
-  # the attempt stays open on its agreed terms until it expires or is paid.
-  def self.expire_session!(purchase, session_id)
-    return unless client.v1.checkout.sessions.expire(session_id).status == "expired"
+  def self.deliver!(attempt, user, cohort)
+    purchase = attempt.course_purchase
+    allowed = purchase.with_lock do
+      attempt.reload
+      unless cohort.reload.checkout_open_to?(user)
+        attempt.finish!("failed") if attempt.sends.zero?
+        next false
+      end
+      unless purchase.status == "pending" && attempt.current? && attempt.outcome == "pending" && !purchase.payment_review?
+        raise Unavailable, "Your payment is being confirmed"
+      end
+      return purchase.checkout_url if purchase.checkout_url.present? && !attempt.expire_required?
+      raise Unavailable, "Checkout needs a status check. Contact support." unless purchase.checkout_resumable?
 
-    purchase.with_lock do
-      if purchase.status == "pending" && purchase.stripe_session_id == session_id
-        purchase.update!(status: "expired", checkout_url: nil, checkout_expires_at: nil)
+      # Count even a send interrupted before its answer reached us.
+      attempt.update!(sends: attempt.sends + 1)
+    end
+    raise Unavailable, "Not open yet" unless allowed
+
+    session = create_session!(attempt)
+    closed = purchase.with_lock do
+      attempt.reload
+      unless attempt.stripe_session_id.nil? || attempt.stripe_session_id == session.id
+        raise Unavailable, "Contact support before paying again."
+      end
+      attempt.update!(stripe_session_id: session.id, expires_at: Time.at(session.expires_at))
+      closed = !cohort.reload.checkout_open_to?(user) || attempt.expire_required?
+      if attempt.outcome == "pending"
+        closed ||= !attempt.current? || purchase.status != "pending" || purchase.payment_review?
+        attempt.update!(expire_required: true) if closed
+        if attempt.current? && purchase.status == "pending"
+          purchase.update!(stripe_session_id: session.id, checkout_url: closed ? nil : session.url, checkout_expires_at: attempt.expires_at)
+        end
+      end
+      closed
+    end
+    if !closed && !cohort.reload.checkout_open_to?(user)
+      closed = true
+      purchase.with_lock do
+        attempt.update!(expire_required: true) if attempt.reload.outcome == "pending"
       end
     end
+    if closed
+      expire_session!(attempt) if attempt.expire_required?
+      raise Unavailable, "Not open yet"
+    end
+    raise Unavailable, "Your payment is being confirmed" unless attempt.outcome == "pending" && session.url.present?
+
+    session.url
+  end
+  private_class_method :deliver!
+
+  def self.create_session!(attempt)
+    client.v1.checkout.sessions.create(attempt.request.fetch("params").deep_symbolize_keys,
+      { idempotency_key: attempt.request.fetch("key") })
+  rescue Stripe::StripeError => error
+    attempt.course_purchase.with_lock do
+      attempt.reload
+      refused = error.is_a?(Stripe::InvalidRequestError) && error.http_status == 400 && error.code != "idempotency_key_in_use"
+      if refused && attempt.sends == 1 && attempt.stripe_session_id.nil? && attempt.outcome == "pending"
+        attempt.finish!("failed")
+      elsif attempt.outcome == "pending" && !attempt.course_purchase.cohort.checkout_open_to?(attempt.course_purchase.user)
+        attempt.update!(expire_required: true)
+      end
+    end
+    raise
+  end
+  private_class_method :create_session!
+
+  def self.expire_session!(attempt)
+    return unless client.v1.checkout.sessions.expire(attempt.stripe_session_id).status == "expired"
+
+    attempt.course_purchase.with_lock { attempt.reload.finish!("expired") }
   rescue Stripe::StripeError => error
     Rails.logger.warn("Could not expire checkout session after sales closed: #{error.class}")
+  end
+  def self.close_other_sessions!(purchase)
+    purchase.payment_attempts.where(outcome: "pending").find_each do |other|
+      other.update!(expire_required: true)
+      if other.stripe_session_id
+        ActiveRecord.after_all_transactions_commit { expire_session!(other) }
+      end
+    end
   end
   private_class_method :expire_session!
 
   def self.prepare_attempt!(purchase, user, cohort, terms_version:, confirmed_adult:)
     verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
-
-    if purchase.stripe_session_id.present? && purchase.status != "failed"
-      old_session = client.v1.checkout.sessions.retrieve(purchase.stripe_session_id)
-      raise Unavailable, "Your payment is being confirmed" if old_session.payment_status == "paid"
-      raise Unavailable, "Your checkout is still open; try again shortly" unless old_session.status == "expired"
-    end
 
     raise CohortFull, "This cohort is full" if cohort.full_for_checkout?(user: user)
     raise Unavailable, "Course checkout is not available" unless cohort.offering_price_verification
@@ -244,22 +303,26 @@ class CourseCheckout
       raise CohortFull, "This cohort is full" if cohort.full_for_checkout?(user: user)
 
       course_path = cohort.public_slug.present? ? "/courses/#{cohort.public_slug}" : "/courses"
+      attempt_key = "csg-course-#{purchase.id}-#{SecureRandom.uuid}"
+      metadata = { course_attempt: attempt_key, course_buyer: user.id.to_s, course_offer: cohort.id.to_s,
+        course_school: cohort.school_id.to_s, course_price: captured_price_id }
       params = {
+        expires_at: 24.hours.from_now.to_i,
         mode: "payment",
         line_items: [ { price: captured_price_id, quantity: 1 } ],
         customer_email: user.email,
         client_reference_id: purchase.id.to_s,
-        metadata: { purchase_id: purchase.id.to_s },
-        payment_intent_data: { metadata: { course_purchase_id: purchase.id.to_s } },
+        metadata: metadata.merge(purchase_id: purchase.id.to_s),
+        payment_intent_data: { metadata: metadata.merge(course_purchase_id: purchase.id.to_s) },
         success_url: "#{ENV.fetch('FRONTEND_URL').chomp('/')}#{course_path}?checkout=return&purchase_id=#{purchase.id}&offering_id=#{cohort.id}",
         cancel_url: "#{ENV.fetch('FRONTEND_URL').chomp('/')}#{course_path}?checkout=canceled&offering_id=#{cohort.id}",
         integration_identifier: identifier
       }
 
       snapshot = CoursePurchase.terms_snapshot_for(cohort)
-      attempt_key = "csg-course-#{purchase.id}-#{SecureRandom.uuid}"
       acceptance = cohort.purchase_terms_required? ? PurchaseTermsAcceptance.build(cohort: cohort, attempt_id: attempt_key) : nil
       purchase.update!(
+        school_id: cohort.school_id,
         status: "pending", stripe_session_id: nil, checkout_url: nil, checkout_expires_at: nil,
         stripe_price_id: captured_price_id, price_cents: captured_price_cents,
         access_months: snapshot["access_months"], support_weeks: snapshot["support_weeks"],
@@ -268,7 +331,7 @@ class CourseCheckout
         checkout_attempt: { "key" => attempt_key, "requested_at" => Time.current.iso8601, "params" => params }
       )
     end
-    purchase.checkout_attempt
+    CoursePaymentAttempt.capture!(purchase, fresh: true)
   end
   private_class_method :prepare_attempt!
 

@@ -55,7 +55,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
       [
         CohortEmailAttentionItem, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
         CohortEmailDispatchControl, CohortEmailConfiguration, CohortEmailRoleAssignment, CohortEmailTriggerEvent,
-        CohortEmailTemplateVersion, PendingSchoolMailAcceptance, SchoolMailDelivery, CoursePurchase,
+        CohortEmailTemplateVersion, PendingSchoolMailAcceptance, SchoolMailDelivery, CoursePaymentAttempt, CoursePurchase,
         ModuleAssignment, LessonAssignment, Enrollment, SchoolMembership, SchoolAuditEvent,
         SchoolCommunityPolicy, SchoolSetting
       ].each do |model|

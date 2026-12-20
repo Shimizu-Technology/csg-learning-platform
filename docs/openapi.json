@@ -40469,7 +40469,9 @@
                     "expired",
                     "starting",
                     "setup_failed",
-                    "needs_attention"
+                    "needs_attention",
+                    "processing",
+                    "needs_help"
                   ]
                 },
                 "price_cents": {
@@ -40543,6 +40545,67 @@
                 },
                 "over_capacity": {
                   "type": "boolean"
+                },
+                "attempts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "reference": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "type": "string"
+                      },
+                      "session_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "intent_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "terms_version": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "created_at": {
+                        "type": "string"
+                      },
+                      "expires_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "grants_access": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "reference",
+                      "outcome",
+                      "session_id",
+                      "intent_id",
+                      "terms_version",
+                      "created_at",
+                      "expires_at",
+                      "grants_access"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "alerts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -47870,7 +47933,9 @@
               "setup_failed",
               "fulfilled",
               "failed",
-              "refunded"
+              "refunded",
+              "processing",
+              "needs_help"
             ]
           },
           "can_resume": {
@@ -52813,6 +52878,13 @@
                 },
                 "cohort_id": {
                   "type": "integer"
+                },
+                "payment_state": {
+                  "type": "string",
+                  "enum": [
+                    "processing",
+                    "needs_help"
+                  ]
                 },
                 "checkout_closed": {
                   "type": "boolean"

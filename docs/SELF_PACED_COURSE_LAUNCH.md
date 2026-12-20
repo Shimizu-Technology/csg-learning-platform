@@ -20,6 +20,10 @@ Use a separate Stripe sandbox for development and CI. Configure a restricted API
 
 Before setting `COURSE_CHECKOUT_ENABLED=true` in production, approve the adult-only learner eligibility flow, purchase terms, refund policy, support days, tax treatment and required registrations, geographic sales scope, price, and access period. The proposed youth offer needs guardian consent and safeguarding work first. No automatic Stripe Tax setting is enabled here. Do not activate checkout by setting environment flags alone.
 
+Each attempt keeps its own request, accepted terms, session and payment outcome. Purchases still show the current checkout or the payment that granted access. In Purchases, expand Payment attempts to identify that payment before refunding a duplicate. Check an unmatched event against Stripe and the purchase before advising the buyer to try again.
+
+Keep the attempt tables on an application rollback. Pause new sales and keep the attempt-aware webhook serving until all attempts are settled. If the webhook must roll back too, defer delivery during the handoff and replay affected events through the attempt-aware handler before reopening. Older handlers cannot reconcile a missing session or distinguish duplicate refunds.
+
 ## Required rehearsal
 
 The Netlify deploy preview is a frontend preview, **not** a complete staging environment. During September 27 browser QA, its `/courses` request could not reach the new route because the API still ran production code and did not allow the preview origin. The preview also used a production Clerk key that rejected the Netlify hostname. The page now shows a retryable unavailable state rather than treating that failure as an empty catalog. Do not use the public preview to claim authenticated catalog or checkout QA. Set up an approved staging hostname with a matching Rails branch/database, its own allowed CORS origin, and a Clerk environment authorized for that hostname; use Stripe sandbox credentials there. Keep production auth and CORS limited to their intended domains.
