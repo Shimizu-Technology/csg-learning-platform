@@ -34,41 +34,41 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     [ "Anne-Marie joined", { first_name: "Anne-Marie", last_name: "Dela Cruz" }, "Annemarie got stuck on line 3", :name, "Annemarie" ],
     [ "Dela Cruz joined", { first_name: "Anne-Marie", last_name: "Dela Cruz" }, "Delacruz tried adding a counter", :name, "Delacruz" ],
     [ "D'Angelo joined", { first_name: "Marco", last_name: "D'Angelo" }, "Dangelo asked for a hint", :name, "Dangelo" ],
-    [ "Lance plural", { first_name: "Lance", last_name: "Perez" }, "Lances loop never updates total", :name, "Lances" ],
-    [ "Lance possessive", { first_name: "Lance", last_name: "Perez" }, "Lance's code prints zero", :name, "Lance's" ],
-    [ "Lance digit boundary", { first_name: "Lance", last_name: "Perez" }, "lance2 = 5", :name, "lance" ],
-    [ "Lance quoted digits", { first_name: "Lance", last_name: "Perez" }, '"lance01"', :name, "lance" ],
-    [ "Lance camelCase", { first_name: "Lance", last_name: "Perez" }, "lanceTotal stays zero", :name, "lanceTotal" ],
-    [ "Lance filename prefix", { first_name: "Lance", last_name: "Perez" }, "lancehw.py crashes on line 4", :name, "lancehw" ],
-    [ "Lance zero-width space", { first_name: "Lance", last_name: "Perez" }, "La\u200Bnce is stuck on this", :name, "Lance" ],
-    [ "Lance soft hyphen", { first_name: "Lance", last_name: "Perez" }, "La\u00ADnce is stuck on this", :name, "Lance" ],
-    [ "Lance full-width", { first_name: "Lance", last_name: "Perez" }, "\uFF2C\uFF41\uFF4E\uFF43\uFF45 is stuck on this", :name, "Lance" ],
-    [ "Email local with no name", { first_name: nil, last_name: nil, email: "lperez2009@gmail.com" }, "Look at lperez2009 in the output", :email, "lperez2009" ],
+    [ "Kelvan plural", { first_name: "Kelvan", last_name: "Perez" }, "Kelvans loop never updates total", :name, "Kelvans" ],
+    [ "Kelvan possessive", { first_name: "Kelvan", last_name: "Perez" }, "Kelvan's code prints zero", :name, "Kelvan's" ],
+    [ "Kelvan digit boundary", { first_name: "Kelvan", last_name: "Perez" }, "kelvan2 = 5", :name, "kelvan" ],
+    [ "Kelvan quoted digits", { first_name: "Kelvan", last_name: "Perez" }, '"kelvan01"', :name, "kelvan" ],
+    [ "Kelvan camelCase", { first_name: "Kelvan", last_name: "Perez" }, "kelvanTotal stays zero", :name, "kelvanTotal" ],
+    [ "Kelvan filename prefix", { first_name: "Kelvan", last_name: "Perez" }, "kelvanhw.py crashes on line 4", :name, "kelvanhw" ],
+    [ "Kelvan zero-width space", { first_name: "Kelvan", last_name: "Perez" }, "Ke\u200Blvan is stuck on this", :name, "Kelvan" ],
+    [ "Kelvan soft hyphen", { first_name: "Kelvan", last_name: "Perez" }, "Ke\u00ADlvan is stuck on this", :name, "Kelvan" ],
+    [ "Kelvan full-width", { first_name: "Kelvan", last_name: "Perez" }, "\uFF2B\uFF45\uFF4C\uFF56\uFF41\uFF4E is stuck on this", :name, "Kelvan" ],
+    [ "Email local with no name", { first_name: nil, last_name: nil, email: "kperez2009@example.test" }, "Look at kperez2009 in the output", :email, "kperez2009" ],
 
     # Round 2 regressions: apostrophe-gluing, f/b-strings, contractions, literal escapes, prefix tokens
-    [ "f-string single quote", { first_name: "Lance", last_name: "Perez" }, "print(f'Lance has {total}')", :name, "Lance" ],
-    [ "f-string lowercase", { first_name: "Lance", last_name: "Perez" }, "print(f'lance has {total}')", :name, "lance" ],
-    [ "contraction 'll", { first_name: "Lance", last_name: "Perez" }, "Lance'll ask", :name, "Lance" ],
-    [ "contraction 'd", { first_name: "Lance", last_name: "Perez" }, "Lance'd ask", :name, "Lance" ],
-    [ "missing space after closing quote", { first_name: "Lance", last_name: "Perez" }, "'Lance'is here", :name, "Lance" ],
-    [ "byte string prefix", { first_name: "Lance", last_name: "Perez" }, "b'Lance'", :name, "Lance" ],
-    [ "f-string email local part", { first_name: nil, last_name: nil, email: "lperez2009@gmail.com" }, "f'lperez2009'", :email, "lperez2009" ],
-    [ "f-string cohort name", { first_name: "Lance", last_name: "Perez" }, "f'Cohort 7Q starts'", :cohort, "Cohort 7Q" ],
-    [ "literal \\n escape before name", { first_name: "Lance", last_name: "Perez" }, 'print("\\nlance")', :name, "lance" ],
-    [ "literal \\t escape before name", { first_name: "Lance", last_name: "Perez" }, 'print("\\tlance")', :name, "lance" ],
-    [ "literal \\r escape before name", { first_name: "Lance", last_name: "Perez" }, 'print("\\rlance")', :name, "lance" ],
-    [ "prefix lancescore in prose", { first_name: "Lance", last_name: "Perez" }, "My lancescore variable is wrong", :name, "lancescore" ],
-    [ "prefix lancelist in prose", { first_name: "Lance", last_name: "Perez" }, "Why does lancelist stay empty?", :name, "lancelist" ],
-    [ "prefix lancetotal in prose", { first_name: "Lance", last_name: "Perez" }, "The lancetotal never changes", :name, "lancetotal" ],
-    [ "prefix lancehw in prose", { first_name: "Lance", last_name: "Perez" }, "In lancehw the loop stops early", :name, "lancehw" ],
+    [ "f-string single quote", { first_name: "Kelvan", last_name: "Perez" }, "print(f'Kelvan has {total}')", :name, "Kelvan" ],
+    [ "f-string lowercase", { first_name: "Kelvan", last_name: "Perez" }, "print(f'kelvan has {total}')", :name, "kelvan" ],
+    [ "contraction 'll", { first_name: "Kelvan", last_name: "Perez" }, "Kelvan'll ask", :name, "Kelvan" ],
+    [ "contraction 'd", { first_name: "Kelvan", last_name: "Perez" }, "Kelvan'd ask", :name, "Kelvan" ],
+    [ "missing space after closing quote", { first_name: "Kelvan", last_name: "Perez" }, "'Kelvan'is here", :name, "Kelvan" ],
+    [ "byte string prefix", { first_name: "Kelvan", last_name: "Perez" }, "b'Kelvan'", :name, "Kelvan" ],
+    [ "f-string email local part", { first_name: nil, last_name: nil, email: "kperez2009@example.test" }, "f'kperez2009'", :email, "kperez2009" ],
+    [ "f-string cohort name", { first_name: "Kelvan", last_name: "Perez" }, "f'Cohort 7Q starts'", :cohort, "Cohort 7Q" ],
+    [ "literal \\n escape before name", { first_name: "Kelvan", last_name: "Perez" }, 'print("\\nkelvan")', :name, "kelvan" ],
+    [ "literal \\t escape before name", { first_name: "Kelvan", last_name: "Perez" }, 'print("\\tkelvan")', :name, "kelvan" ],
+    [ "literal \\r escape before name", { first_name: "Kelvan", last_name: "Perez" }, 'print("\\rkelvan")', :name, "kelvan" ],
+    [ "prefix kelvanscore in prose", { first_name: "Kelvan", last_name: "Perez" }, "My kelvanscore variable is wrong", :name, "kelvanscore" ],
+    [ "prefix kelvanlist in prose", { first_name: "Kelvan", last_name: "Perez" }, "Why does kelvanlist stay empty?", :name, "kelvanlist" ],
+    [ "prefix kelvantotal in prose", { first_name: "Kelvan", last_name: "Perez" }, "The kelvantotal never changes", :name, "kelvantotal" ],
+    [ "prefix kelvanhw in prose", { first_name: "Kelvan", last_name: "Perez" }, "In kelvanhw the loop stops early", :name, "kelvanhw" ],
     [ "full generic email still refused", { first_name: nil, last_name: nil, email: "student@example.test" }, "Reply to student@example.test", :email, "student example test" ],
 
     # Round 3 (#838): ALLCAPS + lowercase suffix, real name spellings beside short-word/contraction fixes
-    [ "all-caps name with lowercase suffix LANCEhw.py", { first_name: "Lance", last_name: "Perez" }, "LANCEhw.py crashes on line 4", :name, "LANCEhw" ],
-    [ "all-caps name with lowercase suffix LANCElist", { first_name: "Lance", last_name: "Perez" }, "Why does LANCElist stay empty?", :name, "LANCElist" ],
+    [ "all-caps name with lowercase suffix KELVANhw.py", { first_name: "Kelvan", last_name: "Perez" }, "KELVANhw.py crashes on line 4", :name, "KELVANhw" ],
+    [ "all-caps name with lowercase suffix KELVANlist", { first_name: "Kelvan", last_name: "Perez" }, "Why does KELVANlist stay empty?", :name, "KELVANlist" ],
     [ "all-caps name with lowercase suffix MARCOcode.py", { first_name: "Marco", last_name: "Vega" }, "MARCOcode.py prints nothing", :name, "MARCOcode" ],
-    [ "all-caps surname with lowercase suffix PEREZdata", { first_name: "Lance", last_name: "Perez" }, "PEREZdata has zero items", :name, "PEREZdata" ],
-    [ "camelCase prefix before all-caps name getLANCEhw", { first_name: "Lance", last_name: "Perez" }, "Calling getLANCEhw returns None", :name, "getLANCEhw" ],
+    [ "all-caps surname with lowercase suffix PEREZdata", { first_name: "Kelvan", last_name: "Perez" }, "PEREZdata has zero items", :name, "PEREZdata" ],
+    [ "camelCase prefix before all-caps name getKELVANhw", { first_name: "Kelvan", last_name: "Perez" }, "Calling getKELVANhw returns None", :name, "getKELVANhw" ],
     [ "exact name Isa still refused", { first_name: "Isa", last_name: "Reyes" }, "Isa cannot see why the loop stops", :name, "Isa" ],
     [ "dotted spelling I.s.a still refused", { first_name: "Isa", last_name: "Reyes" }, "I.s.a asked about the loop", :name, "I s a" ],
     [ "snake_case isa_total still refused", { first_name: "Isa", last_name: "Reyes" }, "Why does isa_total stay zero?", :name, "isa" ],
@@ -81,7 +81,7 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     [ "possessive Don's still refused", { first_name: "Don", last_name: "Vega" }, "Don's loop stops too soon", :name, "Don's" ],
     [ "contraction Don'll still refused", { first_name: "Don", last_name: "Vega" }, "Don'll check the return line", :name, "Don" ],
     [ "leading quote 'Don't still refused", { first_name: "Don", last_name: "Vega" }, "print('Don't)", :name, "Don" ],
-    [ "prefix matthw still refused for Matt", { first_name: "Matt", last_name: "Vega" }, "matthw fails on an empty list", :name, "matthw" ],
+    [ "prefix mattehw still refused for Matte", { first_name: "Matte", last_name: "Vega" }, "mattehw fails on an empty list", :name, "mattehw" ],
     [ "prefix frankcode still refused for Frank", { first_name: "Frank", last_name: "Vega" }, "frankcode prints None", :name, "frankcode" ],
     [ "prefix theolist still refused for Theo", { first_name: "Theo", last_name: "Vega" }, "theolist stays empty", :name, "theolist" ],
 
@@ -118,7 +118,7 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     [ "generate for Gene", { first_name: "Gene", last_name: "Vega" }, "generate(5)" ],
     [ "length for Leng", { first_name: "Leng", last_name: "Vega" }, "length = len(items)" ],
     [ "random for Rand", { first_name: "Rand", last_name: "Vega" }, "import random" ],
-    [ "balance for Lance", { first_name: "Lance", last_name: "Perez" }, "Check my balance before the loop ends." ],
+    [ "balance for Kelvan", { first_name: "Kelvan", last_name: "Perez" }, "Check my balance before the loop ends." ],
     [ "generic email local part student", { first_name: nil, last_name: nil, email: "student@example.test" }, "A student loop does not update total." ],
     [ "generic email local part code", { first_name: nil, last_name: nil, email: "code@example.test" }, "My code returns zero on every call." ],
     [ "generic email local part test", { first_name: nil, last_name: nil, email: "test@example.test" }, "The test case fails on an empty list." ],
@@ -135,8 +135,8 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     [ "as a for Asa", { first_name: "Asa", last_name: "Vega" }, "Should I pass it as a list?" ],
     [ "aren't for Aren", { first_name: "Aren", last_name: "Vega" }, "Why aren't the numbers added up?" ],
     [ "won't for Won", { first_name: "Won", last_name: "Vega" }, "My counter won't increase inside the loop." ],
-    [ "matter for Matt", { first_name: "Matt", last_name: "Vega" }, "Does the order of arguments matter here?" ],
-    [ "matters for Matt", { first_name: "Matt", last_name: "Vega" }, "Indentation matters in Python loops." ],
+    [ "matter for Matte", { first_name: "Matte", last_name: "Vega" }, "Does the order of arguments matter here?" ],
+    [ "matters for Matte", { first_name: "Matte", last_name: "Vega" }, "Indentation matters in Python loops." ],
     [ "standard for Stan", { first_name: "Stan", last_name: "Vega" }, "Is there a standard way to sum a list?" ],
     [ "stand for Stan", { first_name: "Stan", last_name: "Vega" }, "What does len stand for in Python?" ],
     [ "standing for Stan", { first_name: "Stan", last_name: "Vega" }, "I am still standing by my first guess." ],
@@ -174,7 +174,7 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
 
   test "refuses every plain spelling of each learner's own first name, last name, full name, email local part, and handle" do
     learners = [
-      { first_name: "Lance", last_name: "Perez", email: "lperez2009@example.test", handle: "lance_dev" },
+      { first_name: "Kelvan", last_name: "Perez", email: "kperez2009@example.test", handle: "kelvan_dev" },
       { first_name: "In-A", last_name: "Kim", email: "in-a@example.test", handle: "in_a_py" },
       { first_name: "My An", last_name: "Tran", email: "my.an@example.test", handle: "my-an" },
       { first_name: "An", last_name: "Do", email: "an_do@example.test", handle: "an.do" },
@@ -230,9 +230,9 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     assert_nil StudyHelper::PilotEvalCase.match_identity("channel-count/total", chan_rules, allow_prefix: false)
     assert_nil StudyHelper::PilotEvalCase.match_identity("chanhw/total", chan_rules, allow_prefix: false)
 
-    lance_rules = build_rules(first_name: "Lance", last_name: "Perez")
-    assert_nil StudyHelper::PilotEvalCase.match_identity("lancescore/total", lance_rules, allow_prefix: false)
-    assert StudyHelper::PilotEvalCase.match_identity("lance-practice/sum", lance_rules, allow_prefix: false)
+    kelvan_rules = build_rules(first_name: "Kelvan", last_name: "Perez")
+    assert_nil StudyHelper::PilotEvalCase.match_identity("kelvanscore/total", kelvan_rules, allow_prefix: false)
+    assert StudyHelper::PilotEvalCase.match_identity("kelvan-practice/sum", kelvan_rules, allow_prefix: false)
 
     # Short English words separated by hyphens in an exercise ref do not join into a name,
     # while an exact name segment in the ref is still refused.
@@ -251,15 +251,15 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
 
   test "refuses home-folder paths whoever typed them" do
     [
-      'File "/Users/lperez/Desktop/hw.py", line 4, in <module>',
+      'File "/Users/kperez/Desktop/hw.py", line 4, in <module>',
       "Look at /Users/someone/project/main.py for the error",
       "Running /home/ci/app.py failed on line 2",
       'File "C:\\Users\\alice\\Desktop\\hw.py", line 1',
       "Path c:/users/alex/code.py won't open",
-      "Saved in /Users/lperez",
+      "Saved in /Users/kperez",
       'File "/Users/Jane Doe/Desktop/hw.py", line 2',
-      "Open /mnt/c/Users/lperez/project/main.py",
-      'repr showed "C:\\\\Users\\\\lperez\\\\Desktop\\\\hw.py"',
+      "Open /mnt/c/Users/kperez/project/main.py",
+      'repr showed "C:\\\\Users\\\\kperez\\\\Desktop\\\\hw.py"',
       "Folder /home/mvega holds my script",
       "Look in C:\\Users\\Nina Cruz",
       "Running /mnt/d/users/Tessa Lin/app.py failed",
@@ -303,7 +303,7 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
     ]
 
     non_exempt_errors = [
-      'File "/Users/lperez/Desktop/hw.py", line 4, in <module>',
+      'File "/Users/kperez/Desktop/hw.py", line 4, in <module>',
       'File "/opt/school/folder/hw.py", line 4, in <module>',
       "ValueError: invalid literal for int() with base 10: 'i live in dededo with my mom and dog'",
       "ValueError: invalid literal for int() with base 10: 'two words'",
@@ -313,7 +313,7 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
       "KeyError: 'my\u2003secret\u2003key\u2003with\u2003spaces'",
       "ValueError: invalid literal for int() with base 10: 'secret\u3000phrase'",
       "TypeError: 'first\u200Bsecond' object is not callable",
-      "FileNotFoundError: [Errno 2] No such file or directory: '/Users/lperez/data.csv'",
+      "FileNotFoundError: [Errno 2] No such file or directory: '/Users/kperez/data.csv'",
       "FileNotFoundError: [Errno 2] No such file or directory: 'my private file.txt'",
       "FileNotFoundError: [Errno 2] No such file or directory: '#{'a' * 27}.csv'",
       "AttributeError: module 'my secret words' has no attribute 'foo'",
@@ -358,7 +358,7 @@ class StudyHelper::PilotEvalCaseTest < ActiveSupport::TestCase
       refusals, cleaned = StudyHelper::PilotEvalCase.check_turn(
         turn_number: 1,
         raw_message: blank_text,
-        identity_rules: build_rules(first_name: "Lance", last_name: "Perez"),
+        identity_rules: build_rules(first_name: "Kelvan", last_name: "Perez"),
         id_context: { full_names: [], emails: [], handles: [], raw_ids: [] },
         corpus: StudyHelper::PilotEvalCase::Corpus.new(six_grams: Set.new, whole_messages: Set.new)
       )

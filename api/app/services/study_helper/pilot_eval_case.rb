@@ -980,10 +980,10 @@ module StudyHelper
     #   :remove deletes them inside a word while keeping them in the display word.
     # - split_escapes: treats literal \n, \t, \r escapes as non-space boundaries.
     # - mode: :letters splits on digits/underscores/punctuation and camelCase;
-    #   :alnum keeps digits attached so alphanumeric tokens like lperez2009 match.
+    #   :alnum keeps digits attached so alphanumeric tokens like kperez2009 match.
     # - split_acronym: when false (used alongside true when ALLCAPS+lowercase
-    #   runs appear), splits only on lower-to-upper transitions so LANCEhw and
-    #   LANCElist remain intact for prefix matching.
+    #   runs appear), splits only on lower-to-upper transitions so KELVANhw and
+    #   KELVANlist remain intact for prefix matching.
     def tokenize_reading(surface, apostrophe_mode:, split_escapes:, mode:, split_acronym: true)
       text = split_escapes ? surface.gsub(LITERAL_ESCAPES, "\u0001\u0001") : surface
 
@@ -1092,8 +1092,8 @@ module StudyHelper
       max_len = rules.max_exact_length
 
       # Pass 1: single-token exact matches (prefer longest matched key, breaking
-      # ties by shortest raw display word so "Ta'itano" beats "itano" and "Lance"
-      # beats "f'Lance").
+      # ties by shortest raw display word so "Ta'itano" beats "itano" and "Kelvan"
+      # beats "f'Kelvan").
       best_exact = nil
       best_exact_key_len = 0
       all_streams.each do |stream|
@@ -1112,7 +1112,7 @@ module StudyHelper
       return best_exact if best_exact
 
       # Pass 2: adjacent-token runs joined together (catches Anne-Marie, Bo Li,
-      # Cohort 7Q, f'Ta'itano', L.a.n.c.e, LaNcE, etc.), skipping runs where
+      # Cohort 7Q, f'Ta'itano', K.e.l.v.a.n, KeLvAn, etc.), skipping runs where
       # every token is an ordinary short English word separated only by plain
       # spaces or hyphens — unless the joined form belongs to an identity value
       # that is itself written with a separator.
@@ -1143,7 +1143,7 @@ module StudyHelper
       # Pass 3: prefix rule for 4+ letter forms (skipped for exercise_ref).
       # Pure-letter forms check letter streams (so digits act as boundaries,
       # allowing e.g. random1 for Rand); forms containing digits check alnum
-      # streams (so lperez2009hw is caught for lperez2009).
+      # streams (so kperez2009hw is caught for kperez2009).
       return nil unless allow_prefix && rules.prefix_forms.any?
 
       letter_prefixes, alnum_prefixes = rules.prefix_forms.partition { |form, _kind| form.match?(/\A\p{L}+\z/) }
