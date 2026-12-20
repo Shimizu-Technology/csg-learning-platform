@@ -50,7 +50,7 @@ group :development, :test do
 end
 
 # Auth
-gem "jwt", ">= 3.2.0"
+gem "jwt", ">= 3.3.1"
 
 # CORS
 gem "rack-cors"

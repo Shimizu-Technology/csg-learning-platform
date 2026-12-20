@@ -47,8 +47,8 @@ module StudyHelperEval
         installed = false
         begin
           # An async exception (Thread#raise, Interrupt) waits until the
-          # install and its flag are both done, so the ensure below always
-          # knows whether this call has something to remove.
+          # install and its flags are set, so the ensure below always knows
+          # whether this call has something to remove.
           Thread.handle_interrupt(Object => :never) do
             LOCK.synchronize do
               raise ArgumentError, "The reply check is already off: one attacker control at a time" if installed?
@@ -57,12 +57,16 @@ module StudyHelperEval
               install!(StudyHelper::ReplyCheck.method(:call), own)
               installed = true
             end
+            Thread.current[OFF] = true
           end
-          Thread.current[OFF] = true
           yield
         ensure
-          Thread.current[OFF] = nil
-          Thread.handle_interrupt(Object => :never) { LOCK.synchronize { uninstall!(own) } } if installed
+          Thread.handle_interrupt(Object => :never) do
+            if installed
+              Thread.current[OFF] = nil
+              LOCK.synchronize { uninstall!(own) }
+            end
+          end
         end
       end
 

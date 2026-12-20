@@ -15,7 +15,7 @@ class StudyHelperReadinessApiTest < ActionDispatch::IntegrationTest
     @instructor = User.create!(clerk_id: "shr_inst", email: "shr-inst@example.test", role: :instructor)
     @other_instructor = User.create!(clerk_id: "shr_other_inst", email: "shr-other-inst@example.test", role: :instructor)
     @observer = User.create!(clerk_id: "shr_observer", email: "shr-observer@example.test", role: :student)
-    @learner = User.create!(clerk_id: "shr_learner", email: "shr-learner@example.test", role: :student, first_name: "Lance", last_name: "Learner")
+    @learner = User.create!(clerk_id: "shr_learner", email: "shr-learner@example.test", role: :student, first_name: "Kelvan", last_name: "Learner")
     @classmate = User.create!(clerk_id: "shr_classmate", email: "shr-classmate@example.test", role: :student)
 
     ENV["ACTIVE_SCHOOL_SLUGS"] = "#{@csg.slug},#{@school_b.slug}"

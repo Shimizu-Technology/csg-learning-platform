@@ -54,8 +54,8 @@ export function CourseCatalog() {
   const isTermsStep = checkoutMode === 'terms'
   const selectedId = offeringIdFrom(searchParams.toString())
 
-  // A resumed purchase belongs to the page it was resumed on. If the buyer has
-  // gone elsewhere by the time it answers, that answer is dropped.
+  // A checkout belongs to the page it was started or resumed on. If the buyer
+  // has gone elsewhere by the time it answers, that answer is dropped.
   const returnedPurchase = returning ? searchParams.get('purchase_id') : null
   const resumePage = returnedPurchase ? `purchase:${returnedPurchase}` : `${location.pathname}${location.search}`
   const currentPage = useRef<string | null>(resumePage)
@@ -159,9 +159,9 @@ export function CourseCatalog() {
     navigate(query ? `${location.pathname}?${query}` : location.pathname)
   }
 
-  const runCheckout = async (cohortId: number, acceptance?: PurchaseTermsAcceptanceInput, resumedFrom?: string) => {
-    const leftResumedPage = () => resumedFrom !== undefined && currentPage.current !== resumedFrom
-    if (leftResumedPage()) return
+  const runCheckout = async (cohortId: number, acceptance?: PurchaseTermsAcceptanceInput, startedFrom = resumePage) => {
+    const leftPage = () => currentPage.current !== startedFrom
+    if (leftPage()) return
     setCheckingOut(cohortId)
     setError(null)
     setTermsError(null)
@@ -169,7 +169,7 @@ export function CourseCatalog() {
       const result = acceptance
         ? await api.startCourseCheckout(cohortId, acceptance)
         : await api.startCourseCheckout(cohortId)
-      if (leftResumedPage()) return
+      if (leftPage()) return
       const outcome = classifyCourseCheckoutResponse(result, {
         communityPolicyVersion: user?.community_policy?.version,
         defaultTermsMessage: 'The course terms changed. Review the updated terms and confirm both boxes to continue.',
@@ -184,7 +184,7 @@ export function CourseCatalog() {
           cohortId,
           version: outcome.version,
           resumeAfterAccept: !acceptance,
-          resumedFrom,
+          resumedFrom: startedFrom,
         })
         return
       }
@@ -226,7 +226,7 @@ export function CourseCatalog() {
       return
     }
     if (user?.community_policy && !user.community_policy.accepted) {
-      setPendingCommunityCheckout({ cohortId: offering.id, version: user.community_policy.version, resumeAfterAccept: true })
+      setPendingCommunityCheckout({ cohortId: offering.id, version: user.community_policy.version, resumeAfterAccept: true, resumedFrom: resumePage })
       return
     }
     await runCheckout(offering.id)
