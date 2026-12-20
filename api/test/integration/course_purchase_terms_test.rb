@@ -1128,6 +1128,22 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     patch path, params: { test_student_email: nil, sales_revision: 0, public_checkout_enabled: true }, headers: auth_headers(second, school_slug: "csg"), as: :json
     assert_response :unprocessable_entity
     assert_equal @buyer.id, @csg_self_paced.reload.checkout_test_student_id
+
+    @csg_self_paced.update_columns(public_checkout_enabled: true)
+    patch path, params: { public_checkout_enabled: false, sales_revision: 0 }, headers: auth_headers(second, school_slug: "csg"), as: :json
+    assert_response :ok, "Closing from an old page still closes"
+    assert_not @csg_self_paced.reload.public_checkout_enabled?
+  end
+
+  test "a student who already has the course can't be its test student" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    course = @csg_self_paced
+    course.course_purchases.create!(user: @buyer, status: "paid", stripe_price_id: course.stripe_price_id,
+      price_cents: course.public_price_cents, stripe_payment_intent_id: "pi_earlier")
+    patch "/api/v1/cohorts/#{course.id}", params: { test_student_email: @buyer.email, sales_revision: 0 }, headers: auth_headers(@admin, school_slug: "csg"), as: :json
+    assert_response :unprocessable_entity
+    assert_includes response.parsed_body.fetch("errors").join, "already has this course"
+    assert_nil course.reload.checkout_test_student_id
   end
 
   test "an older paid attempt keeps sales restricted until the test payment is fully refunded" do

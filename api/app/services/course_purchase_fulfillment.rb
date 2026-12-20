@@ -9,7 +9,10 @@ class CoursePurchaseFulfillment
     return unless purchase.price_cents == payment_intent.amount
 
     purchase.with_lock do
-      return if %w[refunded disputed].include?(purchase.status)
+      return if purchase.status == "refunded"
+      # Stripe refunds a disputed charge only once the dispute is over, so a
+      # full refund settles it. A dispute never replaces a refund.
+      return if purchase.status == "disputed" && status != "refunded"
 
       was_paid = purchase.status == "paid" && !purchase.fulfillment_needs_attention?
       purchase.stripe_payment_intent_id ||= payment_intent_id
