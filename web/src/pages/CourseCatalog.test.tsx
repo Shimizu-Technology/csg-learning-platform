@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter } from 'react-router-dom'
+import { Link, MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CourseCatalog } from './CourseCatalog'
 
@@ -375,4 +375,26 @@ it('focuses and scrolls the terms heading on open and version change without ste
   expect(document.activeElement).toBe(heading)
   expect(scrollIntoView).toHaveBeenCalledTimes(2)
   expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'auto' })
+})
+
+it('ignores a late resume answer for one purchase after the buyer opens another', async () => {
+  state.auth.isSignedIn = true; state.auth.user = { id: 1 }
+  state.getCourseCheckoutStatus.mockImplementation(async (id: string) => ({
+    data: { status: 'pending', can_continue: true, cohort: { id: id === '20' ? 13 : 14, name: id === '20' ? 'Python' : 'Ruby' } },
+  }))
+  let answer: (value: unknown) => void = () => {}
+  state.startCourseCheckout.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/courses?checkout=return&purchase_id=20&offering_id=13']}>
+      <Link to="/courses?checkout=return&purchase_id=21&offering_id=14">Other purchase</Link>
+      <CourseCatalog />
+    </MemoryRouter>,
+  ))
+  await act(async () => [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!.click())
+  expect(state.startCourseCheckout).toHaveBeenCalledWith(13)
+
+  await act(async () => [...container.querySelectorAll('a')].find(el => el.textContent === 'Other purchase')!.click())
+  await act(async () => answer({ data: null, errorCode: 'purchase_terms_required', error: 'Review the terms', errorPurchaseTerms: { version: 'python-terms', text: 'Python course terms' } }))
+  expect(container.textContent).toContain('Reference #21')
+  expect(container.textContent).not.toContain('Python course terms')
 })

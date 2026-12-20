@@ -82,8 +82,10 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
   const formattedPrice = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(priceCents / 100)
   const [serverReadiness, setServerReadiness] = useState<Record<string, boolean> | null>(null)
   const [schoolCheckout, setSchoolCheckout] = useState<components['schemas']['SetupReadinessResponse']['school_checkout'] | null>(null)
-  const showsPurchaseTerms = serverReadiness
-    ? 'purchase_terms_set' in serverReadiness
+  // Remembered per delivery, so the terms box stays put while readiness refreshes.
+  const [termsCheck, setTermsCheck] = useState<{ delivery: typeof courseDelivery; applies: boolean } | null>(null)
+  const showsPurchaseTerms = termsCheck?.delivery === courseDelivery
+    ? termsCheck.applies
     : !isGuided && 'purchase_terms_set' in cohort.offering_readiness
   const readiness = {
     ...cohort.offering_readiness,
@@ -109,6 +111,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       void req.then(r => {
         if (active && r.data && !r.error && !r.fromCache) {
           setServerReadiness(r.data.readiness)
+          setTermsCheck({ delivery: courseDelivery, applies: 'purchase_terms_set' in r.data.readiness })
           setSchoolCheckout(r.data.school_checkout)
         }
       }).catch(() => { if (active) setError('Readiness unavailable. Refresh before publishing.') })

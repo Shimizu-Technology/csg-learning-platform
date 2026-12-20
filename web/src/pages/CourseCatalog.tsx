@@ -367,6 +367,7 @@ export function CourseCatalog() {
         {((slug && offerings[0] && !offerings[0].unlisted) || (!slug && selectedId)) && <LinkButton to="/courses" variant="quiet" className="mt-4">Back to courses</LinkButton>}
         {returning && (
           <CourseCheckoutStatus
+            key={searchParams.get('purchase_id') || ''}
             purchaseId={searchParams.get('purchase_id') || ''}
             slug={validatedSlug ?? undefined}
             offeringId={selectedId ?? offerings[0]?.id ?? null}
@@ -470,6 +471,7 @@ export function CourseCatalog() {
                   : returning ? null
                   : pendingPurchase && (isCanceled || openCheckoutNotice?.cohortId === offering.id) ? (
                     <CourseCheckoutStatus
+                      key={pendingPurchase.id}
                       purchaseId={String(pendingPurchase.id)}
                       canceled
                       notice={openCheckoutNotice?.cohortId === offering.id ? openCheckoutNotice.message : undefined}
