@@ -268,7 +268,7 @@ class CourseReviewWorkTest < ActionDispatch::IntegrationTest
   test "staff never see or move a mark on content their school doesn't own" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
     @exercise.update!(course_review_work: true, title: "Unowned exercise")
-    @exercise.update_columns(school_id: nil)
+    ContentBlock.where(id: @exercise.id).update_all(school_id: nil)
 
     as_user(@admin) { get "/api/v1/lessons/#{@project_lesson.id}/block_editor", headers: auth_headers(school_slug: "csg") }
     assert_response :ok
