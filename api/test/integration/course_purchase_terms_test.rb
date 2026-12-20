@@ -71,6 +71,8 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
       assert_response :ok
     end
+    snapshot = CoursePurchase.find_by!(user: @buyer, cohort: course).terms_snapshot
+    assert_equal [ "project", "within 3 Guam business days" ], snapshot.values_at("review_offer", "instructor_response_target")
     course.update!(review_response_time: nil)
 
     with_stripe_spy(retrieve_status: "open", retrieve_url: "https://checkout.stripe.test/still-open") do |calls|
