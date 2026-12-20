@@ -73,7 +73,10 @@ export function ReviewResponseSettings({ cohortId, onDraftChange, savedResponse,
   const needsTime = offer === 'project' || offer === 'check_card'
   return <section className="mt-5 space-y-3 border-t border-line pt-5" aria-label="Review response time">
     {!loaded && !message && <p role="status">Loading review settings…</p>}
-    {!loaded && message && <Button variant="secondary" onClick={() => { setMessage(''); setAttempt(n => n + 1) }}>Try again</Button>}
+    {!loaded && message && <>
+      <p role="alert" className="text-sm text-ink-secondary">{message}</p>
+      <Button variant="secondary" onClick={() => { setMessage(''); setAttempt(n => n + 1) }}>Try again</Button>
+    </>}
     {loaded && <>
       {cohortId && <label className="block text-sm font-semibold">Included review
         <select className="app-control mt-2 min-h-11 w-full" disabled={saving} value={offer ?? ''} onChange={e => setOffer((e.target.value || null) as Offer)}>
@@ -99,6 +102,6 @@ export function ReviewResponseSettings({ cohortId, onDraftChange, savedResponse,
     </>}
     {children}
     {onDraftChange && <p className="text-sm text-ink-secondary">Use Save settings below to apply your review settings.</p>}
-    {message && <p role="status" className="text-sm text-ink-secondary">{message}</p>}
+    {loaded && message && <p role="status" className="text-sm text-ink-secondary">{message}</p>}
   </section>
 }

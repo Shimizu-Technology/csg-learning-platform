@@ -11,12 +11,14 @@ export function courseReviewLine(course: {
 }): string {
   const { review_offer: offer, instructor_response_target: target } = course
   if (offer === 'none') return 'No project review'
-  if (!offer) return `Your instructor will review your work — ${reviewTiming(target)}.`
+  // Staff may type a final period; the sentence adds its own.
+  const phrase = target?.trim().replace(/[\s.]+$/, '')
+  if (!offer) return `Your instructor will review your work — ${reviewTiming(phrase)}.`
 
   const promise = offer === 'project'
     ? 'Your instructor will review your project'
     : 'One written reply to your check card'
-  if (!target?.trim()) return promise
-  const time = reviewTiming(target).replace(/\.$/, '')
+  if (!phrase) return promise
+  const time = reviewTiming(phrase)
   return `${promise} ${/^\d/.test(time) ? 'within ' : ''}${time}.`
 }

@@ -120,7 +120,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       }).catch(() => { if (active) setError('Readiness unavailable. Refresh before publishing.') })
     }, 250)
     return () => { active = false; clearTimeout(timer) }
-  }, [cohort.id, courseDelivery, isGuided, price, priceCents, stripePrice, instructor, marketing, purchaseTerms, verification])
+  }, [cohort.id, courseDelivery, isGuided, price, priceCents, stripePrice, instructor, marketing, purchaseTerms, verification, reviewChanged])
   const checkoutEnabled = schoolCheckout?.enabled === true
   const checkoutSelected = visible && (!reviewChanged || cohort.public_checkout_enabled)
   const ready = !reviewChanged && checkoutEnabled && priceVerified && serverReadiness !== null && Object.values(serverReadiness).every(Boolean)
@@ -213,7 +213,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
   return <section className="mt-4 rounded-2xl border border-line p-5" aria-labelledby="course-offering-heading">
     <h2 id="course-offering-heading" className="text-lg font-bold text-ink">Course offering</h2>
     <div className="flex flex-wrap gap-x-4">
-      <Link className="app-link inline-flex min-h-11 items-center" to={unlisted && cohort.public_slug && serverReadiness?.review_response_time_set !== false ? directCoursePath : `/courses?offering_id=${cohort.id}`}>{unlisted && cohort.public_slug ? 'Open direct course link' : 'View in catalog'}</Link>
+      <Link className="app-link inline-flex min-h-11 items-center" to={unlisted && cohort.public_slug ? directCoursePath : `/courses?offering_id=${cohort.id}`}>{unlisted && cohort.public_slug ? 'Open direct course link' : 'View in catalog'}</Link>
       {/* Purchases and the enrollments they gave (L-3.2). */}
       <Link className="app-link inline-flex min-h-11 items-center" to={offeringPath(cohort.id)} state={listLinkState(location, 'Settings')}>Purchases</Link>
     </div>
@@ -328,7 +328,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
         <label className="flex min-h-11 items-center gap-3 text-sm font-semibold"><input id="offering-unlisted" type="checkbox" className="h-5 w-5" checked={unlisted} onChange={(event) => setUnlisted(event.target.checked)} />Unlisted — hide from the public catalog list (direct link only)</label>
       </div>
       {checkoutEnabled && <p className="text-sm text-ink-secondary">
-        {cohort.public_checkout_enabled && serverReadiness?.review_response_time_set === false && 'New checkouts are paused. Save a typical response time for this course to resume them. '}
+        {cohort.public_checkout_enabled && (serverReadiness ?? readiness).review_response_time_set === false && 'New checkouts are paused. Save a typical response time for this course to resume them. '}
         {cohort.public_checkout_enabled && !savedPriceVerified && 'New checkout attempts are paused until you verify the saved price. '}
         Checkout is off by default. Complete the checklist before enabling it. School-wide sales controls must also be enabled separately.
         {unlisted && cohort.public_slug ? ` Invited learners can still open and enroll at /courses/${cohort.public_slug}.` : ''}

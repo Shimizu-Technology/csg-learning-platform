@@ -332,3 +332,24 @@ it('links the missing reply time to its field and keeps checkout off', async () 
   expect(container.querySelector('a[href$="#course-review-time"]')?.textContent).toContain('Needed: Typical response time for this course')
   expect(checkoutToggle()?.disabled).toBe(true)
 })
+
+it('checks readiness again once changed review settings are saved', async () => {
+  const readinessWith = (review_response_time_set: boolean) => ({ data: {
+    readiness: { ...cohort.offering_readiness, catalog_copy: true, school_checkout_enabled: true, review_response_time_set },
+    school_checkout: schoolCheckoutEnabled, errors: [],
+  } })
+  const selling = { ...cohort, public_checkout_enabled: true, unlisted: true, public_slug: 'sample-course' }
+  const show = (reviewChanged: boolean) => act(async () => root.render(
+    <TestRouter><CourseOfferingSettings cohort={selling} reviewChanged={reviewChanged} onSaved={onSaved} /></TestRouter>,
+  ))
+  api.getSetupReadiness.mockResolvedValue(readinessWith(true))
+  await show(true)
+  await waitForReadiness()
+  expect(container.textContent).not.toContain('New checkouts are paused')
+  api.getSetupReadiness.mockResolvedValue(readinessWith(false))
+  await show(false)
+  await waitForReadiness()
+  expect(container.textContent).toContain('New checkouts are paused')
+  const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'Open direct course link')
+  expect(link?.getAttribute('href')).toBe('/courses/sample-course')
+})
