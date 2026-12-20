@@ -172,9 +172,11 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
     purchase = purchase_for(@actualize_cohort)
     purchase.update_columns(school_id: @csg.id)
     assert_purchase_needs_attention(purchase, csg_admin, school_id: @csg.id)
-    assert_raises(CourseCheckout::Unavailable, "This purchase needs staff review") do
-      CourseCheckout.start!(user: @buyer, cohort: @actualize_cohort)
+    error = CourseCheckout.stub(:client, -> { flunk "Stripe was called" }) do
+      assert_raises(CourseCheckout::Unavailable) { CourseCheckout.start!(user: @buyer, cohort: @actualize_cohort) }
     end
+    assert_equal CourseCheckout::REVIEW, error.message
+    assert_equal purchase, @buyer.course_purchases.sole
   end
 
   test "a revoked membership stays revoked and the paid checkout is queued for school review" do

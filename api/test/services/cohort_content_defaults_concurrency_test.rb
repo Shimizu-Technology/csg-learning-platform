@@ -30,7 +30,7 @@ class CohortContentDefaultsConcurrencyTest < ActiveSupport::TestCase
       worker = Thread.new do
         ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
           started << true
-          fulfillment.fulfill!(session)
+          fulfillment.fulfill!(session, event: { livemode: false })
         end
       end
       Timeout.timeout(10) { started.pop }

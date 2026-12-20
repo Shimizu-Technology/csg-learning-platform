@@ -133,7 +133,8 @@ class CourseCheckout
     purchase = user.with_lock do
       raise Unavailable, "This course is already in your library" if user.enrollments.with_read_access.exists?(cohort: cohort)
 
-      purchases = user.course_purchases.where(cohort: cohort, school_id: [ nil, cohort.school_id ])
+      purchases = user.course_purchases.where(cohort: cohort)
+      # A purchase filed under the wrong school still blocks a second payment.
       check_payments!(purchases)
       open_purchase = purchases.where(status: CoursePurchase::OPEN_ATTEMPT_STATUSES).order(id: :desc).first
       # Previously opened sessions and immutable requests can still resume on their agreed terms.
