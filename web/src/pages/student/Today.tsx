@@ -555,7 +555,7 @@ function Support({ data, today, messenger }: { data: DashboardData; today: Stude
       )}
       {!today.first_run && !today.waiting.count && homeReviewPromise(today) && <p className="mt-3 text-sm text-ink-secondary">{homeReviewPromise(today)}</p>}
       <p className="mt-3 text-sm text-ink-secondary">
-        {period || (ended
+        {period ? `${period}${ended ? ' Your lessons stay open.' : ''}` : (ended
           ? `Your ${TERMS.helpPeriod.toLowerCase()} ended${today.support.ends_on ? ` on ${formatShortDate(today.support.ends_on)}` : ''}. Your lessons stay open.`
           : today.support.mode === 'guided_help'
             ? 'Stuck on a lesson? Use Ask for help on that lesson, or send a message.'

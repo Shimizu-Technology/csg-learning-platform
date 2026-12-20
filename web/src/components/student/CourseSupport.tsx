@@ -4,7 +4,7 @@ import { TERMS } from '../../lib/glossary'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../../lib/api'
-import { formatShortDateTime } from '../../lib/format'
+import { formatShortDate, formatShortDateTime } from '../../lib/format'
 import { helpPeriodText } from '../../lib/helpPeriod'
 import { prefillCourseQuestion } from '../../lib/courseQuestion'
 import { useAuthContext } from '../../contexts/AuthContext'
@@ -51,7 +51,8 @@ export function CourseSupport({ capabilities, cohortId, contextLabel, contextPat
   const period = capabilities?.support_expires_at
     ? capabilities.support_mode === 'course_question'
       ? `You can ask for help until ${formatShortDateTime(capabilities.support_expires_at)}.`
-      : `${TERMS.helpPeriod} end date: ${formatShortDateTime(capabilities.support_expires_at)}.`
+      // Only self-paced help ends at an exact time; other classes keep their date.
+      : `${TERMS.helpPeriod} end date: ${(capabilities.live_support === false ? formatShortDateTime : formatShortDate)(capabilities.support_expires_at)}.`
     : helpPeriodText(capabilities)
   if (capabilities?.features?.help_requests === false) return null
 
