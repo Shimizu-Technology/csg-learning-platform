@@ -3,8 +3,8 @@ import { Editor, type JSONContent } from '@tiptap/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { editorJsonToMarkdown } from '../../../lib/messageFormat'
 import {
-  lanceNov11Editor,
-  lanceNov11Markdown,
+  gitInitReplyEditor,
+  gitInitReplyMarkdown,
   literalBackslashParagraphs,
   overlappingMarkParagraphs,
   realMessagePatterns,
@@ -60,12 +60,12 @@ describe('Rich ⇄ Markdown round trip (§9.1)', () => {
     expect(markdownToRichToMarkdown(markdown)).toBe(markdown)
   })
 
-  it("keeps Lance's Nov 11 reply exactly, both directions", () => {
-    expect(markdownToEditorDoc(lanceNov11Markdown).issues).toEqual([])
-    expect(markdownToRichToMarkdown(lanceNov11Markdown)).toBe(lanceNov11Markdown)
+  it('keeps the git init reply exactly, both directions', () => {
+    expect(markdownToEditorDoc(gitInitReplyMarkdown).issues).toEqual([])
+    expect(markdownToRichToMarkdown(gitInitReplyMarkdown)).toBe(gitInitReplyMarkdown)
     // Rich → Markdown → Rich returns the same document.
-    const markdown = editorJsonToMarkdown(throughRichEditor(lanceNov11Editor))
-    expect(markdown).toBe(lanceNov11Markdown)
+    const markdown = editorJsonToMarkdown(throughRichEditor(gitInitReplyEditor))
+    expect(markdown).toBe(gitInitReplyMarkdown)
     expect(editorJsonToMarkdown(throughRichEditor(markdownToEditorDoc(markdown).doc))).toBe(markdown)
   })
 

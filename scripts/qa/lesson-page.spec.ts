@@ -161,7 +161,7 @@ test.describe('desktop Monaco, people and Off fallback', () => {
     await expect(page.getByTestId('lesson-experience')).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Mark exercise complete' })).toHaveCount(1)
     await expect(page.getByRole('button', { name: 'Mark complete', exact: true })).toHaveCount(1)
-    await capture(page, `${theme}-off-lance-shape`)
+    await capture(page, `${theme}-off-running-shape`)
   })
 })
 

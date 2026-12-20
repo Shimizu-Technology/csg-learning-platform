@@ -6,14 +6,14 @@ Branch `feat/course-outline`, from `main` at `e0af0801`. Implementation worker, 
 
 CSG Learn is the Code School of Guam learning platform. Learners in live programs, self-paced courses and the alumni library use Learn to find their next lesson. The audit (U-5.6) measured Learn on a phone. The first lesson sat at y=769 under a banner, stats, search, five filter chips and Expand/Collapse. Every row said "Exercise · 0/1 blocks", and Alex's page was 6,836px tall. The course structure also appeared in four places: Today "Your course", Materials, ModuleView and cohort home (S-9, C-2).
 
-Leon's decision (Nov 17): build the whole student redesign now, behind a switch that is off for Cohort 3. Lance is the only active learner until Dec 19, and he must see today's experience unchanged.
+Leon's decision (Nov 17): build the whole student redesign now, behind a switch that is off for Cohort 3.
 
 Sources: `docs/design/2026-11-platform-redesign/README.md` (§§1–7) and the approved mockups `08-learn.html`, `09-lesson.html` and `07-student-today.html`. Also `LearnerProgress` (#266), `FeatureSwitches`, the QA harness and the canonical production-authored prework export already in the repo (`scripts/prework_exercises.json`).
 
 Acceptance:
 
 - A **New student experience** switch (`student_experience_v2`) uses the existing feature-switch system: the school default is On, cohorts can override it, admins manage it, and changes are audited. Cohorts that are running with active learners get an Off override from a data-safe migration.
-- With the switch Off, Learn, a module page, the cohort page, Today and the lesson page render exactly as before. Unit tests compare the markup, and the browser pass runs Lance's shape (a running program cohort with the switch Off).
+- With the switch Off, Learn, a module page, the cohort page, Today and the lesson page render exactly as before. Unit tests compare the markup, and the browser pass runs the running-program shape (a running program cohort with the switch Off).
 - With the switch On, Learn is one course outline for every delivery mode:
   - a sticky Continue bar;
   - collapsible weeks with "n of m", where the current week opens on its own;
@@ -117,7 +117,7 @@ The review rated `4d0db6ba` not ready and confirmed four findings. Each fix has 
 
 Browser matrix rerun at `fa61aa91` with a fresh owned harness:
 
-- Switch Off (today's views and Lance's shape): **40/40**.
+- Switch Off (today's views and the running-program shape): **40/40**.
 - Switch On: **42/42**.
 - New cases in both passes: a cached cohort list without the key keeps today's Learn at 1280/390 in light and dark. An offline cold start (cohort list request aborted) shows today's Learn with the notice. Try again then opens the outline when the switch is On.
 - The measurements match the table above (`measurements.json` updated). There was no horizontal scroll and there were no console errors.

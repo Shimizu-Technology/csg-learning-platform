@@ -171,7 +171,7 @@ module_assignments
 ```
 
 By default, all modules in the curriculum are assigned to all students. But you can:
-- Unlock an advanced module for just Kevin
+- Unlock an advanced module for just a student
 - Delay a module for a student who joined late
 - Skip a module for someone with prior experience
 
@@ -273,7 +273,7 @@ submissions
 ## Auth Flow
 
 1. **Admin (Leon)** creates Clerk organization for "CSG Cohort 3"
-2. **Admin** invites students by email (Kevin: factorkevin24@gmail.com, Lance: his email)
+2. **Admin** invites students by email
 3. **Students** get email → click invite → create account (email + password)
 4. **On first login:** Backend syncs user from Clerk JWT → creates User record → auto-enrolls in active cohort
 5. **Student** sees their dashboard with assigned modules and lessons
@@ -284,7 +284,7 @@ submissions
 |------|-----|--------|
 | admin | Leon | Everything — CRUD all content, manage students, grade, settings |
 | instructor | Alanna | View students, grade submissions, view content (no edit) |
-| student | Kevin, Lance | View assigned content, submit work, track progress |
+| student | Students | View assigned content, submit work, track progress |
 
 ---
 
@@ -358,7 +358,7 @@ Per-student override: `module_assignments.unlock_date_override` can override the
 - [ ] Deploy frontend to Netlify
 - [ ] Neon DB provisioned
 - [ ] DNS: learn.codeschoolofguam.com
-- [ ] Add Leon, Alanna, Kevin, Lance to Clerk
+- [ ] Add Leon, Alanna, and students to Clerk
 - [ ] End-to-end test as each role
 - [ ] Verify exercise data, video embeds, unlock dates
 

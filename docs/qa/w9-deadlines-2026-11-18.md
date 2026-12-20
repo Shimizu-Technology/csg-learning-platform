@@ -10,7 +10,7 @@ Sources: Leon’s approved W9 self-paced design at `/Users/agent/work/csg-learn-
 
 For personal-pace learners with learning plans enabled, weekly milestones are soft: cohort weekly closes are not enforced. The final project has the firm plan date. With learning plans disabled, both display and enforcement use cohort windows. Final-date grants are calendar dates represented at 23:59:59 in Pacific/Guam; the model rejects other final-grant times. Lesson and module-week grants support exact times, shown on Today and the lesson page in Guam.
 
-StaffCohortScope authorizes changes; unauthorized and missing records return the same 404. Each change needs a new reason and records the actor/time/history. Removed grants cannot be edited, including a removal occurring while PATCH waits for its lock. Final-grant removal reconciles active and paused plans without resuming a paused learner. Replanning never shifts an unfinished milestone backward or into the past. No new feature switch was added; Off cohorts without grants retain their windows, payloads and lesson UI. The existing Lance-shaped golden file was not regenerated.
+StaffCohortScope authorizes changes; unauthorized and missing records return the same 404. Each change needs a new reason and records the actor/time/history. Removed grants cannot be edited, including a removal occurring while PATCH waits for its lock. Final-grant removal reconciles active and paused plans without resuming a paused learner. Replanning never shifts an unfinished milestone backward or into the past. No new feature switch was added; Off cohorts without grants retain their windows, payloads and lesson UI. The existing running-program golden file was not regenerated.
 
 ## Final-round functional checks
 
@@ -51,7 +51,7 @@ All local final-round runs used normal Rails migration timestamp validation, wit
 
 The first local API invocation accidentally used Rails’ default ten forked workers and hit the mini’s pg/Ruby fork crash. It was stopped; the final focused runs above use one worker and pass. No application workaround was added. The old 07:00 restriction was Rails’ future-migration guard, not a test failure; it no longer applies.
 
-QueryCounter fixtures add four real enrollments/submissions/grants and verify flat queue/workspace counts. The Off parity test checks nil, future and closed windows plus submit results. Independent Opus review of `a42d8562` separately confirmed byte-identical Lance-shaped payloads and submit outcomes against main; its P1/P2 repros now have regression tests and browser checks.
+QueryCounter fixtures add four real enrollments/submissions/grants and verify flat queue/workspace counts. The Off parity test checks nil, future and closed windows plus submit results. Independent Opus review of `a42d8562` separately confirmed byte-identical running-program payloads and submit outcomes against main; its P1/P2 repros now have regression tests and browser checks.
 
 Not run: WebKit/mobile Safari (unsupported on this mini) and native device interactions. Chromium resizing and Jest do not establish native-device behavior.
 

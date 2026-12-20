@@ -11,7 +11,7 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { MarkdownText } from '../components/shared/MarkdownRenderer'
 import { FormattedMessage } from '../pages/shared/Messages'
-import { lanceNov11Markdown, literalBackslashParagraphs, overlappingMarkParagraphs, realMessagePatterns, unflankedPunctuationParagraphs } from './markdownFixtures'
+import { gitInitReplyMarkdown, literalBackslashParagraphs, overlappingMarkParagraphs, realMessagePatterns, unflankedPunctuationParagraphs } from './markdownFixtures'
 import { editorJsonToMarkdown } from './messageFormat'
 
 /**
@@ -138,7 +138,7 @@ const SUPPORTED_SYNTAX = [
   '- ```rb\n  puts 1\n  ```',
   '- ```rb\n  puts 1\n- Next step',
   '1. Run\n   ```bash\n   ls -a\n2. Check',
-  lanceNov11Markdown,
+  gitInitReplyMarkdown,
 ]
 
 describe('message and long-form renderers agree on the supported syntax', () => {

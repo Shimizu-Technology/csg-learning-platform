@@ -14,7 +14,7 @@ Architecture: React 19/Vite/Tailwind web on Netlify; Rails JSON API on Render Si
 
 Required fix acceptance: profile Message opens the right cohort-scoped DM; direct URL/reload and channel routes work; saved drafts survive route changes; thread/root and other-conversation drafts stay separate; formatting and sending remain usable. Additional confirmed access/cohort defects require regression cases and their affected acceptance before merge.
 
-Production fixture: existing signed-in CSGAdmin Chrome session, cohort 1 student 6 and existing DM 8. User browser is borrowed. Production actions are read/navigation only, including reopening the existing DM. No real student messages, grades, enrollment edits, payments, invitations, or content publication. Local simulated communication must be explicitly marked as simulation. Destructive/provider cases need isolated fixtures and must not mutate live records.
+Production fixture: existing signed-in CSGAdmin Chrome session, a current student's profile and an existing DM. User browser is borrowed. Production actions are read/navigation only, including reopening the existing DM. No real student messages, grades, enrollment edits, payments, invitations, or content publication. Local simulated communication must be explicitly marked as simulation. Destructive/provider cases need isolated fixtures and must not mutate live records.
 
 ## Scenario ledger
 
@@ -22,7 +22,7 @@ Each ID counts once. Desktop Chrome is required for the production investigation
 
 | ID | Journey / expected outcome | Environment | Status | Evidence / limits |
 |---|---|---|---|---|
-| Q01 | Student Learning → Message opens matching DM/composer | Production admin + fixed isolated component | failed → fixed locally | Production profile Learning → DM 8 reproduced the global boundary. Exact console stack maps to draft restoration. Fixed real component: profile → DM at 1440×900 passed. Production release retest pending. |
+| Q01 | Student Learning → Message opens matching DM/composer | Production admin + fixed isolated component | failed → fixed locally | Production profile Learning → an existing DM reproduced the global boundary. Exact console stack maps to draft restoration. Fixed real component: profile → DM at 1440×900 passed. Production release retest pending. |
 | Q02 | Reload/deep-link existing DM opens composer | Fixed isolated component | passed | DM reload rendered history and composer; concurrent React/Tiptap regressions restore saved DM/channel drafts. Production release retest pending. |
 | Q03 | Main Messages → channel → existing DM, context preserved | Production admin + isolated component | passed | Production Messages list → existing DM worked; drawer linked to matching full workspace. Fixed phone channel selection and desktop DM entry passed. |
 | Q04 | Draft preserved across DM/channel navigation and reload | Isolated local fixture | passed | Typed different DM/channel drafts; switching restored each; DM reload retained its draft. |

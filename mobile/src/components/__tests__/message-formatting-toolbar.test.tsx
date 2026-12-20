@@ -6,12 +6,12 @@ import { MessageFormattingToolbar } from '../message-formatting-toolbar';
 // babel-jest hoists this above the imports.
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? false : () => null }));
 
-const lance = '**What `git init` does:** it turns the folder into a repo.\n\n```bash\ncd ~\nls -a\n```';
+const gitInitReply = '**What `git init` does:** it turns the folder into a repo.\n\n```bash\ncd ~\nls -a\n```';
 
 describe('MessageFormattingToolbar Preview (Markdown mode)', () => {
   it('shows the draft through the message renderer and hides it again', () => {
     const screen = render(
-      <MessageFormattingToolbar value={lance} selection={{ start: 0, end: 0 }} visible onChange={jest.fn()} onSelectionChange={jest.fn()} onComposerFocus={jest.fn()} onLimitExceeded={jest.fn()} />,
+      <MessageFormattingToolbar value={gitInitReply} selection={{ start: 0, end: 0 }} visible onChange={jest.fn()} onSelectionChange={jest.fn()} onComposerFocus={jest.fn()} onLimitExceeded={jest.fn()} />,
     );
     expect(screen.queryByTestId('composer-preview')).toBeNull();
     fireEvent.press(screen.getByLabelText('Preview'));

@@ -13,11 +13,10 @@ const codeBlock = (language: string, code: string): JSONContent => ({ type: 'cod
 const item = (...content: JSONContent[]): JSONContent => ({ type: 'listItem', content: [paragraph(...content)] })
 
 /**
- * Leon's Nov 11, 2026 reply to Lance (git init in the home folder), rebuilt
- * from the Brain Dump notes as the composer would hold it: bold labels with
- * inline code inside, two fenced command blocks, and a numbered list.
+ * A reply about running git init in the home folder: bold labels with inline
+ * code, two command blocks and a numbered list.
  */
-export const lanceNov11Editor: JSONContent = {
+export const gitInitReplyEditor: JSONContent = {
   type: 'doc',
   content: [
     paragraph(text('Good news first: your push worked. The repo has your README and "first commit".')),
@@ -25,7 +24,7 @@ export const lanceNov11Editor: JSONContent = {
       text('What ', 'bold'), text('git init', 'bold', 'code'), text(' does:', 'bold'),
       text(' it turns the current folder into a Git repo by adding a hidden '), text('.git', 'code'),
       text(' folder. You ran GitHub\'s "create a new repo" commands from your home folder, so '),
-      text('/home/lhsin', 'code'), text(' became a repo. Rails hid this before because '),
+      text('/home/student', 'code'), text(' became a repo. Rails hid this before because '),
       text('rails new', 'code'), text(' runs it for you.'),
     ),
     paragraph(text('See it:', 'bold'), text(' from your home folder, run')),
@@ -42,10 +41,10 @@ export const lanceNov11Editor: JSONContent = {
   ],
 }
 
-export const lanceNov11Markdown = [
+export const gitInitReplyMarkdown = [
   'Good news first: your push worked. The repo has your README and "first commit".',
   '',
-  '**What `git init` does:** it turns the current folder into a Git repo by adding a hidden `.git` folder. You ran GitHub\'s "create a new repo" commands from your home folder, so `/home/lhsin` became a repo. Rails hid this before because `rails new` runs it for you.',
+  '**What `git init` does:** it turns the current folder into a Git repo by adding a hidden `.git` folder. You ran GitHub\'s "create a new repo" commands from your home folder, so `/home/student` became a repo. Rails hid this before because `rails new` runs it for you.',
   '',
   '**See it:** from your home folder, run',
   '',
