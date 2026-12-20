@@ -505,3 +505,31 @@ it('describes each review separately in a mixed catalog', async () => {
   expect(cards[3].textContent).toContain('No project review')
   expect(cards[3].textContent).not.toContain('business days')
 })
+
+it.each([
+  ['terms', { data: null, errorCode: 'purchase_terms_required', error: 'Review the course terms.', errorPurchaseTerms: { version: 'pt-new', text: 'Placeholder new terms.' } }],
+  ['a checkout link', { data: { url: '#first-course-checkout' } }],
+])('drops %s that arrive after the buyer opens another course', async (_label, late) => {
+  window.location.hash = ''
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [
+    { ...offering, purchase_terms_required: false },
+    { ...offering, id: 14, name: 'Second course', purchase_terms_required: false },
+  ] } })
+  let answer: (value: unknown) => void = () => {}
+  state.startCourseCheckout.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/courses']}>
+      <Link to="/courses?offering_id=14">Open second course</Link>
+      <CourseCatalog />
+    </MemoryRouter>,
+  ))
+  await act(async () => [...container.querySelectorAll('button')].find(el => el.textContent?.includes('Continue to secure checkout'))!.click())
+  expect(state.startCourseCheckout).toHaveBeenCalledWith(13)
+  await act(async () => [...container.querySelectorAll('a')].find(el => el.textContent === 'Open second course')!.click())
+  await act(async () => answer(late))
+  expect(container.textContent).not.toContain('Placeholder new terms.')
+  expect(container.textContent).toContain('Second course')
+  expect(window.location.hash).toBe('')
+})
