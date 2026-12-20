@@ -167,7 +167,10 @@ class CourseCheckout
     raise setup_error if setup_error
 
     purchase.with_lock do
-      cohort.with_lock { check_sales!(cohort, user) }
+      # Read again without locking the course: the Stripe request below can be
+      # slow, and the course row must stay free for enrollments and staff edits.
+      # A saved attempt already keeps the test student from being changed.
+      check_sales!(cohort.reload, user)
       # Another caller/webhook may have resolved this attempt while we waited.
       raise Unavailable, "This purchase needs a status check" unless purchase.status == "pending" && purchase.checkout_attempt == attempt
       return purchase.checkout_url if purchase.stripe_session_id.present? && purchase.checkout_url.present?

@@ -57,7 +57,17 @@ it.each([false, true])('shows Not open yet without identifying a test student (s
   await act(async () => root.render(<MemoryRouter initialEntries={['/courses/course-python']}><Routes><Route path="/courses/:slug" element={<CourseCatalog />} /></Routes></MemoryRouter>))
   expect(container.textContent).toContain('Python')
   expect(container.textContent).toContain('Not open yet')
-  expect(container.textContent).not.toMatch(/test student|continue checkout|secure checkout|check enrollment confirmation/i)
+  expect(container.textContent).not.toMatch(/test student|continue checkout|secure checkout/i)
+  // Someone who already paid can still reach their confirmation after sales close.
+  const paid = [...container.querySelectorAll('a')].find(link => link.textContent === 'Already paid? Check your enrollment')
+  expect(Boolean(paid)).toBe(signedIn)
+  if (signedIn) expect(paid!.getAttribute('href')).toContain('checkout=return&purchase_id=20')
+})
+
+it('keeps the guided wording when enrollment is closed', async () => {
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, course_delivery: 'guided', checkout_available: false }] } })
+  await render('/courses?offering_id=13')
+  expect(container.textContent).toContain('Enrollment is not open yet')
 })
 
 it('offers checkout to the signed-in student with access to a restricted course', async () => {

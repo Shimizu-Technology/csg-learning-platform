@@ -501,7 +501,12 @@ export function CourseCatalog() {
                 {user?.is_staff ? <p className="text-sm text-ink-secondary">Staff preview — students see the enrollment button here.</p>
                   : enrolled ? <LinkButton to={`/dashboard?cohort_id=${offering.id}`} size="lg" shape="brand">Open course <ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
                   : returning ? null
-                  : notOpen ? <span className="inline-flex min-h-12 items-center text-sm font-bold text-ink-muted">Not open yet</span>
+                  : notOpen ? (
+                    <div className="flex flex-wrap items-center gap-x-4">
+                      <span className="inline-flex min-h-12 items-center text-sm font-bold text-ink-muted">{isGuided ? 'Enrollment is not open yet' : 'Not open yet'}</span>
+                      {pendingPurchase && <Link to={`${returnCoursePath}?checkout=return&purchase_id=${pendingPurchase.id}&offering_id=${offering.id}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink">Already paid? Check your enrollment</Link>}
+                    </div>
+                  )
                   : pendingPurchase && (isCanceled || openCheckoutNotice?.cohortId === offering.id) ? (
                     <CourseCheckoutStatus
                       key={pendingPurchase.id}
