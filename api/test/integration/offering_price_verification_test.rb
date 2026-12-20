@@ -20,7 +20,7 @@ class OfferingPriceVerificationTest < ActionDispatch::IntegrationTest
     lesson.content_blocks.create!(block_type: :text, body: "Synthetic lesson", position: 0)
     @cohort = Cohort.create!(name: "Python course", curriculum: curriculum, start_date: Date.current, course_delivery: "self_paced",
       status: :active, public_title: "Python course", public_description: "Learn Python", public_image_url: "https://example.test/course.png",
-      stripe_price_id: "price_verified_python", public_price_cents: 39_900)
+      stripe_price_id: "price_verified_python", public_price_cents: 39_900, purchase_terms_text: "Placeholder course terms.")
     @cohort.instructors << @instructor
     @cohort.update!(support_instructor: @instructor)
     @path = "/api/v1/cohorts/#{@cohort.id}"

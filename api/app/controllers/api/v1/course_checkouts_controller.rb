@@ -37,10 +37,22 @@ module Api
         else "pending"
         end
         default_name = purchase.cohort.guided? ? "Small-class course" : "Self-paced course"
-        render json: { status: state, can_resume: purchase.checkout_resumable?,
-          can_continue: purchase.status == "expired" || (purchase.status == "pending" && purchase.stripe_session_id.present?), purchase_id: purchase.id,
+        can_resume = purchase.checkout_resumable?
+        can_continue = purchase.status == "expired" || (purchase.status == "pending" && purchase.stripe_session_id.present?)
+        needs_terms = purchase.cohort.purchase_terms_required? &&
+          (can_continue || can_resume) &&
+          (purchase.status == "expired" || !purchase.purchase_terms_accepted?)
+        terms = needs_terms ? purchase.cohort.public_purchase_terms : nil
+        payload = {
+          status: state,
+          can_resume: can_resume,
+          can_continue: can_continue,
+          purchase_id: purchase.id,
           cohort: { id: purchase.cohort_id, name: purchase.cohort.public_title.presence || default_name, slug: purchase.cohort.public_slug, unlisted: purchase.cohort.unlisted? },
-          enrollment_id: state == "fulfilled" ? enrollment.id : nil }
+          enrollment_id: state == "fulfilled" ? enrollment.id : nil
+        }
+        payload[:purchase_terms] = terms if terms
+        render json: payload
       end
 
       # Only an explicit click asks Stripe; profile loading remains local and batched.
@@ -61,13 +73,25 @@ module Api
 
       def create
         cohort = cohort_scope.find(params.require(:cohort_id))
-        render json: { url: CourseCheckout.start!(user: current_user, cohort: cohort) }
+        render json: {
+          url: CourseCheckout.start!(
+            user: current_user,
+            cohort: cohort,
+            purchase_terms_version: params[:purchase_terms_version],
+            confirmed_adult: params[:confirmed_adult] == true
+          )
+        }
       rescue ActiveRecord::RecordNotFound
         render json: { error: "Course not found" }, status: :not_found
       rescue CourseCheckout::CohortFull => error
         render json: { error: error.message, code: "cohort_full" }, status: :conflict
       rescue CourseCheckout::PriceChanged => error
         render json: { error: error.message, code: "price_changed" }, status: :conflict
+      rescue CourseCheckout::PurchaseTermsRequired => error
+        payload = { error: error.message, code: "purchase_terms_required" }
+        terms = cohort&.public_purchase_terms
+        payload[:purchase_terms] = terms if terms
+        render json: payload, status: :unprocessable_entity
       rescue CourseCheckout::Unavailable => error
         render json: { error: error.message }, status: :unprocessable_entity
       rescue Stripe::StripeError => error

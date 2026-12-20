@@ -9,7 +9,7 @@ import { UnsavedChangesGuard } from '../shared/UnsavedChangesGuard'
 import { Button } from '../ui/Button'
 
 const steps = ['Curriculum', 'Support instructor', 'Pricing', 'Catalog page', 'Readiness', 'Publish']
-const labels: Record<string, string> = { curriculum_assigned: 'Active curriculum assigned', price_set: 'Stripe price and display price set', price_verified: 'Price verified in Stripe', support_instructor_set: 'Support instructor assigned', published_content: 'Curriculum has published content', cohort_active: 'Cohort is active', catalog_copy: 'Public title, description and image set', school_checkout_enabled: 'School checkout is on' }
+const labels: Record<string, string> = { curriculum_assigned: 'Active curriculum assigned', price_set: 'Stripe price and display price set', price_verified: 'Price verified in Stripe', support_instructor_set: 'Support instructor assigned', published_content: 'Curriculum has published content', cohort_active: 'Cohort is active', purchase_terms_set: 'Course purchase terms written', catalog_copy: 'Public title, description and image set', school_checkout_enabled: 'School checkout is on' }
 export function SetupWizard({ cohort, onSaved }: { cohort: CohortDetail; onSaved: () => void }) {
   const [step, setStep] = useState(0)
   const [curricula, setCurricula] = useState<CurriculumSummary[]>([])

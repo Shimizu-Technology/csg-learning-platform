@@ -9791,6 +9791,15 @@
                   "cohort_id": {
                     "type": "integer",
                     "minimum": 1
+                  },
+                  "purchase_terms_version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "confirmed_adult": {
+                    "type": "boolean"
                   }
                 }
               }
@@ -9814,6 +9823,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CourseCheckoutConflictError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Checkout unavailable or current course purchase terms and 18-or-older confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseCheckoutUnprocessableError"
                 }
               }
             }
@@ -29787,6 +29806,9 @@
               "cohort_active": {
                 "type": "boolean"
               },
+              "purchase_terms_set": {
+                "type": "boolean"
+              },
               "catalog_copy": {
                 "type": "boolean"
               },
@@ -32599,6 +32621,9 @@
                   },
                   "cohort_active": {
                     "type": "boolean"
+                  },
+                  "purchase_terms_set": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -32689,6 +32714,26 @@
               },
               "self_paced_support_weeks": {
                 "type": "integer"
+              },
+              "purchase_terms_text": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purchase_terms_version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "guided_access_ends_on": {
                 "anyOf": [
@@ -34976,6 +35021,21 @@
           "includes_individual_project_review": {
             "type": "boolean"
           },
+          "purchase_terms_required": {
+            "type": "boolean"
+          },
+          "purchase_terms_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purchase_terms_text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "outcomes": {
             "type": [
               "string",
@@ -35092,6 +35152,9 @@
           "instructor_message_weeks",
           "instructor_response_target",
           "includes_individual_project_review",
+          "purchase_terms_required",
+          "purchase_terms_version",
+          "purchase_terms_text",
           "outcomes",
           "duration",
           "prerequisites",
@@ -46779,6 +46842,16 @@
           "self_paced_support_weeks": {
             "type": "integer"
           },
+          "purchase_terms_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "guided_access_ends_on": {
             "anyOf": [
               {
@@ -47601,6 +47674,43 @@
           }
         }
       },
+      "CoursePurchaseTerms": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "text"
+        ],
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "CourseCheckoutUnprocessableError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "purchase_terms_required"
+            ]
+          },
+          "purchase_terms": {
+            "$ref": "#/components/schemas/CoursePurchaseTerms"
+          }
+        }
+      },
       "CourseCheckoutConflictError": {
         "type": "object",
         "additionalProperties": false,
@@ -47688,6 +47798,9 @@
               "integer",
               "null"
             ]
+          },
+          "purchase_terms": {
+            "$ref": "#/components/schemas/CoursePurchaseTerms"
           }
         }
       },

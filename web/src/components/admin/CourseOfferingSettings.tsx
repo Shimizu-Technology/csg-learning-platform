@@ -15,6 +15,7 @@ const checklist = {
   support_instructor_set: 'Active support instructor assigned to this cohort',
   published_content: 'Selected modules contain a published lesson with content',
   cohort_active: 'Cohort is active',
+  purchase_terms_set: 'Course purchase terms written',
   catalog_copy: 'Public title, description and image set',
   school_checkout_enabled: 'School checkout is on',
 }
@@ -22,6 +23,7 @@ const readinessTargets: Partial<Record<keyof typeof checklist, string>> = {
   price_set: 'offering-price',
   price_verified: 'offering-stripe-price',
   cohort_active: 'cohort-status',
+  purchase_terms_set: 'offering-purchase-terms',
   catalog_copy: 'offering-public-title',
   school_checkout_enabled: 'offering-school-checkout',
 }
@@ -40,6 +42,8 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
   const [instructor, setInstructor] = useState(String(cohort.support_instructor_id || ''))
   const [months, setMonths] = useState(String(cohort.self_paced_access_months))
   const [weeks, setWeeks] = useState(String(cohort.self_paced_support_weeks))
+  const [purchaseTerms, setPurchaseTerms] = useState(cohort.purchase_terms_text || '')
+  const [purchaseTermsVersion, setPurchaseTermsVersion] = useState(cohort.purchase_terms_version || null)
   const [seatLimit, setSeatLimit] = useState(cohort.seat_limit == null ? '' : String(cohort.seat_limit))
   const [visible, setVisible] = useState(cohort.public_checkout_enabled)
   const [unlisted, setUnlisted] = useState(cohort.unlisted ?? false)
@@ -76,20 +80,31 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
   const priceVerified = Boolean(verification && verification.price_cents === priceCents && verification.stripe_price_id === stripePriceId)
   const savedPriceVerified = verification?.price_cents === cohort.public_price_cents && verification?.stripe_price_id === cohort.stripe_price_id
   const formattedPrice = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(priceCents / 100)
+  const [serverReadiness, setServerReadiness] = useState<Record<string, boolean> | null>(null)
+  const [schoolCheckout, setSchoolCheckout] = useState<components['schemas']['SetupReadinessResponse']['school_checkout'] | null>(null)
+  const showsPurchaseTerms = serverReadiness
+    ? 'purchase_terms_set' in serverReadiness
+    : !isGuided && 'purchase_terms_set' in cohort.offering_readiness
   const readiness = {
     ...cohort.offering_readiness,
     price_set: priceSet,
     price_verified: priceVerified,
     support_instructor_set: instructors.some((entry) => String(entry.id) === instructor),
+    ...(showsPurchaseTerms ? { purchase_terms_set: purchaseTerms.trim().length > 0 } : {}),
   }
-  const [serverReadiness, setServerReadiness] = useState<Record<string, boolean> | null>(null)
-  const [schoolCheckout, setSchoolCheckout] = useState<components['schemas']['SetupReadinessResponse']['school_checkout'] | null>(null)
   useEffect(() => {
     let active = true
     setServerReadiness(null)
     const timer = setTimeout(() => {
       if (typeof api.getSetupReadiness !== 'function') return
-      const req = api.getSetupReadiness(cohort.id, { ...marketing, course_delivery: courseDelivery, public_price_cents: price ? priceCents : null, stripe_price_id: stripePrice.trim() || null, support_instructor_id: instructor ? Number(instructor) : null })
+      const req = api.getSetupReadiness(cohort.id, {
+        ...marketing,
+        course_delivery: courseDelivery,
+        public_price_cents: price ? priceCents : null,
+        stripe_price_id: stripePrice.trim() || null,
+        support_instructor_id: instructor ? Number(instructor) : null,
+        ...(!isGuided ? { purchase_terms_text: purchaseTerms } : {}),
+      })
       if (!req) return
       void req.then(r => {
         if (active && r.data && !r.error && !r.fromCache) {
@@ -99,7 +114,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       }).catch(() => { if (active) setError('Readiness unavailable. Refresh before publishing.') })
     }, 250)
     return () => { active = false; clearTimeout(timer) }
-  }, [cohort.id, courseDelivery, price, priceCents, stripePrice, instructor, marketing, verification])
+  }, [cohort.id, courseDelivery, isGuided, price, priceCents, stripePrice, instructor, marketing, purchaseTerms, verification])
   const checkoutEnabled = schoolCheckout?.enabled === true
   const ready = checkoutEnabled && priceVerified && serverReadiness !== null && Object.values(serverReadiness).every(Boolean)
   useEffect(() => {
@@ -110,6 +125,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       stripe_price_id: stripePrice.trim() || null,
       support_instructor_id: instructor ? Number(instructor) : null,
       ...(!isGuided ? { self_paced_access_months: Number(months), self_paced_support_weeks: Number(weeks) } : {}),
+      ...(showsPurchaseTerms ? { purchase_terms_text: purchaseTerms } : {}),
       seat_limit: parsedSeatLimit,
       ...(checkoutEnabled ? { public_checkout_enabled: visible && (cohort.public_checkout_enabled || priceVerified) } : {}),
       unlisted,
@@ -118,10 +134,11 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
       if (key === 'seat_limit') return cohort.seat_limit ?? null
       if (key === 'unlisted') return cohort.unlisted ?? false
       if (key === 'stripe_price_id') return cohort.stripe_price_id || null
+      if (key === 'purchase_terms_text') return cohort.purchase_terms_text || ''
       return (cohort as unknown as Record<string, unknown>)[key] ?? (key.startsWith('public_') && key !== 'public_price_cents' && key !== 'public_checkout_enabled' ? '' : null)
     }
     onDraftChange(Object.fromEntries(Object.entries(patch).filter(([key, value]) => !Object.is(value, baseline(key)))))
-  }, [price, priceCents, stripePrice, instructor, months, weeks, parsedSeatLimit, visible, unlisted, isGuided, priceVerified, checkoutEnabled, cohort, onDraftChange, marketing])
+  }, [price, priceCents, stripePrice, instructor, months, weeks, purchaseTerms, showsPurchaseTerms, parsedSeatLimit, visible, unlisted, isGuided, priceVerified, checkoutEnabled, cohort, onDraftChange, marketing])
   const Form = onDraftChange ? 'div' : 'form'
   function editPrice(setValue: (value: string) => void, value: string) {
     setValue(value)
@@ -165,6 +182,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
         stripe_price_id: stripePrice.trim() || null,
         support_instructor_id: instructor ? Number(instructor) : null,
         ...(!isGuided ? { self_paced_access_months: Number(months), self_paced_support_weeks: Number(weeks) } : {}),
+        ...(showsPurchaseTerms ? { purchase_terms_text: purchaseTerms } : {}),
         seat_limit: parsedSeatLimit,
         ...(checkoutEnabled && visible !== cohort.public_checkout_enabled ? { public_checkout_enabled: visible } : {}),
         ...(unlisted !== (cohort.unlisted ?? false) ? { unlisted } : {}),
@@ -174,6 +192,10 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
         setVerification(response.data.cohort.offering_price_verified ?? null)
         setVisible(response.data.cohort.public_checkout_enabled ?? false)
         setUnlisted(response.data.cohort.unlisted ?? false)
+        if ('purchase_terms_text' in response.data.cohort) {
+          setPurchaseTerms(response.data.cohort.purchase_terms_text || '')
+          setPurchaseTermsVersion(response.data.cohort.purchase_terms_version || null)
+        }
         setMessage('Course offering saved.')
         await onSaved()
       }
@@ -249,8 +271,25 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
           <label className="text-sm font-semibold">Lesson access (months)<input className="app-control mt-1 min-h-11 w-full" required type="number" min="1" step="1" value={months} onChange={(event) => setMonths(event.target.value)} /></label>
           <label className="text-sm font-semibold">Help period (weeks)<input className="app-control mt-1 min-h-11 w-full" required type="number" min="1" step="1" value={weeks} onChange={(event) => setWeeks(event.target.value)} /></label>
         </>}
+        {showsPurchaseTerms && (
+          <label className="text-sm font-semibold sm:col-span-2">
+            Course purchase terms
+            <textarea
+              id="offering-purchase-terms"
+              rows={6}
+              className="app-control mt-1 w-full"
+              aria-describedby="offering-purchase-terms-help"
+              value={purchaseTerms}
+              onChange={(event) => setPurchaseTerms(event.target.value)}
+            />
+            <span id="offering-purchase-terms-help" className="mt-1 block text-xs font-normal leading-5 text-ink-secondary">
+              Shown to buyers before payment along with the 18-or-older confirmation. Editing this text creates a new version for future checkout attempts; open checkouts keep the version already accepted.
+              {purchaseTermsVersion && purchaseTerms.trim() === (cohort.purchase_terms_text || '').trim() ? ` Current version: ${purchaseTermsVersion}.` : ''}
+            </span>
+          </label>
+        )}
       </div>
-      <div><h3 className="text-sm font-bold">Checkout readiness</h3><ul className="mt-2 space-y-2">{(Object.keys(checklist) as Array<keyof typeof checklist>).map((key) => {
+      <div><h3 className="text-sm font-bold">Checkout readiness</h3><ul className="mt-2 space-y-2">{(Object.keys(checklist) as Array<keyof typeof checklist>).filter((key) => key !== 'purchase_terms_set' || showsPurchaseTerms).map((key) => {
         const complete = key === 'price_verified' ? priceVerified : (serverReadiness ?? readiness)[key as keyof typeof readiness]
         const Icon = complete ? CheckCircle : Circle
         const targetId = readinessTargets[key]

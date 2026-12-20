@@ -14,7 +14,8 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     @cohort = Cohort.create!(
       curriculum: @curriculum, name: "Python at your pace", start_date: LearningCalendar.today,
       status: :active, cohort_type: :workshop, course_delivery: "self_paced",
-      public_checkout_enabled: true, stripe_price_id: "price_test_python", public_price_cents: 14_900
+      public_checkout_enabled: true, stripe_price_id: "price_test_python", public_price_cents: 14_900,
+      purchase_terms_text: "Placeholder course terms."
     )
     @cohort.cohort_instructor_assignments.create!(user: @instructor)
     @cohort.update!(support_instructor: @instructor)
@@ -198,12 +199,12 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     ENV["FRONTEND_URL"] = "https://learn.example.test"
     CourseCheckout.define_singleton_method(:client) { fake_client }
     CourseCheckout.define_singleton_method(:enabled?) { true }
-    assert_equal "https://checkout.stripe.test/new", CourseCheckout.start!(user: @student, cohort: @cohort)
+    assert_equal "https://checkout.stripe.test/new", CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args)
     assert_equal "cs_new", purchase.reload.stripe_session_id
     assert_equal "pending", purchase.status
     assert_match(/\Acsglearn[a-z]{8}\z/, purchase.integration_identifier)
     purchase.update!(status: "failed", checkout_url: nil, checkout_expires_at: nil)
-    CourseCheckout.start!(user: @student, cohort: @cohort)
+    CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args)
     assert_equal [ purchase.integration_identifier, purchase.integration_identifier ], identifiers
   ensure
     CourseCheckout.define_singleton_method(:client, original_client) if original_client
@@ -800,7 +801,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
       @cohort.update!(stripe_price_id: "price_new_#{status}", public_price_cents: 19_900, self_paced_access_months: 3, self_paced_support_weeks: 2)
       stamp_verified_offering_price(@cohort)
       with_checkout_client do |_sessions, requests|
-        CourseCheckout.start!(user: @student, cohort: @cohort)
+        CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args)
         assert_equal [ 3, 2, 19_900, "price_new_#{status}" ], purchase.reload.attributes.values_at("access_months", "support_weeks", "price_cents", "stripe_price_id")
         assert_equal "price_new_#{status}", requests.sole.first.dig(:line_items, 0, :price)
       end
@@ -843,7 +844,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     purchase.update!(checkout_url: "https://checkout.stripe.test/stale", checkout_expires_at: 1.hour.from_now,
       checkout_attempt: { key: "original-attempt" })
     with_checkout_client do |_sessions, requests|
-      as_user(@student) { post "/api/v1/course_checkouts", params: { cohort_id: @cohort.id }, headers: auth_headers, as: :json }
+      as_user(@student) { post "/api/v1/course_checkouts", params: { cohort_id: @cohort.id, **terms_acceptance_args }, headers: auth_headers, as: :json }
       assert_response :success
       assert_equal "https://checkout.stripe.test/new", JSON.parse(response.body).fetch("url")
       assert_equal "cs_new", purchase.reload.stripe_session_id
@@ -878,7 +879,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
 
   test "definitive price setup failure is retryable and never pending payment" do
     with_checkout_client(price_amount: 1) do |_sessions, requests|
-      assert_raises(CourseCheckout::Unavailable) { CourseCheckout.start!(user: @student, cohort: @cohort) }
+      assert_raises(CourseCheckout::Unavailable) { CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args) }
       purchase = @student.course_purchases.sole
       assert_empty requests
       assert_equal "setup_failed", local_status(purchase).fetch("status")
@@ -886,7 +887,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
       assert_empty JSON.parse(response.body).fetch("purchases")
     end
     with_checkout_client do
-      assert_equal "https://checkout.stripe.test/new", CourseCheckout.start!(user: @student, cohort: @cohort)
+      assert_equal "https://checkout.stripe.test/new", CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args)
       assert_equal "cs_new", @student.course_purchases.sole.stripe_session_id
     end
   end
@@ -894,7 +895,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
   test "renewal price setup failure clears only the confirmed expired session" do
     purchase = purchase_record
     with_checkout_client(price_amount: 1) do
-      assert_raises(CourseCheckout::Unavailable) { CourseCheckout.start!(user: @student, cohort: @cohort) }
+      assert_raises(CourseCheckout::Unavailable) { CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args) }
       assert_equal "setup_failed", local_status(purchase).fetch("status")
       assert_nil purchase.reload.stripe_session_id
     end
@@ -921,7 +922,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
         raise Stripe::APIConnectionError, "timeout after send" if calls == 1
         OpenStruct.new(id: "cs_resumed", url: "https://checkout.stripe.test/resumed", expires_at: 1.hour.from_now.to_i)
       end
-      assert_raises(Stripe::APIConnectionError) { CourseCheckout.start!(user: @student, cohort: @cohort) }
+      assert_raises(Stripe::APIConnectionError) { CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args) }
       purchase = @student.course_purchases.sole
       result = local_status(purchase)
       assert_equal "starting", result.fetch("status")
@@ -938,7 +939,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
   test "uncertain request outside idempotency window requires reconciliation" do
     with_checkout_client do |sessions, requests|
       sessions.define_singleton_method(:create) { |_params, _opts| raise Stripe::APIConnectionError, "timeout" }
-      assert_raises(Stripe::APIConnectionError) { CourseCheckout.start!(user: @student, cohort: @cohort) }
+      assert_raises(Stripe::APIConnectionError) { CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args) }
       travel 25.hours do
         assert_raises(CourseCheckout::Unavailable) { CourseCheckout.start!(user: @student, cohort: @cohort) }
         assert_equal false, local_status(@student.course_purchases.sole).fetch("can_resume")
@@ -970,7 +971,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     assert_not fresh.public_checkout_enabled?
     assert_not fresh.purchase_ready?
     fresh.cohort_instructor_assignments.create!(user: @instructor)
-    as_user(admin) { patch "/api/v1/cohorts/#{fresh.id}", params: { stripe_price_id: "price_configured", public_price_cents: 14_900, support_instructor_id: @instructor.id, self_paced_access_months: 4, self_paced_support_weeks: 2 }, headers: auth_headers, as: :json }
+    as_user(admin) { patch "/api/v1/cohorts/#{fresh.id}", params: { stripe_price_id: "price_configured", public_price_cents: 14_900, support_instructor_id: @instructor.id, self_paced_access_months: 4, self_paced_support_weeks: 2, purchase_terms_text: "Placeholder course terms." }, headers: auth_headers, as: :json }
     assert_response :success
     readiness = response.parsed_body.dig("cohort", "offering_readiness")
     assert_equal false, readiness.fetch("price_verified")
@@ -1015,7 +1016,12 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
   private
 
   def purchase_record
-    CoursePurchase.create!(user: @student, cohort: @cohort, stripe_price_id: @cohort.stripe_price_id, price_cents: 14_900, stripe_session_id: "cs_test")
+    CoursePurchase.create!(user: @student, cohort: @cohort, stripe_price_id: @cohort.stripe_price_id, price_cents: 14_900, stripe_session_id: "cs_test",
+      purchase_terms_acceptance: PurchaseTermsAcceptance.build(cohort: @cohort))
+  end
+
+  def terms_acceptance_args
+    { purchase_terms_version: @cohort.reload.purchase_terms_version, confirmed_adult: true }
   end
 
   def local_status(purchase)

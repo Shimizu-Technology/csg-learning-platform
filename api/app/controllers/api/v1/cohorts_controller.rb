@@ -470,7 +470,7 @@ module Api
         params.permit(:name, :cohort_type, :curriculum_id, :start_date, :end_date,
                        :github_organization_name, :repository_name, :requires_github, :status,
                        :public_outcomes, :public_duration, :public_prerequisites, :public_preview, :public_title, :public_description, :public_image_url, :course_delivery, :public_checkout_enabled, :unlisted, :seat_limit, :stripe_price_id, :support_instructor_id, :public_price_cents,
-                       :self_paced_access_months, :self_paced_support_weeks, :guided_access_ends_on, :guided_support_ends_on,
+                       :self_paced_access_months, :self_paced_support_weeks, :purchase_terms_text, :guided_access_ends_on, :guided_support_ends_on,
                        :guided_access_months, :guided_support_weeks, :review_sla_business_days, learner_pace_weeks: [])
       end
 
@@ -948,6 +948,11 @@ module Api
         %i[guided_access_months guided_support_weeks review_sla_business_days].each do |attribute|
           value = cohort.public_send(attribute)
           json[attribute] = value if value.present?
+        end
+
+        if cohort.purchase_terms_required? || cohort.purchase_terms_text.present?
+          json[:purchase_terms_text] = cohort.purchase_terms_text
+          json[:purchase_terms_version] = cohort.effective_purchase_terms_version
         end
 
         if include_students

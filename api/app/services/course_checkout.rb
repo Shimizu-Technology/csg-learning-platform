@@ -3,6 +3,7 @@ class CourseCheckout
   class SetupFailure < Unavailable; end
   class CohortFull < Unavailable; end
   class PriceChanged < Unavailable; end
+  class PurchaseTermsRequired < Unavailable; end
 
   def self.enabled?
     !!(ActiveModel::Type::Boolean.new.cast(ENV["COURSE_CHECKOUT_ENABLED"]) &&
@@ -72,9 +73,11 @@ class CourseCheckout
   end
   private_class_method :usd_price
 
-  def self.start!(user:, cohort:)
-    raise Unavailable, "Course checkout is not available" unless enabled? && cohort.purchase_ready?(require_verified_price: false)
+  def self.start!(user:, cohort:, purchase_terms_version: nil, confirmed_adult: false)
+    raise Unavailable, "Course checkout is not available" unless enabled? && cohort.purchase_ready?(require_verified_price: false, require_purchase_terms: false)
     raise Unavailable, "This course is already in your library" if user.enrollments.with_read_access.exists?(cohort: cohort)
+
+    adult_confirmed = confirmed_adult == true
 
     purchase = user.with_lock do
       if SchoolContext.enabled? && CoursePurchase.where(user: user, cohort: cohort, status: "paid").where("terms_snapshot ? 'fulfillment_attention'").exists?
@@ -90,6 +93,7 @@ class CourseCheckout
         open_purchase
       else
         raise Unavailable, "Course checkout is not available" unless cohort.offering_price_verification
+        verify_purchase_terms_acceptance!(cohort: cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
 
         CoursePurchase.create!(
           user: user,
@@ -108,9 +112,17 @@ class CourseCheckout
       raise Unavailable, "This course is already purchased" if purchase.status == "paid"
       raise Unavailable, "This purchase needs staff review" if %w[refunded disputed].include?(purchase.status)
       if purchase.status == "pending" && purchase.stripe_session_id.present?
+        needs_acceptance = cohort.purchase_terms_required? && !purchase.purchase_terms_accepted?
+        if needs_acceptance
+          verify_purchase_terms_acceptance!(cohort: cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
+        end
+
         session = client.v1.checkout.sessions.retrieve(purchase.stripe_session_id)
         raise Unavailable, "Your payment is being confirmed" if session.payment_status == "paid"
         if session.status == "open" && session.url.present?
+          if needs_acceptance
+            record_acceptance_for_open_purchase!(purchase: purchase, cohort: cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
+          end
           return session.url
         end
         raise Unavailable, "Checkout needs a status check; contact support" unless session.status == "expired"
@@ -119,11 +131,14 @@ class CourseCheckout
         unless purchase.checkout_resumable?
           raise Unavailable, "Checkout needs a status check; contact support before trying another payment"
         end
+        if cohort.purchase_terms_required? && !purchase.purchase_terms_accepted?
+          record_acceptance_for_open_purchase!(purchase: purchase, cohort: cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
+        end
         purchase.checkout_attempt
       else
         begin
-          prepare_attempt!(purchase, user, cohort)
-        rescue CohortFull, PriceChanged => error
+          prepare_attempt!(purchase, user, cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
+        rescue CohortFull, PriceChanged, PurchaseTermsRequired => error
           if purchase.status == "pending" && purchase.stripe_session_id.present?
             purchase.update!(status: "expired", checkout_url: nil, checkout_expires_at: nil)
           end
@@ -132,7 +147,7 @@ class CourseCheckout
         rescue SetupFailure => error
           # Reconciliation above proved any prior session expired; no new
           # session was requested. Commit the definitive failure before raising.
-          purchase.update!(status: "failed", stripe_session_id: nil, checkout_url: nil, checkout_expires_at: nil, checkout_attempt: nil)
+          purchase.update!(status: "failed", stripe_session_id: nil, checkout_url: nil, checkout_expires_at: nil, checkout_attempt: nil, purchase_terms_acceptance: nil)
           setup_error = error
           nil
         end
@@ -156,7 +171,9 @@ class CourseCheckout
     end
   end
 
-  def self.prepare_attempt!(purchase, user, cohort)
+  def self.prepare_attempt!(purchase, user, cohort, terms_version:, confirmed_adult:)
+    verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
+
     if purchase.stripe_session_id.present? && purchase.status != "failed"
       old_session = client.v1.checkout.sessions.retrieve(purchase.stripe_session_id)
       raise Unavailable, "Your payment is being confirmed" if old_session.payment_status == "paid"
@@ -184,6 +201,7 @@ class CourseCheckout
         raise PriceChanged, "The course price changed while checkout was starting. Reload and try again."
       end
       raise Unavailable, "Course checkout is not available" unless cohort.purchase_ready?
+      verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
       raise CohortFull, "This cohort is full" if cohort.full_for_checkout?(user: user)
 
       course_path = cohort.public_slug.present? ? "/courses/#{cohort.public_slug}" : "/courses"
@@ -200,11 +218,12 @@ class CourseCheckout
       }
 
       snapshot = CoursePurchase.terms_snapshot_for(cohort)
+      acceptance = cohort.purchase_terms_required? ? PurchaseTermsAcceptance.build(cohort: cohort) : nil
       purchase.update!(
         status: "pending", stripe_session_id: nil, checkout_url: nil, checkout_expires_at: nil,
         stripe_price_id: captured_price_id, price_cents: captured_price_cents,
         access_months: snapshot["access_months"], support_weeks: snapshot["support_weeks"],
-        terms_snapshot: snapshot, over_capacity: false,
+        terms_snapshot: snapshot, purchase_terms_acceptance: acceptance, over_capacity: false,
         integration_identifier: identifier,
         checkout_attempt: { key: "csg-course-#{purchase.id}-#{SecureRandom.uuid}", requested_at: Time.current.iso8601, params: params }
       )
@@ -212,4 +231,31 @@ class CourseCheckout
     purchase.checkout_attempt
   end
   private_class_method :prepare_attempt!
+
+  def self.verify_purchase_terms_acceptance!(cohort:, terms_version:, confirmed_adult:)
+    return unless cohort.purchase_terms_required?
+    raise Unavailable, "Course checkout is not available" unless cohort.purchase_terms_present?
+
+    current_version = cohort.effective_purchase_terms_version
+    unless terms_version.is_a?(String) && terms_version.present?
+      raise PurchaseTermsRequired, "Review and accept the course purchase terms before continuing."
+    end
+    if terms_version != current_version
+      raise PurchaseTermsRequired, "The course terms changed. Review the updated terms and confirm both boxes to continue."
+    end
+    unless confirmed_adult == true
+      raise PurchaseTermsRequired, "Confirm you are 18 or older before continuing."
+    end
+  end
+  private_class_method :verify_purchase_terms_acceptance!
+
+  def self.record_acceptance_for_open_purchase!(purchase:, cohort:, terms_version:, confirmed_adult:)
+    return unless cohort.purchase_terms_required?
+
+    cohort.with_lock do
+      verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
+      purchase.update!(purchase_terms_acceptance: PurchaseTermsAcceptance.build(cohort: cohort))
+    end
+  end
+  private_class_method :record_acceptance_for_open_purchase!
 end

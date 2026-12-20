@@ -1,0 +1,483 @@
+require "test_helper"
+require "minitest/mock"
+require "ostruct"
+require_relative "../support/offering_price_test_support"
+
+class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
+  include OfferingPriceTestSupport
+
+  TERMS_V1 = "Placeholder terms v1: access period, refund rule, and sales scope."
+  TERMS_V2 = "Placeholder terms v2: updated refund rule and sales scope."
+
+  setup do
+    @env = %w[ACTIVE_SCHOOL_SLUGS COURSE_CHECKOUT_ENABLED OPEN_COURSE_SIGNUPS STRIPE_RESTRICTED_KEY STRIPE_WEBHOOK_SECRET FRONTEND_URL].index_with { |k| ENV[k] }
+    ENV.update(
+      "ACTIVE_SCHOOL_SLUGS" => "csg,other-terms",
+      "COURSE_CHECKOUT_ENABLED" => "true",
+      "OPEN_COURSE_SIGNUPS" => "true",
+      "STRIPE_RESTRICTED_KEY" => "rk_test_purchase_terms",
+      "STRIPE_WEBHOOK_SECRET" => "whsec_test_purchase_terms",
+      "FRONTEND_URL" => "https://learn.example.test"
+    )
+
+    CsgSchoolBootstrap.new(apply: true).run unless School.csg
+    @csg = School.csg
+    @other_school = School.create!(slug: "other-terms", name: "Other School", time_zone: "America/Chicago")
+    SchoolCommunityPolicy.create!(
+      school: @other_school,
+      version: CommunityPolicy::VERSION,
+      privacy_url: CommunityPolicy::PRIVACY_URL,
+      terms_url: CommunityPolicy::TERMS_URL,
+      deletion_url: CommunityPolicy::DELETION_URL
+    )
+
+    @admin = create_user("admin", :admin)
+    @instructor = create_user("instructor", :instructor)
+    @buyer = create_user("buyer", :student)
+
+    @csg_admin_membership = @csg.school_memberships.create!(user: @admin, role: :admin, state: :active)
+    @csg.school_memberships.create!(user: @instructor, role: :instructor, state: :active)
+    @csg_buyer_membership = @csg.school_memberships.create!(user: @buyer, role: :student, state: :active)
+    @other_school.school_memberships.create!(user: @instructor, role: :instructor, state: :active)
+    @other_buyer_membership = @other_school.school_memberships.create!(user: @buyer, role: :student, state: :active)
+
+    CommunityPolicy.accept!(@buyer, version: CommunityPolicy::VERSION, context: SchoolContext.from_membership(@csg_buyer_membership))
+    CommunityPolicy.accept!(@buyer, version: CommunityPolicy::VERSION, context: SchoolContext.from_membership(@other_buyer_membership))
+
+    @csg_self_paced = build_offering(school: @csg, delivery: "self_paced", slug: "csg-self-paced-terms", terms: TERMS_V1)
+    @csg_guided = build_offering(school: @csg, delivery: "guided", slug: "csg-guided-terms", terms: nil)
+    @other_self_paced = build_offering(school: @other_school, delivery: "self_paced", slug: "other-self-paced-terms", terms: nil)
+
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+  end
+
+  teardown do
+    @env.each { |key, value| ENV[key] = value }
+  end
+
+  test "staff writes purchase terms, version changes when text changes, and missing terms block readiness" do
+    @csg_self_paced.update!(purchase_terms_text: nil, public_checkout_enabled: false)
+    assert_nil @csg_self_paced.purchase_terms_version
+    assert_equal false, @csg_self_paced.offering_readiness.fetch(:purchase_terms_set)
+    assert_not @csg_self_paced.purchase_ready?
+
+    # Guided CSG and other-school self-paced offerings do not require purchase terms.
+    refute @csg_guided.offering_readiness.key?(:purchase_terms_set)
+    assert @csg_guided.purchase_ready?
+    refute @other_self_paced.offering_readiness.key?(:purchase_terms_set)
+    assert @other_self_paced.purchase_ready?
+
+    # Cannot enable public checkout without purchase terms.
+    patch "/api/v1/cohorts/#{@csg_self_paced.id}",
+      params: { public_checkout_enabled: true },
+      headers: auth_headers(@admin), as: :json
+    assert_response :unprocessable_entity
+    assert_includes response.parsed_body.fetch("errors"), "Needed: Purchase terms set"
+
+    # Setup readiness previews unsaved terms text without persisting.
+    post "/api/v1/cohorts/#{@csg_self_paced.id}/setup_readiness",
+      params: { purchase_terms_text: TERMS_V1 },
+      headers: auth_headers(@admin), as: :json
+    assert_response :ok
+    assert_equal true, response.parsed_body.dig("readiness", "purchase_terms_set")
+    assert_nil @csg_self_paced.reload.purchase_terms_text
+
+    # Saving terms assigns a version and makes readiness pass.
+    patch "/api/v1/cohorts/#{@csg_self_paced.id}",
+      params: { purchase_terms_text: TERMS_V1 },
+      headers: auth_headers(@admin), as: :json
+    assert_response :ok
+    v1 = response.parsed_body.dig("cohort", "purchase_terms_version")
+    assert_match(/\Apt-[0-9a-f]{16}\z/, v1)
+    assert_equal TERMS_V1, response.parsed_body.dig("cohort", "purchase_terms_text")
+    assert_equal true, response.parsed_body.dig("cohort", "offering_readiness", "purchase_terms_set")
+
+    # Editing an unrelated field keeps the version stable.
+    patch "/api/v1/cohorts/#{@csg_self_paced.id}",
+      params: { public_duration: "4 hours" },
+      headers: auth_headers(@admin), as: :json
+    assert_response :ok
+    assert_equal v1, response.parsed_body.dig("cohort", "purchase_terms_version")
+
+    # Editing the terms text changes the version.
+    patch "/api/v1/cohorts/#{@csg_self_paced.id}",
+      params: { purchase_terms_text: TERMS_V2 },
+      headers: auth_headers(@admin), as: :json
+    assert_response :ok
+    v2 = response.parsed_body.dig("cohort", "purchase_terms_version")
+    assert_not_equal v1, v2
+
+    # Clearing terms (whitespace only) removes version and marks not ready.
+    patch "/api/v1/cohorts/#{@csg_self_paced.id}",
+      params: { purchase_terms_text: "   \n  " },
+      headers: auth_headers(@admin), as: :json
+    assert_response :ok
+    assert_nil response.parsed_body.dig("cohort", "purchase_terms_text")
+    assert_nil response.parsed_body.dig("cohort", "purchase_terms_version")
+    assert_equal false, response.parsed_body.dig("cohort", "offering_readiness", "purchase_terms_set")
+    assert_not @csg_self_paced.reload.purchase_ready?
+
+    # Public offering exposes checkout_available: false when terms are missing.
+    @csg_self_paced.update_columns(public_checkout_enabled: true)
+    get "/api/v1/course_offerings/#{@csg_self_paced.public_slug}"
+    assert_response :ok
+    offering = response.parsed_body.fetch("offering")
+    assert_equal false, offering.fetch("checkout_available")
+    assert_equal true, offering.fetch("purchase_terms_required")
+    assert_nil offering.fetch("purchase_terms_version")
+    assert_nil offering.fetch("purchase_terms_text")
+  end
+
+  [ nil, "csg" ].each do |active_slugs|
+    mode_label = active_slugs ? "school mode (#{active_slugs})" : "legacy mode"
+
+    test "guards stop missing acceptance, missing 18+, old version, direct API skip, and unaccepted resume in #{mode_label}" do
+      ENV["ACTIVE_SCHOOL_SLUGS"] = active_slugs
+      headers = auth_headers(@buyer, school_slug: active_slugs ? "csg" : nil)
+      current_version = @csg_self_paced.purchase_terms_version
+      @csg_self_paced.update!(seat_limit: 5)
+
+      with_stripe_spy do |calls|
+        # 1) No acceptance (terms version missing, 18+ true)
+        post "/api/v1/course_checkouts",
+          params: { cohort_id: @csg_self_paced.id, confirmed_adult: true },
+          headers: headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+        assert_equal current_version, response.parsed_body.dig("purchase_terms", "version")
+        assert_equal TERMS_V1, response.parsed_body.dig("purchase_terms", "text")
+        assert_empty calls
+        assert_equal 0, @csg_self_paced.seats_taken
+        assert_equal 0, CoursePurchase.count
+
+        # 2) No 18+ confirmation (false, omitted, and non-boolean truthy strings/ints)
+        [ false, nil, "true", 1, "yes" ].each do |bad_adult|
+          params = { cohort_id: @csg_self_paced.id, purchase_terms_version: current_version }
+          params[:confirmed_adult] = bad_adult unless bad_adult.nil?
+          post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
+          assert_response :unprocessable_entity
+          assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+        end
+        assert_empty calls
+        assert_equal 0, @csg_self_paced.seats_taken
+        assert_equal 0, CoursePurchase.count
+
+        # 3) Old version
+        post "/api/v1/course_checkouts",
+          params: { cohort_id: @csg_self_paced.id, purchase_terms_version: "pt-0000000000000000", confirmed_adult: true },
+          headers: headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+        assert_equal current_version, response.parsed_body.dig("purchase_terms", "version")
+        assert_empty calls
+        assert_equal 0, @csg_self_paced.seats_taken
+        assert_equal 0, CoursePurchase.count
+
+        # 4) Direct API request skipping the page (only cohort_id) and direct service call
+        post "/api/v1/course_checkouts",
+          params: { cohort_id: @csg_self_paced.id },
+          headers: headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+        assert_raises(CourseCheckout::PurchaseTermsRequired) do
+          CourseCheckout.start!(user: @buyer, cohort: @csg_self_paced)
+        end
+        assert_empty calls
+        assert_equal 0, @csg_self_paced.seats_taken
+        assert_equal 0, CoursePurchase.count
+
+        # 5) Self-paced CSG offer with no terms text cannot start checkout
+        @csg_self_paced.update!(purchase_terms_text: nil)
+        post "/api/v1/course_checkouts",
+          params: { cohort_id: @csg_self_paced.id, purchase_terms_version: current_version, confirmed_adult: true },
+          headers: headers, as: :json
+        assert_response :unprocessable_entity
+        assert_nil response.parsed_body["code"]
+        assert_empty calls
+        assert_equal 0, @csg_self_paced.seats_taken
+        @csg_self_paced.update!(purchase_terms_text: TERMS_V1)
+
+        # 6) Resuming a checkout that was never accepted (both expired and pending without acceptance)
+        unaccepted_expired = @buyer.course_purchases.create!(
+          cohort: @csg_self_paced,
+          status: "expired",
+          stripe_price_id: @csg_self_paced.stripe_price_id,
+          price_cents: @csg_self_paced.public_price_cents,
+          stripe_session_id: "cs_unaccepted_expired"
+        )
+        get "/api/v1/course_checkouts/#{unaccepted_expired.id}/status", headers: headers
+        assert_response :ok
+        assert_equal current_version, response.parsed_body.dig("purchase_terms", "version")
+
+        post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+        assert_empty calls
+        assert_equal 0, @csg_self_paced.seats_taken
+
+        unaccepted_expired.update!(status: "pending", stripe_session_id: "cs_unaccepted_pending", checkout_expires_at: 1.minute.ago)
+        get "/api/v1/course_checkouts/#{unaccepted_expired.id}/status", headers: headers
+        assert_response :ok
+        assert_equal current_version, response.parsed_body.dig("purchase_terms", "version")
+
+        post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+        assert_empty calls
+        assert_equal 0, @csg_self_paced.seats_taken
+        assert_nil unaccepted_expired.reload.purchase_terms_acceptance
+
+        # Session-less starting attempt with no recorded acceptance also cannot resume without accepting.
+        unaccepted_expired.update!(
+          status: "pending",
+          stripe_session_id: nil,
+          checkout_expires_at: 1.minute.ago,
+          checkout_attempt: { "key" => "csg-starting-unaccepted", "requested_at" => Time.current.iso8601, "params" => { mode: "payment" } }
+        )
+        post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+        assert_empty calls
+        assert_equal 0, @csg_self_paced.seats_taken
+      end
+    end
+
+    test "valid acceptance records terms details, open accepted session resumes after terms change, and expired attempt requires new terms in #{mode_label}" do
+      ENV["ACTIVE_SCHOOL_SLUGS"] = active_slugs
+      headers = auth_headers(@buyer, school_slug: active_slugs ? "csg" : nil)
+      v1 = @csg_self_paced.purchase_terms_version
+
+      purchase = nil
+      v2 = nil
+      travel_to Time.utc(2026, 12, 20, 3, 0, 0) do
+        with_stripe_spy(session_id: "cs_accepted_v1", session_url: "https://checkout.stripe.test/v1") do |calls|
+          post "/api/v1/course_checkouts",
+            params: { cohort_id: @csg_self_paced.id, purchase_terms_version: v1, confirmed_adult: true },
+            headers: headers, as: :json
+          assert_response :ok
+          assert_equal "https://checkout.stripe.test/v1", response.parsed_body.fetch("url")
+          assert_equal [ :price_retrieve, :session_create ], calls
+        end
+
+        purchase = @buyer.course_purchases.sole
+        recorded = purchase.purchase_terms_acceptance
+        assert purchase.purchase_terms_accepted?
+        assert_equal v1, recorded.fetch("version")
+        assert_equal TERMS_V1, recorded.fetch("text")
+        assert_equal Digest::SHA256.hexdigest(TERMS_V1), recorded.fetch("text_sha256")
+        assert_equal true, recorded.fetch("confirmed_adult")
+        assert_equal "2026-12-20T03:00:00Z", recorded.fetch("accepted_at")
+
+        # Status does not ask for purchase terms again on an accepted open session.
+        get "/api/v1/course_checkouts/#{purchase.id}/status", headers: headers
+        assert_response :ok
+        assert_equal true, response.parsed_body.fetch("can_continue")
+        refute response.parsed_body.key?("purchase_terms")
+
+        # Staff changes the terms text while the buyer's session is still open.
+        @csg_self_paced.update!(purchase_terms_text: TERMS_V2)
+        v2 = @csg_self_paced.purchase_terms_version
+        assert_not_equal v1, v2
+
+        # Resuming the open session succeeds WITHOUT re-accepting and preserves the original acceptance.
+        with_stripe_spy(retrieve_status: "open", retrieve_url: "https://checkout.stripe.test/v1") do |calls|
+          post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
+          assert_response :ok
+          assert_equal "https://checkout.stripe.test/v1", response.parsed_body.fetch("url")
+          assert_equal [ :session_retrieve ], calls
+        end
+        assert_equal recorded, purchase.reload.purchase_terms_acceptance
+
+        # Once Stripe expires that session, resuming without accepting the new terms is refused,
+        # local status moves to expired (releasing the seat), and no new Stripe session is created.
+        with_stripe_spy(retrieve_status: "expired") do |calls|
+          post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
+          assert_response :unprocessable_entity
+          assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+          assert_equal v2, response.parsed_body.dig("purchase_terms", "version")
+          assert_equal TERMS_V2, response.parsed_body.dig("purchase_terms", "text")
+          assert_equal [ :session_retrieve ], calls
+        end
+        assert_equal "expired", purchase.reload.status
+        assert_equal 0, @csg_self_paced.seats_taken
+
+        # Status now tells the frontend that continuing needs the current terms.
+        get "/api/v1/course_checkouts/#{purchase.id}/status", headers: headers
+        assert_response :ok
+        assert_equal true, response.parsed_body.fetch("can_continue")
+        assert_equal v2, response.parsed_body.dig("purchase_terms", "version")
+        assert_equal TERMS_V2, response.parsed_body.dig("purchase_terms", "text")
+      end
+
+      # Accepting the new version creates a fresh attempt with v2 recorded.
+      travel_to Time.utc(2026, 12, 20, 3, 5, 0) do
+        with_stripe_spy(retrieve_status: "expired", session_id: "cs_accepted_v2", session_url: "https://checkout.stripe.test/v2") do |calls|
+          post "/api/v1/course_checkouts",
+            params: { cohort_id: @csg_self_paced.id, purchase_terms_version: v2, confirmed_adult: true },
+            headers: headers, as: :json
+          assert_response :ok
+          assert_equal "https://checkout.stripe.test/v2", response.parsed_body.fetch("url")
+          assert_equal [ :session_retrieve, :price_retrieve, :session_create ], calls
+        end
+        updated = purchase.reload.purchase_terms_acceptance
+        assert_equal v2, updated.fetch("version")
+        assert_equal TERMS_V2, updated.fetch("text")
+        assert_equal Digest::SHA256.hexdigest(TERMS_V2), updated.fetch("text_sha256")
+        assert_equal true, updated.fetch("confirmed_adult")
+        assert_equal "2026-12-20T03:05:00Z", updated.fetch("accepted_at")
+      end
+    end
+  end
+
+  test "concurrent terms edit between Stripe price verification and cohort lock refuses before creating a session" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    headers = auth_headers(@buyer, school_slug: "csg")
+    v1 = @csg_self_paced.purchase_terms_version
+    cohort_id = @csg_self_paced.id
+    calls = []
+
+    prices = Object.new
+    prices.define_singleton_method(:retrieve) do |_id|
+      calls << :price_retrieve
+      # Simulate staff editing terms text while Stripe price check is in flight.
+      Cohort.find(cohort_id).update!(purchase_terms_text: TERMS_V2)
+      OpenStruct.new(active: true, currency: "usd", type: "one_time", unit_amount: 14_900)
+    end
+    sessions = Object.new
+    sessions.define_singleton_method(:create) { |_params, _opts| calls << :session_create; flunk "Must not create Stripe session after terms changed" }
+    client = OpenStruct.new(v1: OpenStruct.new(prices: prices, checkout: OpenStruct.new(sessions: sessions)))
+
+    CourseCheckout.stub(:client, client) do
+      post "/api/v1/course_checkouts",
+        params: { cohort_id: @csg_self_paced.id, purchase_terms_version: v1, confirmed_adult: true },
+        headers: headers, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+    assert_equal @csg_self_paced.reload.purchase_terms_version, response.parsed_body.dig("purchase_terms", "version")
+    assert_equal TERMS_V2, response.parsed_body.dig("purchase_terms", "text")
+    assert_equal [ :price_retrieve ], calls
+    assert_equal 0, @csg_self_paced.seats_taken
+    purchase = @buyer.course_purchases.sole
+    assert_equal "failed", purchase.status
+    assert_nil purchase.purchase_terms_acceptance
+  end
+
+  test "accepting current terms allows resuming an open unaccepted session without replacing it" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    headers = auth_headers(@buyer, school_slug: "csg")
+    v1 = @csg_self_paced.purchase_terms_version
+    open_unaccepted = @buyer.course_purchases.create!(
+      cohort: @csg_self_paced,
+      status: "pending",
+      stripe_price_id: @csg_self_paced.stripe_price_id,
+      price_cents: @csg_self_paced.public_price_cents,
+      stripe_session_id: "cs_open_unaccepted",
+      checkout_url: "https://checkout.stripe.test/open-unaccepted",
+      checkout_expires_at: 1.hour.from_now
+    )
+
+    with_stripe_spy(retrieve_status: "open", retrieve_url: "https://checkout.stripe.test/open-unaccepted") do |calls|
+      post "/api/v1/course_checkouts",
+        params: { cohort_id: @csg_self_paced.id, purchase_terms_version: v1, confirmed_adult: true },
+        headers: headers, as: :json
+      assert_response :ok
+      assert_equal "https://checkout.stripe.test/open-unaccepted", response.parsed_body.fetch("url")
+      assert_equal [ :session_retrieve ], calls
+    end
+
+    assert open_unaccepted.reload.purchase_terms_accepted?
+    assert_equal v1, open_unaccepted.purchase_terms_acceptance.fetch("version")
+    assert_equal "cs_open_unaccepted", open_unaccepted.stripe_session_id
+  end
+
+  test "guided CSG offers and other schools do not require purchase terms" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,other-terms"
+
+    with_stripe_spy(session_id: "cs_guided_ok", session_url: "https://checkout.stripe.test/guided") do
+      post "/api/v1/course_checkouts",
+        params: { cohort_id: @csg_guided.id },
+        headers: auth_headers(@buyer, school_slug: "csg"), as: :json
+      assert_response :ok
+      assert_equal "https://checkout.stripe.test/guided", response.parsed_body.fetch("url")
+    end
+    assert_nil CoursePurchase.find_by!(user: @buyer, cohort: @csg_guided).purchase_terms_acceptance
+
+    with_stripe_spy(session_id: "cs_other_ok", session_url: "https://checkout.stripe.test/other") do
+      post "/api/v1/course_checkouts",
+        params: { cohort_id: @other_self_paced.id },
+        headers: auth_headers(@buyer, school_slug: "other-terms"), as: :json
+      assert_response :ok
+      assert_equal "https://checkout.stripe.test/other", response.parsed_body.fetch("url")
+    end
+    assert_nil CoursePurchase.find_by!(user: @buyer, cohort: @other_self_paced).purchase_terms_acceptance
+  end
+
+  private
+
+  def create_user(name, role)
+    User.create!(
+      clerk_id: "purchase_terms_#{name}",
+      email: "purchase-terms-#{name}@example.test",
+      first_name: name.capitalize,
+      role: role,
+      community_terms_accepted_at: Time.current,
+      community_terms_version: CommunityPolicy::VERSION
+    )
+  end
+
+  def auth_headers(user, school_slug: nil)
+    headers = { "Authorization" => "Bearer test_token_#{user.id}" }
+    headers["X-School-Slug"] = school_slug if school_slug
+    headers
+  end
+
+  def build_offering(school:, delivery:, slug:, terms:)
+    curriculum = Curriculum.create!(name: "Curriculum #{slug}", status: :active, school_id: school.id)
+    mod = curriculum.modules.create!(name: "Module", position: 0)
+    lesson = mod.lessons.create!(title: "Lesson", position: 0)
+    lesson.content_blocks.create!(block_type: :text, position: 0, body: "Fixture lesson")
+    cohort = Cohort.create!(
+      curriculum: curriculum,
+      school_id: school.id,
+      name: "Cohort #{slug}",
+      public_title: "Course #{slug}",
+      public_description: "Placeholder description.",
+      public_image_url: "https://example.test/course.png",
+      public_slug: slug,
+      start_date: LearningCalendar.today(school_id: school.id),
+      status: :active,
+      cohort_type: :workshop,
+      course_delivery: delivery,
+      public_checkout_enabled: true,
+      stripe_price_id: "price_#{slug.tr('-', '_')}",
+      public_price_cents: 14_900,
+      purchase_terms_text: terms
+    )
+    cohort.cohort_instructor_assignments.create!(user: @instructor)
+    cohort.update!(support_instructor: @instructor)
+    stamp_verified_offering_price(cohort)
+    cohort
+  end
+
+  def with_stripe_spy(session_id: "cs_spy", session_url: "https://checkout.stripe.test/spy", retrieve_status: "expired", retrieve_url: nil)
+    calls = []
+    prices = Object.new
+    prices.define_singleton_method(:retrieve) do |_id|
+      calls << :price_retrieve
+      OpenStruct.new(active: true, currency: "usd", type: "one_time", unit_amount: 14_900)
+    end
+    sessions = Object.new
+    sessions.define_singleton_method(:retrieve) do |_id|
+      calls << :session_retrieve
+      OpenStruct.new(status: retrieve_status, payment_status: "unpaid", url: retrieve_url)
+    end
+    sessions.define_singleton_method(:create) do |_params, _opts|
+      calls << :session_create
+      OpenStruct.new(id: session_id, url: session_url, expires_at: 1.hour.from_now.to_i)
+    end
+    client = OpenStruct.new(v1: OpenStruct.new(prices: prices, checkout: OpenStruct.new(sessions: sessions)))
+    CourseCheckout.stub(:client, client) { yield calls }
+  end
+end

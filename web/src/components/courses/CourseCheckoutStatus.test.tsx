@@ -132,7 +132,7 @@ it('blocks resuming checkout until community standards are accepted', async () =
   const button = [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!
   await act(async () => button.click())
   expect(state.startCourseCheckout).not.toHaveBeenCalled()
-  expect(onRequire).toHaveBeenCalledWith(13, '2026-08-17')
+  expect(onRequire).toHaveBeenCalledWith(13, '2026-08-17', true)
 })
 
 it('allows continuation of an expired session using the server renewal path', async () => {
@@ -155,4 +155,79 @@ it('prompts signed-out visitors to sign in instead of pretending to poll, preser
   await act(async () => root.render(<MemoryRouter><CourseCheckoutStatus purchaseId="20" slug="../evil" offeringId={0} /></MemoryRouter>))
   const sanitizedLink = container.querySelector('a[href^="/sign-in"]')!
   expect(sanitizedLink.getAttribute('href')).toBe('/sign-in?checkout=return&purchase_id=20')
+})
+
+it('requires two unticked purchase terms boxes before continuing when status includes purchase_terms and resets on version change', async () => {
+  state.user = { id: 1, email: 'learner@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.getCourseCheckoutStatus.mockResolvedValue({
+    data: {
+      ...response('failed').data,
+      can_continue: true,
+      purchase_terms: { version: 'pt-status-v1', text: 'Placeholder status terms v1.' },
+    },
+  })
+  state.startCourseCheckout.mockResolvedValueOnce({
+    data: null,
+    error: 'The course terms changed. Review the updated terms and confirm both boxes to continue.',
+    errorCode: 'purchase_terms_required',
+    errorPurchaseTerms: { version: 'pt-status-v2', text: 'Placeholder status terms v2.' },
+  })
+
+  await render()
+  expect(container.textContent).toContain('Placeholder status terms v1.')
+  const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  expect(boxes).toHaveLength(2)
+  expect(boxes[0].checked).toBe(false)
+  expect(boxes[1].checked).toBe(false)
+  const submit = [...container.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes('Continue to secure checkout'))!
+  expect(submit.disabled).toBe(true)
+
+  await act(async () => boxes[0].click())
+  expect(submit.disabled).toBe(true)
+  await act(async () => boxes[1].click())
+  expect(submit.disabled).toBe(false)
+
+  await act(async () => submit.click())
+  expect(state.startCourseCheckout).toHaveBeenCalledWith(13, { purchaseTermsVersion: 'pt-status-v1', confirmedAdult: true })
+  expect(container.textContent).toContain('Placeholder status terms v2.')
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('The course terms changed')
+  expect(boxes[0].checked).toBe(false)
+  expect(boxes[1].checked).toBe(false)
+  expect(submit.disabled).toBe(true)
+})
+
+it('reveals purchase terms inline when continuing an open session fails with purchase_terms_required', async () => {
+  state.user = { id: 1, email: 'learner@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('pending').data, can_continue: true } })
+  state.startCourseCheckout.mockResolvedValue({
+    data: null,
+    error: 'Review and accept the course purchase terms before continuing.',
+    errorCode: 'purchase_terms_required',
+    errorPurchaseTerms: { version: 'pt-fresh-v1', text: 'Fresh terms after expiry.' },
+  })
+
+  await render()
+  const button = [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!
+  await act(async () => button.click())
+  expect(container.textContent).toContain('Fresh terms after expiry.')
+  const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  expect(boxes).toHaveLength(2)
+  expect(boxes.every(box => !box.checked)).toBe(true)
+})
+
+it('requests Community Guidelines before purchase terms on status when guidelines are unaccepted', async () => {
+  state.user = { id: 1, email: 'learner@example.com', community_policy: { version: '2026-08-17', accepted: false } }
+  state.getCourseCheckoutStatus.mockResolvedValue({
+    data: {
+      ...response('failed').data,
+      can_continue: true,
+      purchase_terms: { version: 'pt-status-v1', text: 'Placeholder status terms v1.' },
+    },
+  })
+  const onRequire = vi.fn()
+  await act(async () => root.render(<MemoryRouter><CourseCheckoutStatus purchaseId="20" onRequireCommunityStandards={onRequire} /></MemoryRouter>))
+  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0)
+  const button = [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!
+  await act(async () => button.click())
+  expect(onRequire).toHaveBeenCalledWith(13, '2026-08-17', false)
 })

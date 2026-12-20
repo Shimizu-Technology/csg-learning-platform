@@ -146,3 +146,75 @@ it('shows public description and image without the internal curriculum label', a
   expect(container.textContent).not.toContain('Internal draft label')
   expect(container.querySelector('article img')?.getAttribute('src')).toBe('https://example.test/course.png')
 })
+
+it('walks a buyer through Community Guidelines then unticked purchase terms and handles terms version updates', async () => {
+  const selfPacedOffering = {
+    ...offering,
+    purchase_terms_required: true,
+    purchase_terms_version: 'pt-version1',
+    purchase_terms_text: 'Placeholder terms v1: refund rule and access period.',
+  }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [selfPacedOffering] } })
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: false } }
+  state.acceptCommunityPolicy.mockResolvedValue({ data: { community_policy: { version: '2026-08-17', accepted: true } } })
+  state.auth.syncSession.mockImplementation(async () => {
+    state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+    return true
+  })
+  state.startCourseCheckout
+    .mockResolvedValueOnce({
+      data: null,
+      error: 'The course terms changed. Review the updated terms and confirm both boxes to continue.',
+      errorCode: 'purchase_terms_required',
+      errorPurchaseTerms: { version: 'pt-version2', text: 'Placeholder terms v2: updated refund rule.' },
+    })
+    .mockResolvedValueOnce({ data: null, error: 'Temporarily unavailable' })
+
+  await render('/courses?offering_id=13')
+  const enrollBtn = [...container.querySelectorAll('button')].find(el => el.textContent?.includes('Continue to enrollment'))!
+  expect(enrollBtn).toBeDefined()
+  await act(async () => enrollBtn.click())
+
+  // Step 1: Community Guidelines first.
+  expect(state.startCourseCheckout).not.toHaveBeenCalled()
+  expect(container.textContent).toContain('Before class: our community guidelines')
+  const guidelinesBox = container.querySelector('input[type="checkbox"]') as HTMLInputElement
+  expect(guidelinesBox.checked).toBe(false)
+  await act(async () => guidelinesBox.click())
+  const agreeBtn = [...container.querySelectorAll('button')].find(el => el.textContent === 'Agree and continue')!
+  await act(async () => agreeBtn.click())
+  await render('/courses?offering_id=13&checkout=terms')
+
+  // Step 2: Purchase terms with two unticked boxes.
+  expect(container.textContent).toContain('Review course terms')
+  expect(container.textContent).toContain('Placeholder terms v1: refund rule and access period.')
+  const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  expect(checkboxes).toHaveLength(2)
+  expect(checkboxes[0].checked).toBe(false)
+  expect(checkboxes[1].checked).toBe(false)
+  const continueBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes('Continue to secure checkout'))!
+  expect(continueBtn.disabled).toBe(true)
+
+  // Checking only one box keeps Continue disabled.
+  await act(async () => checkboxes[0].click())
+  expect(continueBtn.disabled).toBe(true)
+  await act(async () => checkboxes[1].click())
+  expect(continueBtn.disabled).toBe(false)
+
+  // Submitting sends v1; server says terms changed -> updates text and resets both boxes to unticked.
+  await act(async () => continueBtn.click())
+  expect(state.startCourseCheckout).toHaveBeenCalledWith(13, { purchaseTermsVersion: 'pt-version1', confirmedAdult: true })
+  expect(container.textContent).toContain('Placeholder terms v2: updated refund rule.')
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('The course terms changed')
+  const refreshedBoxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  expect(refreshedBoxes[0].checked).toBe(false)
+  expect(refreshedBoxes[1].checked).toBe(false)
+  expect(continueBtn.disabled).toBe(true)
+
+  // Re-ticking both submits v2.
+  await act(async () => refreshedBoxes[0].click())
+  await act(async () => refreshedBoxes[1].click())
+  await act(async () => continueBtn.click())
+  expect(state.startCourseCheckout).toHaveBeenLastCalledWith(13, { purchaseTermsVersion: 'pt-version2', confirmedAdult: true })
+})
