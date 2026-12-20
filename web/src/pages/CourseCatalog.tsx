@@ -3,7 +3,7 @@ import { reviewTiming } from '../lib/reviewCopy'
 import { usePublicCatalogAvailability } from '../lib/usePublicCatalogAvailability'
 import { pageTitle } from '../lib/glossary'
 import { hafaClassBrand, publicBrand as brand } from '../lib/brand'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowRight, BookOpenText, CalendarDays, Clock3, MessageCircle, Users } from 'lucide-react'
 import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
@@ -35,7 +35,7 @@ export function CourseCatalog() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [checkingOut, setCheckingOut] = useState<number | null>(null)
-  const [pendingCommunityCheckout, setPendingCommunityCheckout] = useState<{ cohortId: number; version: string; resumeAfterAccept?: boolean } | null>(null)
+  const [pendingCommunityCheckout, setPendingCommunityCheckout] = useState<{ cohortId: number; version: string; resumeAfterAccept?: boolean; resumedFrom?: string } | null>(null)
   const [refreshedTerms, setRefreshedTerms] = useState<{ cohortId: number; version: string; text: string } | null>(null)
   const [termsError, setTermsError] = useState<string | null>(null)
   const [retryingSession, setRetryingSession] = useState(false)
@@ -49,6 +49,15 @@ export function CourseCatalog() {
   const returning = checkoutMode === 'return'
   const isTermsStep = checkoutMode === 'terms'
   const selectedId = offeringIdFrom(searchParams.toString())
+
+  // A resumed purchase belongs to the page it was resumed on. If the buyer has
+  // gone elsewhere by the time it answers, that answer is dropped.
+  const pageUrl = `${location.pathname}${location.search}`
+  const currentPage = useRef<string | null>(pageUrl)
+  useEffect(() => {
+    currentPage.current = pageUrl
+    return () => { currentPage.current = null }
+  }, [pageUrl])
 
   useEffect(() => {
     let active = true
@@ -128,7 +137,7 @@ export function CourseCatalog() {
   }, [isSignedIn, user])
 
   const requireCommunityStandardsForCheckout = (cohortId: number, version: string, resumeAfterAccept = true) => {
-    setPendingCommunityCheckout({ cohortId, version, resumeAfterAccept })
+    setPendingCommunityCheckout({ cohortId, version, resumeAfterAccept, resumedFrom: pageUrl })
   }
 
   const exitTermsStep = () => {
@@ -140,7 +149,9 @@ export function CourseCatalog() {
     navigate(query ? `${location.pathname}?${query}` : location.pathname)
   }
 
-  const runCheckout = async (cohortId: number, acceptance?: PurchaseTermsAcceptanceInput) => {
+  const runCheckout = async (cohortId: number, acceptance?: PurchaseTermsAcceptanceInput, resumedFrom?: string) => {
+    const leftResumedPage = () => resumedFrom !== undefined && currentPage.current !== resumedFrom
+    if (leftResumedPage()) return
     setCheckingOut(cohortId)
     setError(null)
     setTermsError(null)
@@ -148,6 +159,7 @@ export function CourseCatalog() {
       const result = acceptance
         ? await api.startCourseCheckout(cohortId, acceptance)
         : await api.startCourseCheckout(cohortId)
+      if (leftResumedPage()) return
       const outcome = classifyCourseCheckoutResponse(result, {
         communityPolicyVersion: user?.community_policy?.version,
         defaultTermsMessage: 'The course terms changed. Review the updated terms and confirm both boxes to continue.',
@@ -162,6 +174,7 @@ export function CourseCatalog() {
           cohortId,
           version: outcome.version,
           resumeAfterAccept: !acceptance,
+          resumedFrom,
         })
         return
       }
@@ -217,9 +230,9 @@ export function CourseCatalog() {
         onSignOut={signOut}
         onAccepted={async () => {
           const synced = await syncSession()
-          const { cohortId, resumeAfterAccept = true } = pendingCommunityCheckout
+          const { cohortId, resumeAfterAccept = true, resumedFrom } = pendingCommunityCheckout
           setPendingCommunityCheckout(null)
-          if (synced && resumeAfterAccept) await runCheckout(cohortId)
+          if (synced && resumeAfterAccept) await runCheckout(cohortId, undefined, resumedFrom)
         }}
       />
     )

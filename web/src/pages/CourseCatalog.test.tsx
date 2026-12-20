@@ -419,6 +419,51 @@ it('does not send the buyer to an earlier purchase when its resume answer arrive
   expect(window.location.hash).toBe('')
 })
 
+it('drops a late resume answer that went through the community guidelines first', async () => {
+  window.location.hash = ''
+  const policy = (accepted: boolean) => ({ id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted } })
+  state.auth.isSignedIn = true; state.auth.user = policy(false)
+  state.acceptCommunityPolicy.mockResolvedValue({ data: { community_policy: { version: '2026-08-17', accepted: true } } })
+  state.auth.syncSession.mockImplementation(async () => { state.auth.user = policy(true); return true })
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { status: 'pending', can_continue: true, cohort: { id: 13, name: 'Python' } } })
+  let answer: (value: unknown) => void = () => {}
+  state.startCourseCheckout.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/courses?checkout=return&purchase_id=20&offering_id=13']}>
+      <Link to="/courses?checkout=return&purchase_id=21&offering_id=14">Other purchase</Link>
+      <CourseCatalog />
+    </MemoryRouter>,
+  ))
+  const button = (label: string) => [...container.querySelectorAll('button')].find(el => el.textContent?.includes(label))!
+  await act(async () => button('Continue checkout').click())
+  expect(container.textContent).toContain('Before class: our community guidelines')
+  for (const box of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
+  await act(async () => button('Agree and continue').click())
+  expect(state.startCourseCheckout).toHaveBeenCalledWith(13)
+
+  await act(async () => [...container.querySelectorAll('a')].find(el => el.textContent === 'Other purchase')!.click())
+  await act(async () => answer({ data: { url: '#earlier-checkout' } }))
+  expect(container.textContent).toContain('Reference #21')
+  expect(window.location.hash).toBe('')
+})
+
+it('still opens checkout after the community guidelines when the buyer stays', async () => {
+  window.location.hash = ''
+  const policy = (accepted: boolean) => ({ id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted } })
+  state.auth.isSignedIn = true; state.auth.user = policy(false)
+  state.acceptCommunityPolicy.mockResolvedValue({ data: { community_policy: { version: '2026-08-17', accepted: true } } })
+  state.auth.syncSession.mockImplementation(async () => { state.auth.user = policy(true); return true })
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { status: 'pending', can_continue: true, cohort: { id: 13, name: 'Python' } } })
+  state.startCourseCheckout.mockResolvedValue({ data: { url: '#resumed-checkout' } })
+  await render('/courses?checkout=return&purchase_id=20&offering_id=13')
+  const button = (label: string) => [...container.querySelectorAll('button')].find(el => el.textContent?.includes(label))!
+  await act(async () => button('Continue checkout').click())
+  for (const box of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
+  await act(async () => button('Agree and continue').click())
+  expect(window.location.hash).toBe('#resumed-checkout')
+  window.location.hash = ''
+})
+
 it('shows terms the server asks for when the course changed after the page loaded', async () => {
   state.auth.isSignedIn = true
   state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }

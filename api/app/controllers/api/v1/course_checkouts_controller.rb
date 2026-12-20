@@ -39,7 +39,11 @@ module Api
         default_name = purchase.cohort.guided? ? "Small-class course" : "Self-paced course"
         can_resume = purchase.checkout_resumable?
         can_continue = purchase.status == "expired" || (purchase.status == "pending" && purchase.stripe_session_id.present?)
-        needs_terms = if purchase.status == "expired"
+        # Past its expiry, the next checkout follows the course as it is now,
+        # even if Stripe's expiry notice hasn't arrived yet. Stripe is still
+        # checked before any new link is issued.
+        lapsed = purchase.status == "pending" && purchase.stripe_session_id.present? && purchase.checkout_expires_at&.past?
+        needs_terms = if purchase.status == "expired" || lapsed
           purchase.cohort.purchase_terms_required? && can_continue
         else
           purchase.purchase_terms_required? && (can_continue || can_resume) && !purchase.purchase_terms_accepted?

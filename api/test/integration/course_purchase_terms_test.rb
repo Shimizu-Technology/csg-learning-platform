@@ -564,6 +564,44 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "status follows the course's current setup once a pending checkout is past its expiry" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    headers = auth_headers(@buyer, school_slug: "csg")
+    purchase = @buyer.course_purchases.create!(
+      cohort: @csg_self_paced,
+      status: "pending",
+      stripe_price_id: @csg_self_paced.stripe_price_id,
+      price_cents: @csg_self_paced.public_price_cents,
+      stripe_session_id: "cs_lapsed",
+      checkout_url: "https://checkout.stripe.test/lapsed",
+      checkout_expires_at: 1.hour.from_now
+    )
+    # The terms text stays on the course when staff switch it to guided.
+    @csg_self_paced.update!(course_delivery: "guided")
+    assert @csg_self_paced.purchase_terms_text.present?
+
+    get "/api/v1/course_checkouts/#{purchase.id}/status", headers: headers
+    assert response.parsed_body.key?("purchase_terms"), "an open self-paced checkout keeps its terms"
+
+    purchase.update!(checkout_expires_at: 1.minute.ago)
+    get "/api/v1/course_checkouts/#{purchase.id}/status", headers: headers
+    assert_response :ok
+    assert response.parsed_body.fetch("can_continue")
+    refute response.parsed_body.key?("purchase_terms"), "a guided purchase never asks for self-paced terms"
+
+    # If Stripe says the old checkout is still open, its terms are still required.
+    with_stripe_spy(retrieve_status: "open", retrieve_url: "https://checkout.stripe.test/lapsed") do |calls|
+      post "/api/v1/course_checkouts", params: { cohort_id: @csg_self_paced.id }, headers: headers, as: :json
+      assert_response :unprocessable_entity
+      assert_equal "purchase_terms_required", response.parsed_body.fetch("code")
+      assert_equal [ :session_retrieve ], calls
+    end
+
+    @csg_self_paced.update!(course_delivery: "self_paced")
+    get "/api/v1/course_checkouts/#{purchase.id}/status", headers: headers
+    assert_equal @csg_self_paced.purchase_terms_version, response.parsed_body.dig("purchase_terms", "version")
+  end
+
   test "open purchase sold guided resumes without purchase terms after cohort switches to self-paced" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
     headers = auth_headers(@buyer, school_slug: "csg")
