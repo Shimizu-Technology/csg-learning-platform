@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api, type FeatureSettingsData } from '../../lib/api'
 import { courseReviewLine } from '../../lib/reviewCopy'
+import { RecordLink } from '../shared/RecordLink'
 import { Button } from '../ui/Button'
 
 type Offer = Exclude<FeatureSettingsData['review_offer'], undefined>
@@ -110,7 +111,7 @@ export function ReviewResponseSettings({ cohortId, onDraftChange, savedResponse,
       )}
       {cohortId && needsTime && reviewWorkMarked === true && reviewWorkBlock && (
         <p className="text-sm text-ink-secondary [overflow-wrap:anywhere]">
-          <span className="font-semibold">Reviewed work:</span> “{reviewWorkBlock.title}” in “{reviewWorkBlock.lesson_title}”.
+          <span className="font-semibold">Reviewed work:</span> “{reviewWorkBlock.title}” in <RecordLink record={{ type: 'lesson', id: reviewWorkBlock.lesson_id }}>{reviewWorkBlock.lesson_title}</RecordLink>.
         </p>
       )}
       {!onDraftChange && <Button disabled={!changes || saving || (!cohortId && !value.trim())} variant="secondary" onClick={() => void save()}>{saving ? 'Saving…' : cohortId ? 'Save review settings' : 'Save response time'}</Button>}

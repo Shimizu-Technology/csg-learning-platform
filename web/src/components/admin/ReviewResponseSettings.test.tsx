@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ReviewResponseSettings } from './ReviewResponseSettings'
 const api = vi.hoisted(() => ({ getFeatureSettings: vi.fn(), saveFeatureSettings: vi.fn() }))
@@ -92,7 +93,7 @@ it('shows a clear note when a review is promised but no work is marked yet, and 
       course_review_work_block: { id: 8, title: 'Capstone project', lesson_id: 3, lesson_title: 'Capstone' },
     },
   })
-  await act(async () => root.render(<ReviewResponseSettings cohortId={14} />))
+  await act(async () => root.render(<MemoryRouter><ReviewResponseSettings cohortId={14} /></MemoryRouter>))
   expect(host.querySelector('[data-testid="missing-course-review-work"]')).toBeNull()
   expect(host.textContent).toContain('Capstone project')
   expect(host.textContent).toContain('Capstone')
