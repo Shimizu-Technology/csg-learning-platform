@@ -55,7 +55,7 @@ it.each(['failed', 'refunded'])('shows a recoverable %s state and stops polling'
   await render()
   expect(container.textContent).toContain(status === 'refunded' ? 'refunded' : 'couldn’t confirm')
   expect(container.textContent).toContain('Contact support')
-  expect(container.textContent).toContain('Reference #20')
+  expect(container.textContent).toContain('Reference #20 · Python')
   expect(container.querySelector('a[href^="mailto:"]')?.getAttribute('href')).toContain('reference%20%2320')
   await act(async () => vi.advanceTimersByTimeAsync(10000))
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledOnce()
@@ -132,7 +132,7 @@ it('blocks resuming checkout until community standards are accepted', async () =
   const button = [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!
   await act(async () => button.click())
   expect(state.startCourseCheckout).not.toHaveBeenCalled()
-  expect(onRequire).toHaveBeenCalledWith(13, '2026-08-17')
+  expect(onRequire).toHaveBeenCalledWith(13, '2026-08-17', true)
 })
 
 it('allows continuation of an expired session using the server renewal path', async () => {
@@ -155,4 +155,185 @@ it('prompts signed-out visitors to sign in instead of pretending to poll, preser
   await act(async () => root.render(<MemoryRouter><CourseCheckoutStatus purchaseId="20" slug="../evil" offeringId={0} /></MemoryRouter>))
   const sanitizedLink = container.querySelector('a[href^="/sign-in"]')!
   expect(sanitizedLink.getAttribute('href')).toBe('/sign-in?checkout=return&purchase_id=20')
+})
+
+it('requires two unticked purchase terms boxes before continuing when status includes purchase_terms and resets on version change', async () => {
+  state.user = { id: 1, email: 'learner@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.getCourseCheckoutStatus.mockResolvedValue({
+    data: {
+      ...response('failed').data,
+      can_continue: true,
+      purchase_terms: { version: 'pt-status-v1', text: 'Placeholder status terms v1.' },
+    },
+  })
+  state.startCourseCheckout.mockResolvedValueOnce({
+    data: null,
+    error: 'The course terms changed. Review the updated terms and confirm both boxes to continue.',
+    errorCode: 'purchase_terms_required',
+    errorPurchaseTerms: { version: 'pt-status-v2', text: 'Placeholder status terms v2.' },
+  })
+
+  await render()
+  expect(container.textContent).toContain('Placeholder status terms v1.')
+  const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  expect(boxes).toHaveLength(2)
+  expect(boxes[0].checked).toBe(false)
+  expect(boxes[1].checked).toBe(false)
+  const submit = [...container.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes('Continue to secure checkout'))!
+  expect(submit.disabled).toBe(true)
+
+  // Ticking only the 18+ box keeps Continue disabled.
+  await act(async () => boxes[1].click())
+  expect(boxes[0].checked).toBe(false)
+  expect(boxes[1].checked).toBe(true)
+  expect(submit.disabled).toBe(true)
+  await act(async () => boxes[1].click())
+
+  await act(async () => boxes[0].click())
+  expect(submit.disabled).toBe(true)
+  await act(async () => boxes[1].click())
+  expect(submit.disabled).toBe(false)
+
+  await act(async () => submit.click())
+  expect(state.startCourseCheckout).toHaveBeenCalledWith(13, { purchaseTermsVersion: 'pt-status-v1', confirmedAdult: true })
+  expect(container.textContent).toContain('Placeholder status terms v2.')
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('The course terms changed')
+  expect(boxes[0].checked).toBe(false)
+  expect(boxes[1].checked).toBe(false)
+  expect(submit.disabled).toBe(true)
+})
+
+it('reveals purchase terms inline when continuing an open session fails with purchase_terms_required', async () => {
+  state.user = { id: 1, email: 'learner@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('pending').data, can_continue: true } })
+  state.startCourseCheckout.mockResolvedValue({
+    data: null,
+    error: 'Review and accept the course purchase terms before continuing.',
+    errorCode: 'purchase_terms_required',
+    errorPurchaseTerms: { version: 'pt-fresh-v1', text: 'Fresh terms after expiry.' },
+  })
+
+  await render()
+  const button = [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!
+  await act(async () => button.click())
+  expect(container.textContent).toContain('Fresh terms after expiry.')
+  const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  expect(boxes).toHaveLength(2)
+  expect(boxes.every(box => !box.checked)).toBe(true)
+})
+
+it('requests Community Guidelines before purchase terms on status when guidelines are unaccepted', async () => {
+  state.user = { id: 1, email: 'learner@example.com', community_policy: { version: '2026-08-17', accepted: false } }
+  state.getCourseCheckoutStatus.mockResolvedValue({
+    data: {
+      ...response('failed').data,
+      can_continue: true,
+      purchase_terms: { version: 'pt-status-v1', text: 'Placeholder status terms v1.' },
+    },
+  })
+  const onRequire = vi.fn()
+  await act(async () => root.render(<MemoryRouter><CourseCheckoutStatus purchaseId="20" onRequireCommunityStandards={onRequire} /></MemoryRouter>))
+  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0)
+  const button = [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!
+  await act(async () => button.click())
+  expect(onRequire).toHaveBeenCalledWith(13, '2026-08-17', false)
+})
+
+it('handles 409 checkout_already_open on inline terms by reloading status with the open-checkout notice', async () => {
+  state.user = { id: 1, email: 'learner@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.getCourseCheckoutStatus
+    .mockResolvedValueOnce({
+      data: {
+        ...response('failed').data,
+        can_continue: true,
+        purchase_terms: { version: 'pt-v2', text: 'Terms v2.' },
+      },
+    })
+    .mockResolvedValueOnce({
+      data: { ...response('pending').data, can_continue: true },
+    })
+  state.startCourseCheckout
+    .mockResolvedValueOnce({
+      data: null,
+      status: 409,
+      errorCode: 'checkout_already_open',
+      error: 'You already have a checkout open. It uses the terms you agreed to when you started it.',
+    })
+    .mockResolvedValueOnce({ data: null, error: 'Stubbed redirect check' })
+
+  await render()
+  const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  await act(async () => boxes[0].click())
+  await act(async () => boxes[1].click())
+  const submit = [...container.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes('Continue to secure checkout'))!
+  await act(async () => submit.click())
+
+  expect(container.textContent).toContain('You already have a checkout open. It uses the terms you agreed to when you started it.')
+  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0)
+  const resumeBtn = [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!
+  await act(async () => resumeBtn.click())
+  expect(state.startCourseCheckout).toHaveBeenLastCalledWith(13)
+})
+
+it('focuses the inline terms heading only when opened by user action or when a replacement version arrives', async () => {
+  const scrollIntoView = vi.fn()
+  Element.prototype.scrollIntoView = scrollIntoView
+  state.user = { id: 1, email: 'learner@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+
+  // Passive load on status page does not steal focus.
+  state.getCourseCheckoutStatus.mockResolvedValue({
+    data: {
+      ...response('failed').data,
+      can_continue: true,
+      purchase_terms: { version: 'pt-passive-v1', text: 'Passive terms v1.' },
+    },
+  })
+  await render()
+  const passiveHeading = container.querySelector<HTMLHeadingElement>('h3')!
+  expect(passiveHeading.tabIndex).toBe(-1)
+  expect(document.activeElement).not.toBe(passiveHeading)
+  expect(scrollIntoView).not.toHaveBeenCalled()
+
+  // Opening inline terms from clicking Continue checkout moves focus and scrolls.
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response('pending').data, can_continue: true } })
+  state.startCourseCheckout
+    .mockResolvedValueOnce({
+      data: null,
+      error: 'Review and accept the course purchase terms before continuing.',
+      errorCode: 'purchase_terms_required',
+      errorPurchaseTerms: { version: 'pt-action-v1', text: 'Action terms v1.' },
+    })
+    .mockResolvedValueOnce({ data: null, error: 'Unrelated error' })
+    .mockResolvedValueOnce({
+      data: null,
+      error: 'The course terms changed.',
+      errorCode: 'purchase_terms_required',
+      errorPurchaseTerms: { version: 'pt-action-v2', text: 'Action terms v2.' },
+    })
+
+  await render()
+  const continueBtn = [...container.querySelectorAll('button')].find(el => el.textContent === 'Continue checkout')!
+  await act(async () => continueBtn.click())
+  const inlineHeading = container.querySelector<HTMLHeadingElement>('h3')!
+  expect(document.activeElement).toBe(inlineHeading)
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'auto' })
+
+  // Unrelated error keeps focus where the user was.
+  const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  await act(async () => boxes[0].click())
+  await act(async () => boxes[1].click())
+  const submit = [...container.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes('Continue to secure checkout'))!
+  await act(async () => submit.focus())
+  await act(async () => submit.click())
+  expect(document.activeElement).toBe(submit)
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+  // Replacement version focuses the inline heading again.
+  await act(async () => submit.click())
+  expect(document.activeElement).toBe(inlineHeading)
+  expect(scrollIntoView).toHaveBeenCalledTimes(2)
+  expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'auto' })
 })

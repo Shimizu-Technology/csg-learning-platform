@@ -38,12 +38,14 @@ class Slice9LegacyParityTest < ActionDispatch::IntegrationTest
       lesson = mod.lessons.create!(title: "Read this")
       lesson.content_blocks.create!(block_type: :text, body: "Text")
       cohort = Cohort.create!(curriculum: curriculum, name: "Fixture Course", status: :active, course_delivery: :self_paced,
-        start_date: Date.current, public_checkout_enabled: true, stripe_price_id: "price_parity", public_price_cents: 14_900)
+        start_date: Date.current, public_checkout_enabled: true, stripe_price_id: "price_parity", public_price_cents: 14_900,
+        purchase_terms_text: "Placeholder course terms.")
       cohort.cohort_instructor_assignments.create!(user: instructor)
       cohort.update!(support_instructor: instructor)
       stamp_verified_offering_price(cohort)
       pending = buyer.course_purchases.create!(cohort: cohort, stripe_price_id: cohort.stripe_price_id,
-        price_cents: 14_900, stripe_session_id: "cs_test_parity")
+        price_cents: 14_900, stripe_session_id: "cs_test_parity",
+        purchase_terms_acceptance: PurchaseTermsAcceptance.build(cohort: cohort, attempt_id: "cs_test_parity"))
       receipt = learner.course_purchases.create!(cohort: cohort, stripe_price_id: cohort.stripe_price_id,
         status: "paid", price_cents: 14_900, stripe_payment_intent_id: "pi_test_parity")
       enrollment = learner.enrollments.create!(cohort: cohort, status: :active, completed_at: Time.current)

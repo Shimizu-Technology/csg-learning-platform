@@ -17554,6 +17554,7 @@ export interface components {
                 support_instructor_set: boolean;
                 published_content: boolean;
                 cohort_active: boolean;
+                purchase_terms_set?: boolean;
                 catalog_copy: boolean;
                 school_checkout_enabled: boolean;
             };
@@ -18174,6 +18175,7 @@ export interface components {
                     support_instructor_set: boolean;
                     published_content: boolean;
                     cohort_active: boolean;
+                    purchase_terms_set?: boolean;
                 };
                 offering_price_verified: components["schemas"]["OfferingPriceVerification"] | null;
                 instructor_assigned: boolean;
@@ -18185,6 +18187,8 @@ export interface components {
                 support_instructor_id: number | null;
                 self_paced_access_months: number;
                 self_paced_support_weeks: number;
+                purchase_terms_text?: string | null;
+                purchase_terms_version?: string | null;
                 guided_access_ends_on: string | null;
                 guided_support_ends_on: string | null;
                 curriculum_id: number;
@@ -18654,6 +18658,9 @@ export interface components {
             instructor_message_weeks: number | null;
             instructor_response_target: string;
             includes_individual_project_review: boolean;
+            purchase_terms_required: boolean;
+            purchase_terms_version: string | null;
+            purchase_terms_text: string | null;
             outcomes: string | null;
             duration: string | null;
             prerequisites: string | null;
@@ -21417,6 +21424,7 @@ export interface components {
             public_price_cents?: number | null;
             self_paced_access_months?: number;
             self_paced_support_weeks?: number;
+            purchase_terms_text?: string | null;
             guided_access_ends_on?: string | null;
             guided_support_ends_on?: string | null;
             /** @description Paces (weeks) learners choose from in a guided or self-paced course; null when learner-chosen pace is off (W9.1). */
@@ -21583,10 +21591,20 @@ export interface components {
             /** Format: uri */
             url: string;
         };
+        CoursePurchaseTerms: {
+            version: string;
+            text: string;
+        };
+        CourseCheckoutUnprocessableError: {
+            error: string;
+            /** @enum {string} */
+            code?: "purchase_terms_required";
+            purchase_terms?: components["schemas"]["CoursePurchaseTerms"];
+        };
         CourseCheckoutConflictError: {
             error: string;
             /** @enum {string} */
-            code: "cohort_full" | "price_changed";
+            code: "cohort_full" | "price_changed" | "checkout_already_open";
         };
         CourseCheckoutStatusCohort: {
             id: number;
@@ -21602,6 +21620,7 @@ export interface components {
             purchase_id: number;
             cohort: components["schemas"]["CourseCheckoutStatusCohort"];
             enrollment_id: number | null;
+            purchase_terms?: components["schemas"]["CoursePurchaseTerms"];
         };
         /** @description Completed timestamp pairs (start:end) by opaque playback source. */
         CompletedVideoSections: {
@@ -24185,6 +24204,8 @@ export interface operations {
             content: {
                 "application/json": {
                     cohort_id: number;
+                    purchase_terms_version?: string | null;
+                    confirmed_adult?: boolean;
                 };
             };
         };
@@ -24198,13 +24219,22 @@ export interface operations {
                     "application/json": components["schemas"]["CourseCheckoutCreateResponse"];
                 };
             };
-            /** @description Cohort seat cap reached or price changed while checkout started */
+            /** @description Cohort seat cap reached, price changed while checkout started, or an accepted checkout is already open under earlier terms */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["CourseCheckoutConflictError"];
+                };
+            };
+            /** @description Checkout unavailable or current course purchase terms and 18-or-older confirmation required */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseCheckoutUnprocessableError"];
                 };
             };
         };

@@ -26,13 +26,24 @@ export function courseIntentDestination(search: string, fallback = '/dashboard')
   const purchaseId = params.get('purchase_id') || ''
   const slug = offeringSlugFrom(search)
   const id = offeringIdFrom(search)
+  const checkoutTerms = params.get('checkout') === 'terms'
   if (params.get('checkout') === 'return' && /^[1-9]\d*$/.test(purchaseId)) {
     const next = new URLSearchParams({ checkout: 'return', purchase_id: purchaseId })
     if (id) next.set('offering_id', String(id))
     return slug ? `/courses/${slug}?${next}` : `/courses?${next}`
   }
-  if (slug) return id ? `/courses/${slug}?offering_id=${id}` : `/courses/${slug}`
-  if (id) return `/courses?offering_id=${id}`
+  if (slug) {
+    const next = new URLSearchParams()
+    if (id) next.set('offering_id', String(id))
+    if (checkoutTerms) next.set('checkout', 'terms')
+    const query = next.toString()
+    return query ? `/courses/${slug}?${query}` : `/courses/${slug}`
+  }
+  if (id) {
+    const next = new URLSearchParams({ offering_id: String(id) })
+    if (checkoutTerms) next.set('checkout', 'terms')
+    return `/courses?${next}`
+  }
   return safeInternalReturnPath(params.get('redirect_url'), '') || safeInternalReturnPath(params.get('redirect'), fallback)
 }
 
@@ -43,6 +54,7 @@ export function courseAuthPath(path: '/sign-in' | '/sign-up', search: string): s
   const id = offeringIdFrom(search)
   const slug = offeringSlugFrom(search)
   const purchaseId = params.get('purchase_id') || ''
+  const checkoutTerms = params.get('checkout') === 'terms'
   if (params.get('checkout') === 'return' && /^[1-9]\d*$/.test(purchaseId)) {
     const next = new URLSearchParams({ checkout: 'return', purchase_id: purchaseId })
     if (id) next.set('offering_id', String(id))
@@ -53,6 +65,7 @@ export function courseAuthPath(path: '/sign-in' | '/sign-up', search: string): s
     const next = new URLSearchParams()
     if (id) next.set('offering_id', String(id))
     if (slug) next.set('offering_slug', slug)
+    if (checkoutTerms) next.set('checkout', 'terms')
     return `${path}?${next}`
   }
   return `${path}?${new URLSearchParams({ redirect_url: destination })}`

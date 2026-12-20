@@ -242,3 +242,79 @@ it.each([['#offering-price', '199.00'], ['#offering-stripe-price', 'price_change
   expect(container.textContent).toContain('Save the course offering to verify this price.')
   expect(container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled).toBe(true)
 })
+
+it('shows course purchase terms editor and readiness check for CSG self-paced offerings and hides it for guided', async () => {
+  const withTermsCohort = {
+    ...cohort,
+    purchase_terms_text: '',
+    purchase_terms_version: null,
+    offering_readiness: { ...cohort.offering_readiness, purchase_terms_set: false },
+  }
+  api.getSetupReadiness.mockImplementation(async (_id, patch) => ({
+    data: {
+      readiness: {
+        ...cohort.offering_readiness,
+        purchase_terms_set: Boolean(String(patch.purchase_terms_text || '').trim()),
+        catalog_copy: true,
+        school_checkout_enabled: true,
+      },
+      school_checkout: schoolCheckoutEnabled,
+      errors: [],
+    },
+  }))
+  await render(withTermsCohort)
+  await waitForReadiness()
+  expect(container.textContent).toContain('Needed: Course purchase terms written')
+  expect(checkoutToggle()?.disabled).toBe(true)
+
+  const termsField = container.querySelector<HTMLTextAreaElement>('#offering-purchase-terms')!
+  expect(termsField).not.toBeNull()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(termsField, 'Placeholder terms text.')
+    termsField.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await waitForReadiness()
+  expect(api.getSetupReadiness).toHaveBeenLastCalledWith(13, expect.objectContaining({ purchase_terms_text: 'Placeholder terms text.' }))
+  expect(container.textContent).toContain('Ready: Course purchase terms written')
+  expect(checkoutToggle()?.disabled).toBe(false)
+
+  await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+  expect(api.updateCohort).toHaveBeenCalledWith(13, expect.objectContaining({ purchase_terms_text: 'Placeholder terms text.' }))
+
+  // Guided offering hides purchase terms.
+  api.getSetupReadiness.mockResolvedValue({
+    data: {
+      readiness: { ...cohort.offering_readiness, catalog_copy: true, school_checkout_enabled: true },
+      school_checkout: schoolCheckoutEnabled,
+      errors: [],
+    },
+  })
+  await act(async () => root.render(<TestRouter><CourseOfferingSettings cohort={cohort} courseDelivery="guided" onSaved={onSaved} /></TestRouter>))
+  await waitForReadiness()
+  expect(container.querySelector('#offering-purchase-terms')).toBeNull()
+  expect(container.textContent).not.toContain('Course purchase terms written')
+})
+
+it('keeps the terms box and its draft in place while readiness refreshes on an offering switched to self-paced', async () => {
+  // The saved offering is guided, so its saved readiness has no purchase terms entry.
+  api.getSetupReadiness.mockResolvedValue({
+    data: {
+      readiness: { ...cohort.offering_readiness, purchase_terms_set: false, catalog_copy: true, school_checkout_enabled: true },
+      school_checkout: schoolCheckoutEnabled,
+      errors: [],
+    },
+  })
+  const onDraftChange = vi.fn()
+  await act(async () => root.render(<TestRouter><CourseOfferingSettings cohort={cohort} courseDelivery="self_paced" onSaved={onSaved} onDraftChange={onDraftChange} /></TestRouter>))
+  await waitForReadiness()
+
+  const termsField = container.querySelector<HTMLTextAreaElement>('#offering-purchase-terms')!
+  termsField.focus()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(termsField, 'Placeholder terms text.')
+    termsField.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(container.querySelector('#offering-purchase-terms')).toBe(termsField)
+  expect(document.activeElement).toBe(termsField)
+  expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ purchase_terms_text: 'Placeholder terms text.' }))
+})

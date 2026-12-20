@@ -42,7 +42,9 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
       assert_equal '{"error":"Course not found"}', response.body
       assert_empty calls
 
-      post "/api/v1/course_checkouts", params: { cohort_id: @csg_cohort.id }, headers: auth(@buyer, @csg), as: :json
+      post "/api/v1/course_checkouts",
+        params: { cohort_id: @csg_cohort.id, purchase_terms_version: @csg_cohort.purchase_terms_version, confirmed_adult: true },
+        headers: auth(@buyer, @csg), as: :json
       assert_response :ok
       assert_equal '{"url":"https://checkout.stripe.test/session"}', response.body
       assert_equal [ "price_fixture", :create ], calls
@@ -264,7 +266,8 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
     lesson.content_blocks.create!(block_type: :text, position: 0, body: "Fixture")
     cohort = Cohort.create!(curriculum: curriculum, school_id: school.id, name: "Fixture Course", public_title: "Fixture Course",
       public_slug: "#{school.slug}-fixture", start_date: Date.current, status: :active, cohort_type: :workshop, course_delivery: "self_paced",
-      public_checkout_enabled: true, stripe_price_id: "price_fixture", public_price_cents: 14_900)
+      public_checkout_enabled: true, stripe_price_id: "price_fixture", public_price_cents: 14_900,
+      purchase_terms_text: (school.csg? ? "Placeholder course terms." : nil))
     cohort.cohort_instructor_assignments.create!(user: instructor)
     cohort.update!(support_instructor: instructor)
     stamp_verified_offering_price(cohort)

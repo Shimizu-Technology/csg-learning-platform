@@ -304,6 +304,8 @@ export interface ApiResponse<T> {
   errorSkipped?: components['schemas']['BatchGradeSkippedItem'][];
   /** Per-turn refusals when building a candidate evaluation case (POST /study_helper/review/marks/:id/eval_case, 422). */
   errorRefusals?: components['schemas']['StudyHelperEvalCaseRefusal'][];
+  /** Current purchase terms returned when POST /api/v1/course_checkouts refuses with purchase_terms_required. */
+  errorPurchaseTerms?: { version: string; text: string };
   fromCache?: boolean;
   cacheAgeMs?: number;
 }
@@ -343,6 +345,9 @@ async function fetchApi<T>(
   const maxAttempts = canRetry ? 3 : 2;
   let shouldForceTokenRefresh = forceTokenRefresh;
   let didRetryUnauthorized = false;
+  // A write belongs to whoever made it. If another account signs in while it
+  // waits for a token or a retry, it's dropped instead of sent as them.
+  let writer = canRetry || !requireAuth ? null : scopeAccount(cacheScope);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     if (options.signal?.aborted) return canceledRequest();
@@ -366,6 +371,11 @@ async function fetchApi<T>(
         }) : tokenRequest);
         shouldForceTokenRefresh = false;
         if (token) headers['Authorization'] = `Bearer ${token}`;
+        if (!canRetry) {
+          const sender = tokenAccount(token) ?? scopeAccount(apiCacheScope);
+          if (writer && sender && sender !== writer) return canceledRequest();
+          writer ??= sender;
+        }
         try {
           const cohortId = globalThis.localStorage?.getItem('csg-selected-course-id');
           if (cohortId && /^\d+$/.test(cohortId)) headers['X-CSG-Cohort-Id'] = cohortId;
@@ -483,6 +493,17 @@ async function fetchApi<T>(
           errorCompletionImpact: errorBody.completion_impact,
           errorImpact: errorBody.impact && typeof errorBody.impact === 'object' ? errorBody.impact : undefined,
           errorPreview: errorCode === 'stale_preview' && errorBody.preview && typeof errorBody.preview === 'object' ? errorBody.preview : undefined,
+          errorPurchaseTerms:
+            errorCode === 'purchase_terms_required' &&
+            errorBody.purchase_terms &&
+            typeof errorBody.purchase_terms === 'object' &&
+            typeof (errorBody.purchase_terms as { version?: unknown }).version === 'string' &&
+            typeof (errorBody.purchase_terms as { text?: unknown }).text === 'string'
+              ? {
+                  version: (errorBody.purchase_terms as { version: string }).version,
+                  text: (errorBody.purchase_terms as { text: string }).text,
+                }
+              : undefined,
           status: response.status,
           errorKind: errorKindForStatus(response.status),
         };
@@ -679,6 +700,21 @@ function isTokenNetworkFailure(error: unknown) {
   // Clerk API errors carry the HTTP status. Transport errors may have status 0.
   const status = (error as { status?: number } | null)?.status;
   return !status;
+}
+
+/** The Clerk account in a cache scope such as `clerk:user_1:school:other:role:student`. */
+function scopeAccount(scope: string | null) {
+  return scope?.startsWith('clerk:') ? scope.split(':')[1] || null : null;
+}
+
+/** The Clerk account a session token was issued to, or null if it can't be read. */
+function tokenAccount(token: string | null) {
+  try {
+    const payload = JSON.parse(globalThis.atob(token!.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.sub === 'string' ? payload.sub : null;
+  } catch {
+    return null;
+  }
 }
 
 function canceledRequest(): ApiResponse<never> {
@@ -976,11 +1012,22 @@ export const api = {
   dismissStartHere: (cohortId: number) => fetchApi<{ dismissed: boolean }>('/api/v1/dashboard/start_here', { method: 'PATCH', body: JSON.stringify({ cohort_id: cohortId }) }),
   getCourseReceipt: (id: number) => fetchApi<{ url: string }>(`/api/v1/course_checkouts/${id}/receipt`, { cache: 'no-store' }),
   getCourseCheckoutStatus: (id: string | number) =>
-    fetchApi<{ status: 'pending' | 'starting' | 'setup_failed' | 'fulfilled' | 'failed' | 'refunded'; can_resume?: boolean; can_continue?: boolean; purchase_id: number; cohort: { id: number; name: string; slug?: string | null; unlisted?: boolean }; enrollment_id: number | null }>(`/api/v1/course_checkouts/${encodeURIComponent(id)}/status`, { cache: 'no-store' }, true, 10_000),
+    fetchApi<{ status: 'pending' | 'starting' | 'setup_failed' | 'fulfilled' | 'failed' | 'refunded'; can_resume?: boolean; can_continue?: boolean; purchase_id: number; cohort: { id: number; name: string; slug?: string | null; unlisted?: boolean }; enrollment_id: number | null; purchase_terms?: { version: string; text: string } }>(`/api/v1/course_checkouts/${encodeURIComponent(id)}/status`, { cache: 'no-store' }, true, 10_000),
   getPendingCoursePurchases: () =>
     fetchApi<{ purchases: Array<{ id: number; cohort_id: number }> }>('/api/v1/course_checkouts', { cache: 'no-store' }),
-  startCourseCheckout: (cohortId: number) =>
-    fetchApi<{ url: string }>('/api/v1/course_checkouts', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId }) }),
+  startCourseCheckout: (cohortId: number, acceptance?: { purchaseTermsVersion: string; confirmedAdult: boolean }) =>
+    fetchApi<{ url: string }>('/api/v1/course_checkouts', {
+      method: 'POST',
+      body: JSON.stringify({
+        cohort_id: cohortId,
+        ...(acceptance
+          ? {
+              purchase_terms_version: acceptance.purchaseTermsVersion,
+              confirmed_adult: acceptance.confirmedAdult,
+            }
+          : {}),
+      }),
+    }),
   getMaintenanceStatus: () =>
     fetchApi<components['schemas']['MaintenanceStatusResponse']>('/api/v1/maintenance', { cache: 'no-store' }, false),
   getPublicAiDisclosures: (options?: {

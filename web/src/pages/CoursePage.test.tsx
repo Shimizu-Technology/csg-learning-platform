@@ -192,3 +192,36 @@ it('gates checkout on /courses/:slug behind community standards acceptance when 
   expect(state.api.startCourseCheckout).not.toHaveBeenCalled()
   expect(host.textContent).toContain('Before class: our community guidelines')
 })
+
+it('renders the purchase terms step from ?checkout=terms with unticked checkboxes and returns to the course on Back to course', async () => {
+  const selfPaced = {
+    ...course,
+    purchase_terms_required: true,
+    purchase_terms_version: 'pt-slug-v1',
+    purchase_terms_text: 'Placeholder terms for slug course.',
+  }
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.api.getCourseOffering.mockResolvedValue({ data: { offering: selfPaced } })
+  state.api.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [] } })
+
+  await render('?checkout=terms')
+  expect(host.textContent).toContain('Review course terms')
+  expect(host.textContent).toContain('Placeholder terms for slug course.')
+  const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  expect(boxes).toHaveLength(2)
+  expect(boxes.every(box => !box.checked)).toBe(true)
+
+  const backBtn = [...host.querySelectorAll('button')].find(el => el.textContent?.includes('Back to course'))!
+  await act(async () => backBtn.click())
+  expect(host.textContent).toContain('Build a counter')
+  expect(host.textContent).toContain('Continue to enrollment')
+})
+
+it('preserves checkout=terms on sign-in and sign-up links for a signed-out visitor on the course page', async () => {
+  state.api.getCourseOffering.mockResolvedValue({ data: { offering: course } })
+  await render('?checkout=terms')
+  expect(host.querySelector('header a[href^="/sign-in"]')?.getAttribute('href')).toContain('checkout=terms')
+  expect(host.querySelector('main a[href="/sign-up?offering_id=13&offering_slug=course-counter&checkout=terms"]')).not.toBeNull()
+  expect(host.querySelector('main a[href="/sign-in?offering_id=13&offering_slug=course-counter&checkout=terms"]')).not.toBeNull()
+})

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_18_040200) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_20_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -991,6 +991,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_18_040200) do
     t.bigint "school_id"
     t.bigint "class_template_id"
     t.jsonb "class_setup_snapshot"
+    t.text "purchase_terms_text"
+    t.string "purchase_terms_version"
     t.index "to_tsvector('simple'::regconfig, (COALESCE(name, ''::character varying))::text)", name: "index_cohorts_search_document", using: :gin
     t.index ["class_template_id"], name: "index_cohorts_on_class_template_id"
     t.index ["curriculum_id"], name: "index_cohorts_on_curriculum_id"
@@ -1128,6 +1130,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_18_040200) do
     t.boolean "over_capacity", default: false, null: false
     t.jsonb "terms_snapshot", default: {}
     t.bigint "school_id"
+    t.jsonb "purchase_terms_acceptance"
     t.index ["cohort_id"], name: "index_course_purchases_on_cohort_id"
     t.index ["school_id"], name: "index_course_purchases_on_school_id"
     t.index ["stripe_payment_intent_id"], name: "index_course_purchases_on_stripe_payment_intent_id", unique: true

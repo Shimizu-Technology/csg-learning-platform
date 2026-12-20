@@ -189,6 +189,9 @@ class Cohort < ApplicationRecord
   validates :public_slug, uniqueness: true, format: { with: /\A[a-z0-9]+(?:-[a-z0-9]+)*\z/ }, allow_nil: true
   validate :public_slug_is_stable
   validates :public_duration, :review_response_time, length: { maximum: 200 }
+  before_validation :sync_purchase_terms
+  validates :purchase_terms_text, length: { maximum: PurchaseTermsAcceptance::MAX_TEXT_LENGTH }, allow_nil: true,
+    if: -> { has_attribute?(:purchase_terms_text) }
 
   def effective_review_response_time(setting: nil)
     review_response_time.presence ||
@@ -374,11 +377,54 @@ class Cohort < ApplicationRecord
     ends_at.nil? || ends_at > at
   end
 
-  def purchase_ready?(at: Time.current, require_verified_price: true)
+  def csg_offering?
+    return self[:school_id] == School::CSG_ID if has_attribute?(:school_id) && self[:school_id].present?
+    return false if SchoolContext.enabled?
+
+    curriculum_school_id = curriculum&.[](:school_id) if curriculum&.has_attribute?(:school_id)
+    curriculum_school_id.nil? || curriculum_school_id == School::CSG_ID
+  end
+
+  def purchase_terms_required?
+    self_paced? && !alumni? && csg_offering?
+  end
+
+  def purchase_terms_present?
+    return false unless has_attribute?(:purchase_terms_text)
+
+    PurchaseTermsAcceptance.normalize_text(purchase_terms_text).present?
+  end
+
+  def effective_purchase_terms_version
+    return nil unless has_attribute?(:purchase_terms_text)
+
+    normalized = PurchaseTermsAcceptance.normalize_text(purchase_terms_text)
+    return nil unless normalized
+
+    (has_attribute?(:purchase_terms_version) && purchase_terms_version.presence) || PurchaseTermsAcceptance.version_for(normalized)
+  end
+
+  def current_purchase_terms
+    return nil unless purchase_terms_present?
+
+    {
+      version: effective_purchase_terms_version,
+      text: PurchaseTermsAcceptance.normalize_text(purchase_terms_text)
+    }
+  end
+
+  def public_purchase_terms
+    return nil unless purchase_terms_required?
+
+    current_purchase_terms
+  end
+
+  def purchase_ready?(at: Time.current, require_verified_price: true, require_purchase_terms: true)
     return false unless checkout_eligible_delivery? && public_checkout_enabled? && guided_access_window_open?(at: at)
 
     readiness = offering_readiness
     readiness.delete(:price_verified) unless require_verified_price
+    readiness.delete(:purchase_terms_set) unless require_purchase_terms
     readiness.values.all?
   end
 
@@ -480,7 +526,7 @@ class Cohort < ApplicationRecord
   end
 
   def offering_readiness(context: SchoolContext.current)
-    {
+    readiness = {
       curriculum_assigned: curriculum.present? && curriculum.active?,
       price_set: stripe_price_id.present? && public_price_cents.to_i.positive?,
       price_verified: offering_price_verification.present?,
@@ -488,6 +534,8 @@ class Cohort < ApplicationRecord
       published_content: published_selected_content?(context: context),
       cohort_active: active?
     }
+    readiness[:purchase_terms_set] = purchase_terms_present? if purchase_terms_required?
+    readiness
   end
 
   def offering_price_verification
@@ -732,6 +780,14 @@ class Cohort < ApplicationRecord
 
   def normalize_github_organization_name
     self.github_organization_name = github_organization_name.to_s.strip.presence
+  end
+
+  def sync_purchase_terms
+    return unless has_attribute?(:purchase_terms_text) && has_attribute?(:purchase_terms_version)
+
+    normalized = PurchaseTermsAcceptance.normalize_text(purchase_terms_text)
+    self.purchase_terms_text = normalized
+    self.purchase_terms_version = PurchaseTermsAcceptance.version_for(normalized)
   end
 
   def default_alumni_github_organization

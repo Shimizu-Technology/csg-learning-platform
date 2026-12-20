@@ -85,6 +85,7 @@ describe('automatic public catalog availability', () => {
     price_cents: 14900, currency: 'USD', access_months: 12, instructor_message_weeks: 6,
     instructor_response_target: '2 Guam business days', includes_private_meetings: false,
     includes_individual_project_review: false,
+    purchase_terms_required: true, purchase_terms_version: null, purchase_terms_text: null,
   })) } })
   const renderPage = async () => act(async () => root.render(<StrictMode><MemoryRouter><HomePage /></MemoryRouter></StrictMode>))
   const heroCoursesLink = () => [...container.querySelectorAll('main a[href="/courses"]')].find(a => a.textContent?.includes('Browse courses')) || null

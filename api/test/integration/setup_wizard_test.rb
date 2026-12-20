@@ -196,6 +196,7 @@ class SetupWizardTest < ActionDispatch::IntegrationTest
     lesson.content_blocks.create!(block_type: :text, body: "Synthetic content", position: 0)
     @cohort.update!(support_instructor: instructor, public_price_cents: 14900, stripe_price_id: "price_synthetic",
       public_title: "Synthetic course", public_description: "Learn with a project", public_image_url: "https://example.test/course.png",
+      purchase_terms_text: "Placeholder course terms.",
       content_defaults: { mod.id.to_s => { "assigned" => true } })
     stamp_verified_offering_price(@cohort)
     original = CourseCheckout.method(:enabled?)

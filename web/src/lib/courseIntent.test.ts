@@ -54,3 +54,30 @@ it('preserves slug-only course intent and offering_id on checkout return across 
   expect(courseIntentDestination('?checkout=return&purchase_id=20&offering_id=13&offering_slug=python-pilot')).toBe('/courses/python-pilot?checkout=return&purchase_id=20&offering_id=13')
   expect(courseIntentDestination('?checkout=return&purchase_id=20&offering_id=13')).toBe('/courses?checkout=return&purchase_id=20&offering_id=13')
 })
+
+it('preserves checkout=terms only alongside a valid offering ID or slug through sign-in and sign-up, and drops other checkout values', () => {
+  expect(courseAuthPath('/sign-in', '?offering_id=13&checkout=terms')).toBe('/sign-in?offering_id=13&checkout=terms')
+  expect(courseAuthPath('/sign-up', '?offering_id=13&checkout=terms')).toBe('/sign-up?offering_id=13&checkout=terms')
+  expect(courseIntentDestination('?offering_id=13&checkout=terms')).toBe('/courses?offering_id=13&checkout=terms')
+
+  expect(courseAuthPath('/sign-in', '?offering_slug=python-pilot&checkout=terms')).toBe('/sign-in?offering_slug=python-pilot&checkout=terms')
+  expect(courseAuthPath('/sign-up', '?offering_slug=python-pilot&checkout=terms')).toBe('/sign-up?offering_slug=python-pilot&checkout=terms')
+  expect(courseIntentDestination('?offering_slug=python-pilot&checkout=terms')).toBe('/courses/python-pilot?checkout=terms')
+
+  expect(courseAuthPath('/sign-in', '?offering_id=13&offering_slug=python-pilot&checkout=terms')).toBe('/sign-in?offering_id=13&offering_slug=python-pilot&checkout=terms')
+  expect(courseAuthPath('/sign-up', '?offering_id=13&offering_slug=python-pilot&checkout=terms')).toBe('/sign-up?offering_id=13&offering_slug=python-pilot&checkout=terms')
+  expect(courseIntentDestination('?offering_id=13&offering_slug=python-pilot&checkout=terms')).toBe('/courses/python-pilot?offering_id=13&checkout=terms')
+
+  // Dropped when no valid offering ID or slug is present.
+  expect(courseAuthPath('/sign-in', '?checkout=terms')).toBe('/sign-in')
+  expect(courseAuthPath('/sign-up', '?checkout=terms')).toBe('/sign-up')
+  expect(courseIntentDestination('?checkout=terms')).toBe('/dashboard')
+  expect(courseIntentDestination('?offering_id=0&checkout=terms')).toBe('/dashboard')
+  expect(courseIntentDestination('?offering_slug=../evil&checkout=terms')).toBe('/dashboard')
+
+  // Other checkout values are never carried through.
+  expect(courseAuthPath('/sign-in', '?offering_id=13&checkout=canceled')).toBe('/sign-in?offering_id=13')
+  expect(courseAuthPath('/sign-up', '?offering_slug=python-pilot&checkout=other')).toBe('/sign-up?offering_slug=python-pilot')
+  expect(courseIntentDestination('?offering_id=13&checkout=canceled')).toBe('/courses?offering_id=13')
+  expect(courseIntentDestination('?offering_slug=python-pilot&checkout=other')).toBe('/courses/python-pilot')
+})

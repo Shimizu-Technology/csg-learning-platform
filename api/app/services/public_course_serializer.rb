@@ -44,6 +44,9 @@ class PublicCourseSerializer
       includes_private_meetings: false, instructor_message_weeks: support_weeks,
       instructor_response_target: cohort.effective_review_response_time,
       includes_individual_project_review: true,
+      purchase_terms_required: cohort.purchase_terms_required?,
+      purchase_terms_version: cohort.purchase_terms_required? ? cohort.effective_purchase_terms_version : nil,
+      purchase_terms_text: cohort.purchase_terms_required? ? cohort.purchase_terms_text : nil,
       **capacity.slice(:seat_limit, :seats_taken, :seats_remaining, :sold_out)
     }
   end

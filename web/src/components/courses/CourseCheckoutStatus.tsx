@@ -1,10 +1,11 @@
 import { mailtoHref } from '../../lib/mailto'
 import { publicBrand as brand } from '../../lib/brand'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../lib/api'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { validOfferingSlug } from '../../lib/courseIntent'
 import { CommunityStandardsGate } from '../auth/CommunityStandardsGate'
+import { classifyCourseCheckoutResponse, PurchaseTermsPanel, type PurchaseTermsAcceptanceInput } from './PurchaseTermsAcceptance'
 import { Button, LinkButton } from '../ui/Button'
 
 type Status = NonNullable<Awaited<ReturnType<typeof api.getCourseCheckoutStatus>>['data']>
@@ -12,14 +13,16 @@ type Status = NonNullable<Awaited<ReturnType<typeof api.getCourseCheckoutStatus>
 interface CourseCheckoutStatusProps {
   purchaseId: string
   canceled?: boolean
+  notice?: string | null
   slug?: string
   offeringId?: number | null
-  onRequireCommunityStandards?: (cohortId: number, version: string) => void
+  onRequireCommunityStandards?: (cohortId: number, version: string, resumeAfterAccept?: boolean) => void
 }
 
 export function CourseCheckoutStatus({
   purchaseId,
   canceled = false,
+  notice = null,
   slug,
   offeringId = null,
   onRequireCommunityStandards,
@@ -30,7 +33,21 @@ export function CourseCheckoutStatus({
   const [attempt, setAttempt] = useState(0)
   const [resuming, setResuming] = useState(false)
   const [resumeError, setResumeError] = useState('')
+  const [alreadyOpenNotice, setAlreadyOpenNotice] = useState<string | null>(null)
   const [communityGateVersion, setCommunityGateVersion] = useState<string | null>(null)
+  const [communityResumeAfterAccept, setCommunityResumeAfterAccept] = useState(true)
+  const [requiredTerms, setRequiredTerms] = useState<{ version: string; text: string } | null>(null)
+
+  // A resume answer that arrives after the buyer has left must not redirect them.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  useEffect(() => {
+    setAlreadyOpenNotice(null)
+  }, [purchaseId])
   useEffect(() => {
     if (!isSignedIn || !purchaseId) return
     let active = true
@@ -38,6 +55,8 @@ export function CourseCheckoutStatus({
     const deadline = Date.now() + 60_000
     setStopped(false)
     setResult(null)
+    setRequiredTerms(null)
+    setResumeError('')
     const poll = async () => {
       try {
         const response = await api.getCourseCheckoutStatus(purchaseId)
@@ -46,7 +65,10 @@ export function CourseCheckoutStatus({
           setResult(response.data)
           if (canceled || response.data.status !== 'pending') {
             clearTimeout(timeout)
-            if (response.data.status === 'fulfilled') void syncSession()
+            if (response.data.status === 'fulfilled') {
+              setAlreadyOpenNotice(null)
+              void syncSession()
+            }
             return
           }
         }
@@ -62,34 +84,59 @@ export function CourseCheckoutStatus({
     return () => { active = false; clearTimeout(timer); clearTimeout(timeout) }
   }, [isSignedIn, purchaseId, canceled, attempt, syncSession])
 
-  async function runResumeCheckout(cohortId: number) {
+  const activeTerms = requiredTerms ?? result?.purchase_terms ?? null
+  const needsCommunityPolicy = Boolean(user?.community_policy && !user.community_policy.accepted)
+
+  async function runResumeCheckout(cohortId: number, acceptance?: PurchaseTermsAcceptanceInput) {
     setResuming(true); setResumeError('')
     try {
-      const response = await api.startCourseCheckout(cohortId)
-      if (response.data?.url) {
-        window.location.assign(response.data.url)
+      const response = acceptance
+        ? await api.startCourseCheckout(cohortId, acceptance)
+        : await api.startCourseCheckout(cohortId)
+      if (!mounted.current) return
+      const outcome = classifyCourseCheckoutResponse(response, {
+        communityPolicyVersion: user?.community_policy?.version,
+        defaultTermsMessage: 'Review and accept the current course terms before continuing.',
+        defaultErrorMessage: 'We couldn’t reopen checkout yet. Contact support before trying another payment.',
+      })
+      if (outcome.kind === 'redirect') {
+        window.location.assign(outcome.url)
         return
       }
-      if (response.errorCode === 'community_terms_required') {
-        const version = user?.community_policy?.version || '2026-08-17'
+      if (outcome.kind === 'community_terms') {
+        const resumeDirect = !acceptance && !activeTerms
         if (onRequireCommunityStandards) {
-          onRequireCommunityStandards(cohortId, version)
+          onRequireCommunityStandards(cohortId, outcome.version, resumeDirect)
         } else {
-          setCommunityGateVersion(version)
+          setCommunityResumeAfterAccept(resumeDirect)
+          setCommunityGateVersion(outcome.version)
         }
         return
       }
-      setResumeError(response.error || 'We couldn’t reopen checkout yet. Contact support before trying another payment.')
+      if (outcome.kind === 'purchase_terms') {
+        if (outcome.terms) setRequiredTerms(outcome.terms)
+        setResumeError(outcome.message)
+        return
+      }
+      if (outcome.kind === 'already_open') {
+        setRequiredTerms(null)
+        setAlreadyOpenNotice(outcome.message)
+        setAttempt((value) => value + 1)
+        return
+      }
+      setResumeError(outcome.message)
     } catch { setResumeError('We couldn’t reopen checkout yet. Contact support before trying another payment.') }
     finally { setResuming(false) }
   }
 
   async function resumeCheckout() {
     if (!result || resuming) return
-    if (user?.community_policy && !user.community_policy.accepted) {
+    if (needsCommunityPolicy && user?.community_policy) {
+      const resumeDirect = !activeTerms
       if (onRequireCommunityStandards) {
-        onRequireCommunityStandards(result.cohort.id, user.community_policy.version)
+        onRequireCommunityStandards(result.cohort.id, user.community_policy.version, resumeDirect)
       } else {
+        setCommunityResumeAfterAccept(resumeDirect)
         setCommunityGateVersion(user.community_policy.version)
       }
       return
@@ -105,8 +152,9 @@ export function CourseCheckoutStatus({
         onSignOut={signOut}
         onAccepted={async () => {
           const synced = await syncSession()
+          const resumeDirect = communityResumeAfterAccept
           setCommunityGateVersion(null)
-          if (synced) await runResumeCheckout(result.cohort.id)
+          if (synced && resumeDirect) await runResumeCheckout(result.cohort.id)
         }}
       />
     )
@@ -162,21 +210,48 @@ export function CourseCheckoutStatus({
               ? 'Your payment may still be finishing. Try again in a moment or contact support before making another payment.'
               : 'Please wait for confirmation before making another payment.'
 
+  const openCheckoutMessage = alreadyOpenNotice || notice || null
+
   return <section className="mt-8 rounded-2xl border border-line bg-surface-raised p-6" aria-live="polite">
     <h2 className="text-xl font-bold">{heading}</h2>
     {fulfilled ? <LinkButton className="mt-4" to={`/dashboard?cohort_id=${result.cohort.id}`}>Open {result.cohort.name || 'Self-paced course'}</LinkButton>
       : <>
+        {openCheckoutMessage && (
+          <p className="mt-2 rounded-xl border border-brand-line bg-brand-cream px-4 py-3 text-sm font-medium text-ink">
+            {openCheckoutMessage}
+          </p>
+        )}
         <p className="mt-2 text-sm text-ink-secondary">{description}</p>
-        {purchaseId && <p className="mt-2 text-xs text-ink-muted">Reference #{purchaseId}</p>}
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          {!isSignedIn && <LinkButton to={`/sign-in?${signInParams}`}>Sign in to check enrollment</LinkButton>}
-          {setupFailed && <LinkButton to={retrySlug ? `/courses/${retrySlug}` : `/courses?offering_id=${result.cohort.id}`}>Try checkout again</LinkButton>}
-          {canContinue && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Opening checkout…' : 'Continue checkout'}</Button>}
-          {starting && result.can_resume && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Resuming…' : 'Resume checkout'}</Button>}
-          {(stopped || problem) && !canContinue && isSignedIn && purchaseId && <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>}
-          <a className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={supportHref}>Contact support</a>
-        </div>
-        {resumeError && <p role="alert" className="mt-3 text-sm text-danger-ink">{resumeError}</p>}
+        {purchaseId && <p className="mt-2 text-xs text-ink-muted">Reference #{purchaseId}{result && ` · ${result.cohort.name}`}</p>}
+        {isSignedIn && result && (canContinue || (starting && result.can_resume)) && activeTerms && !needsCommunityPolicy ? (
+          <div className="mt-5 space-y-4 border-t border-line pt-4">
+            <PurchaseTermsPanel
+              heading="Before you continue: course terms"
+              focusOnOpen={Boolean(requiredTerms)}
+              termsVersion={activeTerms.version}
+              termsText={activeTerms.text}
+              submitting={resuming}
+              error={resumeError || null}
+              variant="inline"
+              onSubmit={(acceptance) => runResumeCheckout(result.cohort.id, acceptance)}
+            />
+            <div className="flex flex-wrap items-center gap-3">
+              <a className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={supportHref}>Contact support</a>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              {!isSignedIn && <LinkButton to={`/sign-in?${signInParams}`}>Sign in to check enrollment</LinkButton>}
+              {setupFailed && <LinkButton to={retrySlug ? `/courses/${retrySlug}` : `/courses?offering_id=${result.cohort.id}`}>Try checkout again</LinkButton>}
+              {canContinue && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Opening checkout…' : 'Continue checkout'}</Button>}
+              {starting && result.can_resume && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Resuming…' : 'Resume checkout'}</Button>}
+              {(stopped || problem) && !canContinue && isSignedIn && purchaseId && <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>}
+              <a className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={supportHref}>Contact support</a>
+            </div>
+            {resumeError && <p role="alert" className="mt-3 text-sm text-danger-ink">{resumeError}</p>}
+          </>
+        )}
       </>}
   </section>
 }

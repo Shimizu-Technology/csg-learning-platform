@@ -135,7 +135,8 @@ function LegacyCohortSetupChecklist({ cohort }: { cohort: CohortDetail }) {
 
   if (isPaidEligible) {
     const priceVerified = Boolean(readiness?.price_verified)
-    const checkoutLive = Boolean(cohort.public_checkout_enabled && priceVerified)
+    const termsReady = readiness?.purchase_terms_set !== false
+    const checkoutLive = Boolean(cohort.public_checkout_enabled && priceVerified && termsReady)
     items.push({
       key: 'checkout',
       label: 'Checkout and verified Stripe price',
@@ -148,7 +149,9 @@ function LegacyCohortSetupChecklist({ cohort }: { cohort: CohortDetail }) {
           ? 'Set a display price and Stripe Price ID in Settings.'
           : !priceVerified
             ? 'Verify the saved Stripe Price ID in Course offering settings before enabling checkout.'
-            : 'Price verified in Stripe. Turn on checkout in Course offering settings when ready to launch.',
+            : !termsReady
+              ? 'Write course purchase terms in Course offering settings before enabling checkout.'
+              : 'Price verified in Stripe. Turn on checkout in Course offering settings when ready to launch.',
       to: `${cohortSettingsPath(cohort.id)}#course-offering-heading`,
       actionLabel: 'Open checkout settings',
     })
