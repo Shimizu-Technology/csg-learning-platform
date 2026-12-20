@@ -6,7 +6,7 @@ import { api } from '../../lib/api'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { validOfferingSlug } from '../../lib/courseIntent'
 import { CommunityStandardsGate } from '../auth/CommunityStandardsGate'
-import { classifyCourseCheckoutResponse, PurchaseTermsPanel, type PurchaseTermsAcceptanceInput } from './PurchaseTermsAcceptance'
+import { classifyCourseCheckoutResponse, PurchaseTermsPanel, type PurchaseTermsAcceptanceInput, type CourseReview } from './PurchaseTermsAcceptance'
 import { Button, LinkButton } from '../ui/Button'
 
 type Status = NonNullable<Awaited<ReturnType<typeof api.getCourseCheckoutStatus>>['data']>
@@ -37,7 +37,7 @@ export function CourseCheckoutStatus({
   const [alreadyOpenNotice, setAlreadyOpenNotice] = useState<string | null>(null)
   const [communityGateVersion, setCommunityGateVersion] = useState<string | null>(null)
   const [communityResumeAfterAccept, setCommunityResumeAfterAccept] = useState(true)
-  const [requiredTerms, setRequiredTerms] = useState<{ version: string; text: string } | null>(null)
+  const [requiredTerms, setRequiredTerms] = useState<{ version: string; text: string; review?: CourseReview } | null>(null)
 
   // A resume answer that arrives after the buyer has left must not redirect them.
   const mounted = useRef(true)
@@ -226,7 +226,7 @@ export function CourseCheckoutStatus({
         {purchaseId && <p className="mt-2 text-xs text-ink-muted">Reference #{purchaseId}{result && ` · ${result.cohort.name}`}</p>}
         {isSignedIn && result && (canContinue || (starting && result.can_resume)) && activeTerms && !needsCommunityPolicy ? (
           <div className="mt-5 space-y-4 border-t border-line pt-4">
-            {result.cohort.review_offer && <p className="text-sm [overflow-wrap:anywhere]">{courseReviewLine(result.cohort)}</p>}
+            {(requiredTerms?.review ?? result.cohort).review_offer && <p className="text-sm [overflow-wrap:anywhere]">{courseReviewLine(requiredTerms?.review ?? result.cohort)}</p>}
             <PurchaseTermsPanel
               heading="Before you continue: course terms"
               focusOnOpen={Boolean(requiredTerms)}

@@ -11,7 +11,7 @@ import { Button, LinkButton } from '../components/ui/Button'
 import { api } from '../lib/api'
 import { useAuthContext } from '../contexts/AuthContext'
 import { CourseCheckoutStatus } from '../components/courses/CourseCheckoutStatus'
-import { classifyCourseCheckoutResponse, PurchaseTermsGate, type PurchaseTermsAcceptanceInput } from '../components/courses/PurchaseTermsAcceptance'
+import { classifyCourseCheckoutResponse, PurchaseTermsGate, type PurchaseTermsAcceptanceInput, type CourseReview } from '../components/courses/PurchaseTermsAcceptance'
 import { CommunityStandardsGate } from '../components/auth/CommunityStandardsGate'
 import { courseAuthPath, offeringIdFrom, validOfferingSlug } from '../lib/courseIntent'
 import { SCHOOL_COURSES_URL } from '../lib/brand'
@@ -36,7 +36,7 @@ export function CourseCatalog() {
   const [error, setError] = useState<string | null>(null)
   const [checkingOut, setCheckingOut] = useState<number | null>(null)
   const [pendingCommunityCheckout, setPendingCommunityCheckout] = useState<{ cohortId: number; version: string; resumeAfterAccept?: boolean; resumedFrom?: string } | null>(null)
-  const [refreshedTerms, setRefreshedTerms] = useState<{ cohortId: number; version: string; text: string } | null>(null)
+  const [refreshedTerms, setRefreshedTerms] = useState<{ cohortId: number; version: string; text: string; review?: CourseReview } | null>(null)
   const [termsError, setTermsError] = useState<string | null>(null)
   const [retryingSession, setRetryingSession] = useState(false)
   const [openCheckoutNotice, setOpenCheckoutNotice] = useState<{ cohortId: number; message: string } | null>(null)
@@ -181,7 +181,7 @@ export function CourseCatalog() {
       }
       if (outcome.kind === 'purchase_terms') {
         if (outcome.terms) {
-          setRefreshedTerms({ cohortId, version: outcome.terms.version, text: outcome.terms.text })
+          setRefreshedTerms({ cohortId, version: outcome.terms.version, text: outcome.terms.text, review: outcome.terms.review })
         }
         setTermsError(outcome.message)
         if (!isTermsStep) {
@@ -332,7 +332,7 @@ export function CourseCatalog() {
             return (
               <PurchaseTermsGate
                 courseName={targetTermsOffering.name}
-                reviewLine={targetTermsOffering.review_offer ? courseReviewLine(targetTermsOffering) : undefined}
+                reviewLine={(requestedTerms?.review ?? targetTermsOffering).review_offer ? courseReviewLine(requestedTerms?.review ?? targetTermsOffering) : undefined}
                 priceCents={targetTermsOffering.price_cents}
                 accountEmail={user.email}
                 termsVersion={activeTerms.version}
