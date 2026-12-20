@@ -394,7 +394,7 @@ it('uses a separate confirmation to test, open or close sales', async () => {
   await click('Close sales')
   expect(container.textContent).toContain('Existing buyers keep access')
   await click('Confirm: Close sales')
-  expect(api.updateCohort).toHaveBeenLastCalledWith(13, { sales_revision: 1, public_checkout_enabled: false })
+  expect(api.updateCohort).toHaveBeenLastCalledWith(13, { public_checkout_enabled: false })
   await show({ ...testing, blocked_reason: 'Wait for payment.' }, true)
   expect(container.textContent).toContain('Wait for payment.')
   expect(container.textContent).not.toContain('Open sales')
