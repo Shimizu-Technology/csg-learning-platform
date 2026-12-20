@@ -24577,7 +24577,6 @@ export interface operations {
                     "application/json": components["schemas"]["CoursePaymentCheck"];
                 };
             };
-            401: components["responses"]["401"];
             403: components["responses"]["403"];
             404: components["responses"]["404"];
             /** @description The payment alert has changed */
@@ -24589,8 +24588,6 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            422: components["responses"]["422"];
-            429: components["responses"]["429"];
             /** @description Stripe could not confirm the payment */
             503: {
                 headers: {
@@ -24629,7 +24626,6 @@ export interface operations {
                     "application/json": components["schemas"]["CoursePaymentResolution"];
                 };
             };
-            401: components["responses"]["401"];
             403: components["responses"]["403"];
             404: components["responses"]["404"];
             /** @description The payment alert has changed */
@@ -24642,7 +24638,6 @@ export interface operations {
                 };
             };
             422: components["responses"]["422"];
-            429: components["responses"]["429"];
             /** @description Stripe could not confirm the payment */
             503: {
                 headers: {
