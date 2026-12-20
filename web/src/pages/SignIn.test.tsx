@@ -13,9 +13,8 @@ vi.mock('@clerk/clerk-react', () => ({
   ClerkLoading: () => null,
   ClerkFailed: () => null,
 }))
-vi.mock('../contexts/AuthContext', () => ({
-  useAuthContext: () => ({ isSignedIn: false, accessDenied: false, sessionError: null, syncSession: vi.fn() }),
-}))
+const auth = vi.hoisted(() => ({ isSignedIn: false, accessDenied: false, sessionError: null as string | null, sessionErrorCode: null as string | null, syncSession: () => Promise.resolve(false) }))
+vi.mock('../contexts/AuthContext', () => ({ useAuthContext: () => auth }))
 
 import { SignInPage, SignUpPage } from './SignIn'
 
@@ -132,4 +131,15 @@ it('drops an external course destination on email confirmation', () => {
   const markup = render('/sign-up?offering_slug=%2F%2Foutside.test&redirect_url=%2F%2Foutside.test#/verify-email-address')
   expect(markup).not.toContain('outside.test')
   expect(markup).not.toContain('data-return=')
+})
+
+it.each([['?offering_id=13', true], ['', false]])('explains a refused account by where the person came from %s', (search, fromCourse) => {
+  Object.assign(auth, { isSignedIn: true, accessDenied: true, sessionErrorCode: 'account_not_authorized', sessionError: 'Ask an administrator to invite this email address.' })
+  try {
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`/sign-in${search}`]}><SignInPage /></MemoryRouter>)
+    expect(html.includes('Course sign-up is closed')).toBe(fromCourse)
+    expect(html.includes('administrator')).toBe(!fromCourse)
+    expect(html.includes('I’ve been invited')).toBe(!fromCourse)
+    expect(html).toContain('Contact support')
+  } finally { Object.assign(auth, { isSignedIn: false, accessDenied: false, sessionErrorCode: null, sessionError: null }) }
 })

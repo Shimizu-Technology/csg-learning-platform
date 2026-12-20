@@ -1,18 +1,18 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CourseCatalog } from './CourseCatalog'
 
-const state = vi.hoisted(() => ({ auth: { isSignedIn: false, isLoading: false, user: null as unknown, enrollments: [], sessionError: null as string | null, sessionErrorCode: null as string | null, schoolSlug: null as string | null, syncSession: vi.fn() }, acceptCheckoutGuidelines: vi.fn(), acceptCommunityPolicy: vi.fn(), getCourseOffering: vi.fn(), getCourseOfferings: vi.fn(), getPendingCoursePurchases: vi.fn(), getCourseCheckoutStatus: vi.fn(), startCourseCheckout: vi.fn() }))
+const state = vi.hoisted(() => ({ auth: { isSignedIn: false, isLoading: false, user: null as unknown, enrollments: [], sessionError: null as string | null, sessionErrorCode: null as string | null, schoolSlug: null as string | null, schools: undefined as { slug: string }[] | undefined, syncSession: vi.fn() }, acceptCheckoutGuidelines: vi.fn(), acceptCommunityPolicy: vi.fn(), getCourseOffering: vi.fn(), getCourseOfferings: vi.fn(), getPendingCoursePurchases: vi.fn(), getCourseCheckoutStatus: vi.fn(), startCourseCheckout: vi.fn() }))
 vi.mock('../contexts/AuthContext', () => ({ useAuthContext: () => state.auth }))
 vi.mock('../lib/api', () => ({ api: state }))
 let root: Root, container: HTMLDivElement
 const offering = { id: 13, name: 'Python', slug: 'course-python', lesson_count: 1, syllabus: [{ title: 'Section', lessons: ['Public lesson'] }], curriculum_name: 'Foundations', checkout_available: true, price_cents: 14900, access_months: 12, instructor_message_weeks: 6, instructor_response_target: '2 Guam business days' }
 beforeEach(() => {
   vi.clearAllMocks()
-  state.auth.sessionErrorCode = null; state.auth.schoolSlug = null
+  state.auth.sessionErrorCode = null; state.auth.schoolSlug = null; state.auth.schools = undefined
   state.auth.isSignedIn = false; state.auth.isLoading = false; state.auth.user = null; state.auth.sessionError = null
   state.getCourseOfferings.mockResolvedValue({ data: { offerings: [offering, { ...offering, id: 14, name: 'Ruby' }] } })
   state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [] } })
@@ -642,8 +642,10 @@ it('says sign-up is closed when a new account is refused', async () => {
   expect(container.textContent).not.toContain('administrator')
 })
 
+const Where = () => <p>{useLocation().search}</p>
 it.each([true, false])('opens a course the buyer already has from another school (terms step %s)', async termsStep => {
   state.auth.isSignedIn = true
+  state.auth.schools = [{ slug: 'other' }]
   state.auth.schoolSlug = 'other'
   state.auth.user = { id: 7, is_staff: true }
   state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, purchase_terms_required: true, purchase_terms_version: 'v1', purchase_terms_text: 'Sample purchase terms' }] } })
@@ -651,13 +653,14 @@ it.each([true, false])('opens a course the buyer already has from another school
     id: 7, email: 'example@example.test', community_policy: { accepted: true, version: 'v1' },
   } } })
   await act(async () => root.render(<MemoryRouter initialEntries={[`/courses?offering_id=13${termsStep ? '&checkout=terms' : ''}`]}>
-    <Routes><Route path="/courses" element={<CourseCatalog />} /><Route path="/dashboard" element={<p>Dashboard</p>} /></Routes>
+    <Routes><Route path="/courses" element={<CourseCatalog />} /><Route path="/dashboard" element={<Where />} /></Routes>
   </MemoryRouter>))
   expect(container.textContent).not.toContain('Sample purchase terms')
   expect(container.textContent).not.toContain('Continue to enrollment')
   const open = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Open course'))!
   await act(async () => open.click())
-  expect(container.textContent).toBe('Dashboard')
+  expect(state.auth.syncSession).toHaveBeenCalledOnce()
+  expect(container.textContent).toBe('?cohort_id=13&school_slug=csg')
 })
 
 it('never shows the staff preview to staff of another school', async () => {

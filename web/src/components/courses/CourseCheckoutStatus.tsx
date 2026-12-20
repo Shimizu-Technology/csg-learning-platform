@@ -69,7 +69,7 @@ export function CourseCheckoutStatus({
         if (response.data && !response.error) {
           if (response.data.status === 'fulfilled') {
             // Load the new course first, so "Open" works on the first tap.
-            await syncSession()
+            try { await syncSession() } catch { /* The payment is confirmed either way. */ }
             if (!active) return
             setAlreadyOpenNotice(null)
           }

@@ -139,6 +139,8 @@ class CourseCheckout
       open_purchase = purchases.where(status: CoursePurchase::OPEN_ATTEMPT_STATUSES).order(id: :desc).first
       # Previously opened sessions and immutable requests can still resume on their agreed terms.
       if open_purchase
+        raise Unavailable, REVIEW unless open_purchase.school_id.in?([ nil, cohort.school_id ])
+
         open_purchase
       else
         raise Unavailable, "Course checkout is not available" unless cohort.offering_price_verification
