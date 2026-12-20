@@ -61,6 +61,31 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     assert course.purchase_ready?
   end
 
+  test "an open checkout continues after the reply time is cleared, and a fresh one waits for it" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    headers = auth_headers(@buyer, school_slug: ("csg" if SchoolContext.enabled?))
+    course = @csg_self_paced
+    course.update!(review_offer: "project", review_response_time: "within 3 Guam business days")
+    params = { cohort_id: course.id, purchase_terms_version: course.purchase_terms_version, confirmed_adult: true }
+    with_stripe_spy do
+      post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
+      assert_response :ok
+    end
+    course.update!(review_response_time: nil)
+
+    with_stripe_spy(retrieve_status: "open", retrieve_url: "https://checkout.stripe.test/still-open") do |calls|
+      post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
+      assert_response :ok
+      assert_equal "https://checkout.stripe.test/still-open", response.parsed_body.fetch("url")
+      assert_equal [ :session_retrieve ], calls
+    end
+    with_stripe_spy(retrieve_status: "expired") do |calls|
+      post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
+      assert_response :unprocessable_entity
+      assert_not_includes calls, :session_create
+    end
+  end
+
   test "a returning buyer sees the course review with the purchase terms" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
     slug = "csg" if SchoolContext.enabled?
