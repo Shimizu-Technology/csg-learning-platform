@@ -400,3 +400,20 @@ it('uses a separate confirmation to test, open or close sales', async () => {
   expect(container.textContent).not.toContain('Open sales')
   expect(container.textContent).toContain('Refresh sales')
 })
+
+it('shows a non-blocking note in checkout readiness when no work is marked for review yet', async () => {
+  api.getSetupReadiness.mockResolvedValue({
+    data: {
+      readiness: { ...cohort.offering_readiness, catalog_copy: true, school_checkout_enabled: true, review_response_time_set: true },
+      course_review_work_marked: false,
+      course_review_work_block: null,
+      school_checkout: schoolCheckoutEnabled,
+      errors: [],
+    },
+  })
+  await render({ ...cohort, review_offer: 'project', instructor_response_target: 'within 5 Guam business days', course_review_work_marked: false })
+  await waitForReadiness()
+  expect(container.querySelector('[data-testid="readiness-missing-review-work"]')?.textContent)
+    .toContain('Needed for lessons (does not block checkout)')
+  expect(checkoutToggle()?.disabled).toBe(false)
+})

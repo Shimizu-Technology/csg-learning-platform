@@ -10,7 +10,7 @@ import { formatShortDateTime } from '../../lib/format'
 import { friendlySaveError } from '../../lib/friendlyError'
 import { blockHeaderParts } from '../../lib/learnerLabels'
 import { submissionStatus } from '../../lib/learningStatus'
-import { reviewTiming } from '../../lib/reviewCopy'
+import { blockReviewMode, lessonSubmittedConfirmation } from '../../lib/reviewCopy'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { useStudentExperience } from '../../lib/studentExperience'
 import { clearSubmissionDraft, readSubmissionDraft, submissionDraftKey, writeSubmissionDraft } from '../../lib/submissionDrafts'
@@ -21,13 +21,16 @@ import type { ContentBlock, ContentBlockRendererProps } from './contentBlockType
 import type { StarterLinkContext } from './HafaStarterLink'
 import { useKnowledgeCheckBlock } from './useKnowledgeCheckBlock'
 import { useVideoBlock } from './useVideoBlock'
-export function useContentBlockController({ block, cohortId, isStaff, requiresGithub, requiresSubmission = true, readOnly = false, submissionsLocked = false, submissionWeekNumber, analyticsContext, lessonReturn, starterOpensNewTab = false, onProgressUpdate, autoPlay, onVideoEnded }: ContentBlockRendererProps) {
+export function useContentBlockController({ block, cohortId, isStaff, requiresGithub, requiresSubmission = true, readOnly = false, submissionsLocked = false, submissionWeekNumber, analyticsContext, lessonReturn, starterOpensNewTab = false, courseReview, onProgressUpdate, autoPlay, onVideoEnded }: ContentBlockRendererProps) {
   const toast = useToast()
   const { user, enrollments } = useAuthContext()
   const studentExperience = useStudentExperience()
   const v2 = studentExperience.v2
   const [revisionOpen, setRevisionOpen] = useState(false)
-  const reviewResponseTime = enrollments?.find(entry => entry.cohort.id === cohortId)?.cohort.review_response_time || 'usually reviewed within 2 days'
+  const reviewMode = blockReviewMode(courseReview, block.course_review_included)
+  const reviewResponseTime = reviewMode === 'legacy'
+    ? (courseReview?.instructor_response_target || enrollments?.find(entry => entry.cohort.id === cohortId)?.cohort.review_response_time || 'usually reviewed within 2 days')
+    : (courseReview?.instructor_response_target ?? null)
   const draftKey = submissionDraftKey({ userId: user?.id, cohortId, blockId: block.id })
   const [restoredDraftAt, setRestoredDraftAt] = useState<string | null>(null)
   const [savedAttempt, setSavedAttempt] = useState<{ key: string; value: NonNullable<ContentBlock['submissions']>[number] } | null>(null)
@@ -345,8 +348,12 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
         block_type: block.block_type,
         source: 'submission',
       })
-      const message = editing ? 'Updated.' : latestSubmission ? 'Resubmitted.' : 'Submitted.'
-      const reviewMessage = `${message} Your instructor will review it — ${reviewTiming(reviewResponseTime)}. Feedback will appear here.`
+      const reviewMessage = lessonSubmittedConfirmation({
+        action: editing ? 'updated' : latestSubmission ? 'resubmitted' : 'submitted',
+        course: courseReview,
+        courseReviewIncluded: block.course_review_included,
+        legacyResponseTime: reviewResponseTime,
+      })
       setRevisionOpen(false)
       if (!v2) { setSubmissionSuccess(reviewMessage); toast.success(reviewMessage) }
       onProgressUpdate?.()
@@ -432,7 +439,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
 
   // Shared state stays mounted across parent refreshes and block-id changes, as before.
   return {
-    studentExperience, v2, setRevisionOpen, reviewResponseTime, submissions,
+    studentExperience, v2, setRevisionOpen, reviewMode, reviewResponseTime, submissions,
     latestSubmission, hasRedoRequest, canEditSubmission, isCompleted, showSolution, setShowSolution,
     submissionText, setSubmissionText, submissionTextRevision, resetStarterCode, repoUrl, setRepoUrl, prUrl, setPrUrl,
     liveUrl, setLiveUrl, branchName, setBranchName, commitSha, setCommitSha,

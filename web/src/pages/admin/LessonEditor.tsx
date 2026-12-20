@@ -119,6 +119,9 @@ function BlockLessonEditor({
   const [server, setServer] = useState<LessonBlockEditorResponse | null>(null)
   /** Blocks marked as the course's final project. Kept out of the draft: the owner's mark saves on its own. */
   const [finalProjectIds, setFinalProjectIds] = useState<ReadonlySet<number>>(new Set())
+  /** Blocks marked as the course's reviewed work. Kept out of the draft: saves on its own. */
+  const [courseReviewWorkIds, setCourseReviewWorkIds] = useState<ReadonlySet<number>>(new Set())
+  const [currentReviewWorkBlock, setCurrentReviewWorkBlock] = useState<LessonBlockEditorResponse['context']['course_review_work_block']>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [draft, setDraftState] = useState<LessonDraft | null>(null)
   const [solutionRevision, setSolutionRevision] = useState(0)
@@ -209,6 +212,8 @@ function BlockLessonEditor({
     )))
     setServer(response)
     setFinalProjectIds(new Set(response.lesson.content_blocks.filter((block) => block.study_helper_final_project).map((block) => block.id)))
+    setCourseReviewWorkIds(new Set(response.lesson.content_blocks.filter((block) => block.course_review_work).map((block) => block.id)))
+    setCurrentReviewWorkBlock(response.context.course_review_work_block ?? null)
     updatedAtRef.current = response.lesson.updated_at
     baselineRef.current = new Map(next.blocks.map((block) => [block.id!, block]))
     setSavedSig(draftSignature(next))
@@ -223,6 +228,26 @@ function BlockLessonEditor({
       return next
     })
   }, [])
+
+  const markCourseReviewWork = useCallback((result: { id: number; marked: boolean; clearedIds: number[] }) => {
+    setCourseReviewWorkIds((current) => {
+      const next = new Set([...current].filter((blockId) => blockId !== result.id && !result.clearedIds.includes(blockId)))
+      if (result.marked) next.add(result.id)
+      return next
+    })
+    if (result.marked) {
+      const block = draftRef.current?.blocks.find((item) => item.id === result.id)
+      const lessonTitle = draftRef.current?.title || ''
+      setCurrentReviewWorkBlock({
+        id: result.id,
+        title: block?.title.trim() || lessonTitle || 'Exercise',
+        lesson_id: lessonId,
+        lesson_title: lessonTitle,
+      })
+    } else {
+      setCurrentReviewWorkBlock((current) => (current?.id === result.id ? null : current))
+    }
+  }, [lessonId])
 
   const loadVersion = useRef(0)
   const load = useCallback(async () => {
@@ -1004,6 +1029,10 @@ function BlockLessonEditor({
                     canDuplicate={canAdd}
                     finalProject={block.id !== null && finalProjectIds.has(block.id)}
                     onFinalProjectMarked={isPlatformOwner ? markFinalProject : undefined}
+                    courseReviewWork={block.id !== null && courseReviewWorkIds.has(block.id)}
+                    currentCourseReviewWorkBlock={currentReviewWorkBlock}
+                    onCourseReviewWorkMarked={markCourseReviewWork}
+                    courseReviewWorkDisabled={writesPaused}
                     onSetNoAiHelp={isPlatformOwner ? () => {
                       updateBlock(block.key, { study_helper_setting: 'no_ai_help' })
                       void save()

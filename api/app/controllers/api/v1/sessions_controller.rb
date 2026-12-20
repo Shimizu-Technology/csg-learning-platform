@@ -68,6 +68,7 @@ module Api
       end
 
       def session_enrollments(scope, features: nil, setting: nil)
+        setting ||= SchoolSetting.current unless features
         scope.includes(cohort: { curriculum: :modules }).map do |e|
           cohort = e.cohort
           {
@@ -79,7 +80,7 @@ module Api
               start_date: cohort.start_date,
               status: cohort.effective_status,
               features: session_cohort_features(e, features),
-              review_response_time: features ? cohort.effective_review_response_time(setting: setting) : cohort.effective_review_response_time,
+              **cohort.learner_review(setting: setting),
               course_delivery: cohort.course_delivery
             },
             status: e.status,

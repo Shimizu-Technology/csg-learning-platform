@@ -358,6 +358,7 @@ Rails.application.routes.draw do
           get :video_stream
           patch :video_progress
           patch :study_helper_final_project
+          patch :course_review_work
         end
       end
 

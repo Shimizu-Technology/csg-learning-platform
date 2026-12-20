@@ -55,6 +55,7 @@ class CourseOutline
     end
 
     {
+      **(@cohort[:review_offer] ? @cohort.course_review : {}),
       mode: mode,
       cohort: { id: @cohort.id, name: @cohort.name, cohort_type: @cohort.cohort_type, course_delivery: @cohort.course_delivery },
       course_title: @cohort.public_title.presence || CurriculumName.in_cohort(@cohort),
@@ -189,7 +190,7 @@ class CourseOutline
       title: lesson.title,
       kind: LessonKind.for(lesson),
       number: numbers.fetch(lesson.id),
-      status: entry.status,
+      **@progress.student_fields(entry, key: :status),
       required: entry.required,
       available: entry.available,
       opens_on: !assigned || entry.available || (!program? && !personal_pace?) ? nil : @progress.scheduled_on(lesson),

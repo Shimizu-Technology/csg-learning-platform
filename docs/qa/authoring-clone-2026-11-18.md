@@ -3,7 +3,7 @@
 Implementation worker: `feat/authoring-clone`, isolated worktree
 `~/work/csg-authoring-clone`, based on main `3a8b3ebf`. Hold for the lead:
 **do not merge or watch**. No production database or provider was accessed;
-Cohort 3 (Lance) was untouched.
+Cohort 3 was untouched.
 
 ## Context and acceptance
 
@@ -243,7 +243,7 @@ Cleanup: shared-preview tab closed/released; exact owned Rails/Vite PIDs
 `csg_authoring_clone_fix_test` dropped. Shared PostgreSQL and protected home
 services remain available. Lifecycle session is
 `manual-20261118-080627-16556-cfa7`. ASUS wrappers own their disposable containers
-through the runner cleanup trap. No production data, including Lance’s Cohort 3,
+through the runner cleanup trap. No production data, including Cohort 3,
 was touched. Keep the PR unmerged; the six requested fixes need final-head review,
 and the failed full-suite gate remains visible for the lead.
 

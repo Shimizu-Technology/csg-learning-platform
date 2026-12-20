@@ -12,7 +12,8 @@ import { takeDashboardRequest } from '../../lib/dashboardRequest'
 import { brand } from '../../lib/brand'
 import { formatHeaderDate, formatShortDate, formatViewerDateTime, formatSubmissionDeadline, formatTime } from '../../lib/format'
 import { shortAgo } from '../../lib/recordRelated'
-import { reviewTiming } from '../../lib/reviewCopy'
+import { helpPeriodText } from '../../lib/helpPeriod'
+import { homeReviewPromise, reviewTiming, waitingReviewLine } from '../../lib/reviewCopy'
 import { conversationPath } from '../../lib/routes'
 import { TERMS } from '../../lib/glossary'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
@@ -133,7 +134,7 @@ function TodayView({ data, today, saved, onDismissStartHere, onPaceSaved }: { da
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
         <div className="min-w-0 space-y-5">
           {!firstRun && paceCard && !paceChosen && paceCard}
-          {!saved && <CourseCompletionStatus completion={today.course_completion} />}
+          {!saved && <CourseCompletionStatus legacyReview={!today.review_offer} completion={today.course_completion} />}
           {firstRun
             ? <FirstRunWelcome key={cohortId} data={data} today={today} lessonPath={today.next_lesson ? paths.lesson(today.next_lesson.id) : null} learnPath={learnPath} onDismiss={onDismissStartHere} />
             : <Hero data={data} today={today} paths={paths} learnPath={learnPath} myWorkPath={myWorkPath} messenger={messenger} hasClosedWork={closedWork.length > 0} />}
@@ -141,7 +142,7 @@ function TodayView({ data, today, saved, onDismissStartHere, onPaceSaved }: { da
           {closedWork.length > 0 && (
             <section className="app-surface p-5 sm:p-6" aria-labelledby="closed-work-title">
               <h2 id="closed-work-title" className="text-xl font-bold text-ink">Some work needs a new deadline</h2>
-              <p className="mt-2 text-sm text-ink-secondary">These submission windows have closed. You can still review your work and ask staff to help you catch up.</p>
+              <p className="mt-2 text-sm text-ink-secondary">These submission windows have closed. You can still {today.review_offer ? 'open' : 'review'} your work and ask staff to help you catch up.</p>
               <ul className="mt-3 divide-y divide-line">
                 {closedWork.map((item) => {
                   const redo = today.needs_you.items.find((entry) => entry.kind === 'redo' && entry.lesson_id === item.id)
@@ -166,7 +167,12 @@ function TodayView({ data, today, saved, onDismissStartHere, onPaceSaved }: { da
           {today.mode === 'library' && otherCourses.length > 0 && <section className="app-surface p-5" aria-label="Your other courses"><h2 className="font-semibold text-ink">Your other courses</h2><p className="mt-1 text-sm text-ink-secondary">Check Today for your next lesson and work waiting for you.</p><ul>{otherCourses.map((item) => <li key={item.id}><Link to={`/dashboard?cohort_id=${item.id}`} className="app-link inline-flex min-h-11 items-center">Today in {item.name}<ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" /></Link></li>)}</ul></section>}
           <NeedsYou today={today} cohortId={cohortId} paths={paths} />
           <Questions today={today} />
-          <Waiting today={today} paths={paths} myWorkPath={myWorkPath} />
+          <Waiting today={today} paths={paths} myWorkPath={myWorkPath} hasClosedWork={closedWork.length > 0} />
+          {Boolean(today.submitted_count) && (
+            <Link to={myWorkPath('submitted')} className="app-link inline-flex min-h-11 items-center gap-2">
+              Submitted ({today.submitted_count})<ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          )}
           <RecentlyGraded today={today} paths={paths} myWorkPath={myWorkPath} />
         </div>
         <aside className="min-w-0 space-y-5" aria-label="This week and your instructor">
@@ -236,7 +242,7 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
         {today.paused && <Badge tone="neutral" icon={<Lock className="h-3.5 w-3.5" aria-hidden="true" />}>{pausedSince ? `Paused since ${pausedSince}` : 'Paused'}</Badge>}
         <h2 id="today-hero" className="mt-3 text-xl font-bold text-ink [overflow-wrap:anywhere]">{today.paused
           ? data.cohort ? <>Your enrollment in <RecordLink record={{ type: 'cohort', id: data.cohort.id }} variant="plain" returnLabel="Today">{data.cohort.name}</RecordLink> is paused</> : 'Your enrollment is paused'
-          : 'Past course · review only'}</h2>
+          : today.review_offer ? 'Past course · read only' : 'Past course · review only'}</h2>
         <p className="mt-2 text-sm leading-6 text-ink-secondary">
           {counts && counts.completed_lessons > 0
             ? <>Your work is saved: <span className="tabular-nums">{counts.completed_lessons}</span> {counts.completed_lessons === 1 ? 'lesson' : 'lessons'} completed and every submission and piece of feedback.</>
@@ -261,7 +267,7 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
             </Link>
           </div>
         )}
-        {today.reviews_count > 0 && <p className="mt-3 text-sm text-ink-muted"><span className="tabular-nums">{today.reviews_count}</span> {today.reviews_count === 1 ? 'review' : 'reviews'} of your work stay open to read in My work.</p>}
+        {today.reviews_count > 0 && (today.review_offer ? <p className="mt-3 text-sm text-ink-muted">You can read past feedback in My work.</p> : <p className="mt-3 text-sm text-ink-muted"><span className="tabular-nums">{today.reviews_count}</span> {today.reviews_count === 1 ? 'review' : 'reviews'} of your work stay open to read in My work.</p>)}
       </article>
     )
   }
@@ -347,7 +353,7 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
         <>
           <Badge tone="pending" icon={<Clock className="h-3.5 w-3.5" aria-hidden="true" />}>Waiting for review</Badge>
           <h2 id="today-hero" className="mt-2 text-xl font-bold text-ink">Everything open is submitted</h2>
-          <p className="mt-1 text-sm text-ink-secondary">{reviewerLine(today)}. Feedback will show up on the lesson and in My work.</p>
+          <p className="mt-1 text-sm text-ink-secondary">{today.review_offer ? waitingReviewLine(today) : `${waitingReviewLine(today)}. Feedback will show up on the lesson and in My work.`}</p>
         </>
       ) : (
         <>
@@ -393,6 +399,7 @@ function PlanRow({ item }: { item: NonNullable<StudentToday['catch_up_plan']>['i
     <>
       <span className="w-12 shrink-0 text-xs font-semibold tabular-nums text-ink-muted">{item.due_on ? formatShortDate(item.due_on, '', { withYear: false }) : ''}</span>
       <span className="min-w-0 flex-1 text-sm font-semibold text-ink [overflow-wrap:anywhere]"><LessonTitle id={item.lesson_id}>{item.title}</LessonTitle></span>
+      {item.submitted_without_review && <Badge tone="success">Submitted</Badge>}
       {item.status === 'redo' && <Badge tone="warning">Redo</Badge>}
       {!item.available && <Lock className="h-4 w-4 shrink-0 text-ink-muted" aria-label="Not open yet" />}
     </>
@@ -461,7 +468,7 @@ function Questions({ today }: { today: StudentToday }) {
   )
 }
 
-function Waiting({ today, paths, myWorkPath }: { today: StudentToday; paths: Paths; myWorkPath: (tab?: string) => string }) {
+function Waiting({ today, paths, myWorkPath, hasClosedWork }: { today: StudentToday; paths: Paths; myWorkPath: (tab?: string) => string; hasClosedWork: boolean }) {
   if (today.waiting.count === 0) return null
   const more = today.waiting.count - today.waiting.items.length
   return (
@@ -477,7 +484,7 @@ function Waiting({ today, paths, myWorkPath }: { today: StudentToday; paths: Pat
                   <span className="block text-sm font-semibold text-ink [overflow-wrap:anywhere]"><LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle></span>
                   <span className="mt-0.5 block text-xs text-ink-muted">
                     Submitted <span className="tabular-nums">{age === 'now' ? 'just now' : `${age} ago`}</span>
-                    {index === 0 && !item.expected_review_on ? ` · ${reviewerLine(today)}` : ''}
+                    {index === 0 && !item.expected_review_on && (!today.review_offer || today.next_lesson || today.read_only || today.catch_up_plan || hasClosedWork) ? ` · ${waitingReviewLine(today)}` : ''}
                   </span>
                   {item.expected_review_on && <span className="mt-0.5 block text-xs font-semibold text-ink-secondary">Feedback expected by <time dateTime={item.expected_review_on}>{formatShortDate(item.expected_review_on, '', { withYear: false, weekday: true })}</time></span>}
                 </span>
@@ -504,7 +511,7 @@ function RecentlyGraded({ today, paths, myWorkPath }: { today: StudentToday; pat
               <GradeChip grade={item.grade} />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold text-ink [overflow-wrap:anywhere]"><LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle></span>
-                <span className="mt-0.5 line-clamp-2 block text-xs text-ink-muted [overflow-wrap:anywhere]">{gradedLine(item)}</span>
+                <span className="mt-0.5 line-clamp-2 block text-xs text-ink-muted [overflow-wrap:anywhere]">{gradedLine(item, Boolean(today.review_offer))}</span>
               </span>
             </Link>
           </li>
@@ -535,6 +542,7 @@ function Support({ data, today, messenger }: { data: DashboardData; today: Stude
   const contact = today.contact
   if (today.mode === 'library') return null
   const ended = today.support.ended
+  const period = helpPeriodText(today.support)
   const canMessage = Boolean(contact) && !ended && !today.read_only
   return (
     <section className="app-surface p-5" aria-labelledby="today-instructor">
@@ -542,17 +550,18 @@ function Support({ data, today, messenger }: { data: DashboardData; today: Stude
       {instructor && (
         <div className="mt-3 flex items-center gap-3">
           <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-sm font-bold text-ink-secondary">{initials(instructor.full_name)}</span>
-          <div className="min-w-0"><p className="font-semibold text-ink [overflow-wrap:anywhere]">{instructor.full_name}</p><p className="text-xs text-ink-muted">Reviews your work · {reviewTiming(data.review_response_time)}</p></div>
+          <div className="min-w-0"><p className="font-semibold text-ink [overflow-wrap:anywhere]">{instructor.full_name}</p>{!today.review_offer && <p className="text-xs text-ink-muted">Reviews your work · {reviewTiming(data.review_response_time)}</p>}</div>
         </div>
       )}
+      {!today.first_run && !today.waiting.count && homeReviewPromise(today) && <p className="mt-3 text-sm text-ink-secondary">{homeReviewPromise(today)}</p>}
       <p className="mt-3 text-sm text-ink-secondary">
-        {ended
+        {period ? `${period}${ended ? ' Your lessons stay open.' : ''}` : (ended
           ? `Your ${TERMS.helpPeriod.toLowerCase()} ended${today.support.ends_on ? ` on ${formatShortDate(today.support.ends_on)}` : ''}. Your lessons stay open.`
           : today.support.mode === 'guided_help'
             ? 'Stuck on a lesson? Use Ask for help on that lesson, or send a message.'
             : today.support.mode === 'course_question'
               ? `Questions about a lesson go to ${instructor?.full_name.split(' ')[0] ?? 'your instructor'}${today.support.ends_on ? ` until ${formatShortDate(today.support.ends_on)}` : ''}.`
-              : canMessage ? 'Send a message any time.' : `For help, contact ${brand.schoolAbbreviation}.`}
+              : canMessage ? 'Send a message any time.' : `For help, contact ${brand.schoolAbbreviation}.`)}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         {canMessage
@@ -596,18 +605,13 @@ function SectionHead({ id, title, count, action, tone }: { id: string; title: st
   )
 }
 
-function gradedLine(item: MyWorkItem) {
+function gradedLine(item: MyWorkItem, explicit: boolean) {
   const who = item.grader?.full_name.split(' ')[0]
   const when = item.graded_at ? formatShortDate(item.graded_at, '', { withYear: false, weekday: true }) : null
   const by = [who, when].filter(Boolean).join(', ')
-  return item.feedback ? `“${markdownExcerpt(item.feedback)}”${by ? ` · ${by}` : ''}` : by ? `Reviewed by ${by}` : 'Reviewed'
-}
-
-/** "Audreana usually reviews within 2 days" (S-8, decision 5). */
-function reviewerLine(today: StudentToday) {
-  const timing = reviewTiming(today.review_response_time)
-  const name = today.reviewer?.full_name.split(' ')[0]
-  return name ? `${name} ${timing.replace(/^usually\s+/i, 'usually reviews ')}` : `Your instructor will review it, ${timing}`
+  if (item.feedback) return `“${markdownExcerpt(item.feedback)}”${by ? ` · ${by}` : ''}`
+  const label = explicit ? 'Graded' : 'Reviewed'
+  return by ? `${label} by ${by}` : label
 }
 
 function lessonPlace(lesson: NonNullable<StudentToday['next_lesson']>) {

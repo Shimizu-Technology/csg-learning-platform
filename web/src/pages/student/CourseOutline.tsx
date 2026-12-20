@@ -4,6 +4,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { ArrowRight, BookOpen, CheckCircle2, ChevronRight, Code2, FileText, FolderGit2, Info, ListChecks, Lock, PlayCircle, RefreshCw, Search, SearchX, Video, WifiOff, type LucideIcon } from 'lucide-react'
+import { helpPeriodText } from '../../lib/helpPeriod'
 import { PreviewLink as Link } from '../../contexts/PreviewNavigationContext'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
@@ -91,11 +92,13 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
     const current = ++request.current
     if (user?.is_staff && !preview) { navigate('/admin', { replace: true }); return }
     setLoading(true)
+    setOutline(null)
     setError(null)
     setNotEnrolled(false)
     api.getCourseOutline(cohortId, previewStudentId).then((result) => {
       if (current !== request.current) return
-      if (result.data?.outline) setOutline(result.data.outline)
+      // A saved copy can be days old, so its "if you open it now" time may be wrong.
+      if (result.data?.outline) setOutline(result.fromCache ? { ...result.data.outline, support_expires_if_opened_now: undefined } : result.data.outline)
       else if (result.errorKind === 'not_found') setNotEnrolled(true)
       else setError(result.error || 'Unable to load Learn right now.')
     }).catch((reason: unknown) => {
@@ -171,7 +174,7 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
     return { modules, narrowed: Boolean(q) || show !== 'all' }
   }, [outline, query, show])
 
-  if (loading && !outline) return <LoadingSpinner message="Loading Learn…" />
+  if ((loading && !outline) || (outline && cohortId && outline.cohort.id !== cohortId)) return <LoadingSpinner message="Loading Learn…" />
   if (error && !outline) {
     return <EmptyState headingLevel={1} icon={WifiOff} title="Could not load Learn" description={error} action={<Button onClick={load}><RefreshCw className="h-4 w-4" aria-hidden="true" />Try again</Button>} />
   }
@@ -209,7 +212,7 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
           <div className="flex min-h-14 items-center gap-3 rounded-2xl border border-line bg-surface-raised/95 px-3 py-2 shadow-raised backdrop-blur sm:px-4" data-testid="continue-bar">
             <PlayCircle className="h-5 w-5 shrink-0 text-primary-ink" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-ink-muted">{next.status === 'redo' ? 'Review feedback and retry' : 'Continue'}{selfPaced ? <span className="tabular-nums"> · {next.number} of {outline.lesson_count} in this course</span> : null}</p>
+              <p className="text-xs font-bold text-ink-muted">{next.status === 'redo' ? outline.review_offer ? 'Read feedback and retry' : 'Review feedback and retry' : 'Continue'}{selfPaced ? <span className="tabular-nums"> · {next.number} of {outline.lesson_count} in this course</span> : null}</p>
               <p className="truncate text-sm font-bold text-ink"><LessonTitle id={next.id}>{next.title}</LessonTitle></p>
             </div>
             <LinkButton to={lessonPath(next)} state={lessonLinkState} size="sm" className="shrink-0">Open<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
@@ -219,6 +222,7 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
 
       <PageHeader title={library ? `${brand.schoolAbbreviation} Alumni library` : outline.course_title} description={<>{context.map((item, index) => <span key={index}>{index > 0 && ' · '}{item}</span>)}</>} />
 
+      {helpPeriodText(outline) && <p className="text-sm text-ink-secondary">{helpPeriodText(outline)}</p>}
       {!preview && !user?.is_staff && enrollments?.some((entry) => entry.cohort.id === outline.cohort.id && entry.cohort.features?.attendance === true) &&
         <LearnerAttendance enabled cohortId={outline.cohort.id} />}
       {outline.enrollment_status === 'paused' && <PausedLearningBanner cohortId={cohortId} pausedSince={outline.paused_since} />}
@@ -335,7 +339,7 @@ function LessonRows({ group, outline, lessonPath, linkState }: { group: CourseOu
             {!library && (
               <span className={`flex h-6 w-6 shrink-0 items-center justify-center ${current ? 'text-primary-ink' : STATUS_INK[lesson.status]}`}>
                 <StatusIcon status={lesson.status} className="h-[18px] w-[18px]" />
-                <span className="sr-only">{LEARNER_STATUS[lesson.status].shortLabel}</span>
+                <span className="sr-only">{lesson.submitted_without_review ? 'Submitted' : LEARNER_STATUS[lesson.status].shortLabel}</span>
               </span>
             )}
             <KindIcon className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
@@ -374,6 +378,7 @@ function dueText(lesson: CourseOutlineLesson) {
 }
 
 function statusText(lesson: CourseOutlineLesson) {
+  if (lesson.submitted_without_review) return 'Submitted'
   switch (lesson.status) {
     case 'upcoming': return lesson.opens_on ? `Opens ${formatShortDate(lesson.opens_on, '', { withYear: false, weekday: true })}` : 'Not open yet'
     case 'open': return null

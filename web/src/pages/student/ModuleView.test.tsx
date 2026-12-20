@@ -69,3 +69,14 @@ it('returns to cohort Learning without turning the module into the cohort return
   await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/admin/cohorts/9?tab=learning"]')!.click())
   expect(JSON.parse(container.querySelector('[data-state]')!.textContent!)).toEqual({ restoreList: true })
 })
+
+it('labels handed-in work outside the course review as Submitted', async () => {
+  const lesson = { id: 31, title: 'Practice', lesson_type: 'exercise', release_day: 0, available: true, content_blocks_count: 1 }
+  mocks.getDashboard.mockResolvedValue({ data: { dashboard: { modules: [{ id: 1, lessons: [
+    { id: 31, completed: true, available: true, learner_status: 'done', submitted_without_review: true },
+  ] }] } } })
+  await renderLessons([lesson])
+  const row = container.querySelector('a[href="/lessons/31?cohort_id=9"]')!
+  expect(row.textContent).toContain('Submitted')
+  expect(row.textContent).not.toContain('Done')
+})

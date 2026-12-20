@@ -91,6 +91,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
   const [readinessFailed, setReadinessFailed] = useState(false)
   const [retry, setRetry] = useState(0)
   const [serverReadiness, setServerReadiness] = useState<Record<string, boolean> | null>(null)
+  const [serverReviewWorkMarked, setServerReviewWorkMarked] = useState<boolean | undefined>(cohort.course_review_work_marked)
   const [schoolCheckout, setSchoolCheckout] = useState<components['schemas']['SetupReadinessResponse']['school_checkout'] | null>(null)
   // Remembered per delivery, so the terms box stays put while readiness refreshes.
   const [termsCheck, setTermsCheck] = useState<{ delivery: typeof courseDelivery; applies: boolean } | null>(null)
@@ -124,6 +125,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
         if (active && r.data && !r.error && !r.fromCache) {
           setReadinessErrors(r.data.errors ?? [])
           setServerReadiness(r.data.readiness)
+          setServerReviewWorkMarked(r.data.course_review_work_marked)
           setTermsCheck({ delivery: courseDelivery, applies: 'purchase_terms_set' in r.data.readiness })
           setSchoolCheckout(r.data.school_checkout)
         } else if (active) setReadinessFailed(true)
@@ -334,7 +336,17 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
             target?.focus({ preventScroll: true })
           } : undefined}>{complete ? 'Ready: ' : 'Needed: '}{checklist[key]}</Link>
         </li>
-      })}</ul></div>
+      })}</ul>
+      {(serverReviewWorkMarked ?? cohort.course_review_work_marked) === false && (
+        <div role="status" data-testid="readiness-missing-review-work" className="mt-3 rounded-xl border border-warning-line bg-warning-soft px-3.5 py-2.5 text-sm text-warning-ink">
+          <p className="font-semibold">Needed for lessons (does not block checkout): Mark the reviewed work</p>
+          <p className="mt-1">
+            This course promises a review, but no exercise or code challenge is marked yet. Until one is marked, students won’t see a review promise in lessons.{' '}
+            <Link className="app-link font-semibold" to={`/admin/cohorts/${cohort.id}?tab=learning`}>Open course curriculum</Link>
+          </p>
+        </div>
+      )}
+      </div>
       <div id={readinessTargets.school_checkout_enabled} tabIndex={-1} className="rounded-2xl border border-line p-3 text-sm">
         <h4 className="font-semibold">School checkout status</h4>
         <p className="text-ink-secondary">{schoolCheckout

@@ -1,5 +1,6 @@
 import type { components } from '../../types/api.generated'
 import type { LessonReturn } from '../../lib/hafaStarterLinks'
+import type { CourseReviewContext } from '../../lib/reviewCopy'
 export interface ContentBlock {
   id: number
   block_type: string
@@ -16,6 +17,7 @@ export interface ContentBlock {
   knowledge_check?: import('../../types/api').KnowledgeCheck | null
   s3_video_key?: string | null
   learner_state?: string
+  course_review_included?: boolean
   video_progress_sources?: components['schemas']['VideoProgressSources']
   progress?: { status: string; completed_at: string | null; video_last_position?: number | null; video_total_watched?: number | null; completed_video_sections?: components['schemas']['CompletedVideoSections'] }
   submissions?: Array<{
@@ -59,6 +61,9 @@ export interface ContentBlockRendererProps {
   /** Always open Hafa Code starters in a new tab (editor preview keeps unsaved edits). */
   starterOpensNewTab?: boolean
   reviewerName?: string
+  courseReview?: CourseReviewContext
+  /** Staff preview of a student's lesson: read-only, but worded as the student sees it. */
+  studentPreview?: boolean
   autoPlay?: boolean
   onVideoEnded?: () => void
   enableVideoPageShortcuts?: boolean

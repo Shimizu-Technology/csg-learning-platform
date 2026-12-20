@@ -204,6 +204,14 @@ class Cohort < ApplicationRecord
     { review_offer: offer, instructor_response_target: target }
   end
 
+  # Installed clients display the original string field directly.
+  def learner_review(setting: nil)
+    review = course_review(setting: setting)
+    return { review_response_time: review[:instructor_response_target] } unless review[:review_offer]
+
+    review.merge(review_response_time: review[:instructor_response_target].to_s)
+  end
+
   def effective_review_response_time(setting: nil)
     review_response_time.presence ||
       (setting || SchoolSetting.for_school_id(self[:school_id]))&.review_response_time ||
@@ -581,6 +589,34 @@ class Cohort < ApplicationRecord
         .merge(context.scope(ContentBlock).where(curriculum_id: curriculum_id))
     end
     content.exists?
+  end
+
+  # The published marked piece of work inside this cohort's selected modules,
+  # when the course's review covers one piece of work. Used to show staff a
+  # clear readiness note without blocking checkout.
+  def course_review_work_block(context: SchoolContext.current)
+    return nil unless curriculum
+
+    modules = teaching_modules(context: context)
+    selected_ids = if content_defaults.nil?
+      modules.ids
+    else
+      content_defaults.filter_map { |id, defaults| id if defaults["assigned"] }
+    end
+    blocks = ContentBlock.joins(lesson: :curriculum_module)
+      .includes(lesson: :curriculum_module)
+      .where(modules: { id: selected_ids, curriculum_id: curriculum_id }, course_review_work: true, block_type: %w[exercise code_challenge])
+      .merge(Lesson.active)
+    if context
+      blocks = blocks.merge(context.scope(Lesson).where(curriculum_id: curriculum_id))
+        .merge(context.scope(ContentBlock).where(curriculum_id: curriculum_id))
+    end
+    # Work students can't submit in this cohort has nothing to review.
+    blocks.order(:id).find do |block|
+      config = (settings || {}).dig("module_github_config", block.lesson.module_id.to_s) || {}
+      submission_type = block.effective_submission_type(requires_github: config["requires_github"] || false, feature_cohort: self)
+      ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(submission_type)
+    end
   end
 
   def valid_support_instructor?

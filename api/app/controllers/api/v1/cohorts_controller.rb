@@ -134,11 +134,20 @@ module Api
         candidate.assign_attributes(authorized_cohort_params)
         candidate.valid?
         available = candidate.checkout_provider_available?(current_school_context)
-        render json: { readiness: candidate.setup_readiness(context: current_school_context), school_checkout: {
-          enabled: available && CourseCheckout.enabled?,
-          stripe_configured: available && ENV["STRIPE_RESTRICTED_KEY"].present?,
-          webhook_configured: available && CourseCheckout.webhook_ready?
-        }, errors: candidate.errors.full_messages }
+        review_work_block = %w[project check_card].include?(candidate[:review_offer]) ? candidate.course_review_work_block(context: current_school_context) : nil
+        render json: {
+          readiness: candidate.setup_readiness(context: current_school_context),
+          **(%w[project check_card].include?(candidate[:review_offer]) ? {
+            course_review_work_marked: review_work_block.present?,
+            course_review_work_block: review_work_block && CourseReviewWorkMark::Conflict.block_payload(review_work_block)
+          } : {}),
+          school_checkout: {
+            enabled: available && CourseCheckout.enabled?,
+            stripe_configured: available && ENV["STRIPE_RESTRICTED_KEY"].present?,
+            webhook_configured: available && CourseCheckout.webhook_ready?
+          },
+          errors: candidate.errors.full_messages
+        }
       end
 
       def verify_offering_price
@@ -678,6 +687,7 @@ module Api
         continue_lesson = dashboard_modules.flat_map { |mod| mod[:lessons] }.find { |lesson| lesson[:available] }
 
         {
+          **(cohort[:review_offer] ? cohort.learner_review : {}),
           enrolled: true,
           user: { id: 0, full_name: "Student Preview", role: "student" },
           cohort: {
@@ -926,6 +936,9 @@ module Api
         active_office_hours = OfficeHourSerializer.active_for(cohort)
         office_hours_payload = OfficeHourSerializer.collection_json(active_office_hours)
         features = FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort))
+        # Only on the cohort's own page: the list would look it up once per cohort.
+        shows_review_work = include_modules && %w[project check_card].include?(cohort[:review_offer])
+        review_work_block = shows_review_work ? cohort.course_review_work_block(context: current_school_context) : nil
         json = {
           id: cohort.id,
           features: features,
@@ -936,6 +949,10 @@ module Api
           unlisted: cohort.unlisted?,
           **cohort.seat_capacity(include_breakdown: current_school_admin?, context: current_school_context),
           **(cohort[:review_offer] ? cohort.course_review : {}),
+          **(shows_review_work ? {
+            course_review_work_marked: review_work_block.present?,
+            course_review_work_block: review_work_block && CourseReviewWorkMark::Conflict.block_payload(review_work_block)
+          } : {}),
           offering_readiness: cohort.offering_readiness(context: current_school_context),
           offering_price_verified: cohort.offering_price_verification,
           instructor_assigned: current_school_context ? cohort.current_instructor_assignments(context: current_school_context).exists? : cohort.instructors.not_archived.exists?,

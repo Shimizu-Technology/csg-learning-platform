@@ -26,7 +26,7 @@ import { Materials } from './Materials'
 import { ModuleView } from './ModuleView'
 
 const dashboard = {
-  enrolled: true, user: { id: 4, full_name: 'Lance Example', role: 'student' }, enrollment_status: 'active',
+  enrolled: true, user: { id: 4, full_name: 'Kelvan Example', role: 'student' }, enrollment_status: 'active',
   cohort: { id: 3, name: 'Cohort 3', cohort_type: 'bootcamp', features: { student_experience_v2: false } },
   overall_progress: { completed: 1, total: 2, percentage: 50, completed_lessons: 1, total_lessons: 2 },
   modules: [{ id: 5, name: 'JavaScript Foundations', module_type: 'live_class', available: true, total_blocks: 2, completed_blocks: 1, progress_percentage: 50, completed_lessons: 1, total_lessons: 2, assigned: true, unlocked: true, unlock_date: null,

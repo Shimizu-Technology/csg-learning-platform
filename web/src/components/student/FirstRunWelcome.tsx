@@ -4,7 +4,8 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import { api } from '../../lib/api'
 import { formatShortDate, formatSubmissionDeadline } from '../../lib/format'
-import { reviewTiming } from '../../lib/reviewCopy'
+import { helpPeriodText } from '../../lib/helpPeriod'
+import { homeReviewPromise, reviewTiming } from '../../lib/reviewCopy'
 import { ViewerTimeText } from '../shared/ViewerTimeText'
 import { LessonTitle } from '../shared/LessonTitle'
 import { Button, LinkButton } from '../ui/Button'
@@ -51,6 +52,7 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
     } catch { setError('Could not save. Try again; your lessons are ready below.') }
     finally { setSaving(false) }
   }
+  const period = helpPeriodText(today.support)
   const next = today.next_lesson
   const nextDeadline = formatSubmissionDeadline(next?.submission_window)
   // Only advertise choosing a pace when the learner can choose one (no staff plan in its place).
@@ -76,10 +78,12 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
               : 'Read or watch lessons, try the exercises, and submit your work. There are no live class times. Work through lessons at your own pace.'
             : `${productName} has your lessons and release dates. Today shows your next step and work that needs you.`}
       </Step>
-      <Step number={2} title="Your instructor reviews your exercises">
-        {today.reviewer?.full_name ?? 'Your instructor'} reviews your exercises, {reviewTiming(data.review_response_time)}.
-        {today.support.mode !== 'none' && ' Stuck? Use Ask for help on the lesson.'}
-        {today.support.ends_on && <> {today.support.ended ? 'Support ended on' : 'Support until'} <strong>{formatShortDate(today.support.ends_on)}</strong>.</>}
+      <Step number={2} title={today.review_offer ? 'Your submissions' : 'Your instructor reviews your exercises'}>
+        {today.review_offer
+          ? homeReviewPromise(today, today.reviewer?.full_name) || 'Open My work to see what you’ve submitted.'
+          : <>{today.reviewer?.full_name ?? 'Your instructor'} reviews your exercises, {reviewTiming(data.review_response_time)}.</>}
+        {today.support.mode !== 'none' && (today.review_offer && today.support.mode === 'course_question' ? ' Stuck? Message your instructor on the lesson.' : ' Stuck? Use Ask for help on the lesson.')}
+        {period ? ` ${period}` : today.support.ends_on && <> {today.support.ended ? 'Support ended on' : 'Support until'} <strong>{formatShortDate(today.support.ends_on)}</strong>.</>}
       </Step>
       {githubSetupNeeded && data.cohort && <Step number={3} title="Connect GitHub">
         Connect your account and verify your repository so {productName} can receive your exercises.{' '}
