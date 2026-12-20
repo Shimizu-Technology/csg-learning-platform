@@ -48032,6 +48032,28 @@
           },
           "purchase_terms": {
             "$ref": "#/components/schemas/CoursePurchaseTerms"
+          },
+          "course_review": {
+            "$ref": "#/components/schemas/CourseReview"
+          }
+        }
+      },
+      "CourseReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "review_offer",
+          "instructor_response_target"
+        ],
+        "properties": {
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer"
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

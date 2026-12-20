@@ -21730,6 +21730,11 @@ export interface components {
             /** @enum {string} */
             code?: "purchase_terms_required";
             purchase_terms?: components["schemas"]["CoursePurchaseTerms"];
+            course_review?: components["schemas"]["CourseReview"];
+        };
+        CourseReview: {
+            review_offer: components["schemas"]["ReviewOffer"];
+            instructor_response_target: string | null;
         };
         CourseCheckoutConflictError: {
             error: string;

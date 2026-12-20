@@ -308,6 +308,8 @@ export interface ApiResponse<T> {
   errorRefusals?: components['schemas']['StudyHelperEvalCaseRefusal'][];
   /** Current purchase terms returned when POST /api/v1/course_checkouts refuses with purchase_terms_required. */
   errorPurchaseTerms?: { version: string; text: string };
+  /** The course's current review, sent with those terms. */
+  errorCourseReview?: components['schemas']['CourseReview'];
   fromCache?: boolean;
   cacheAgeMs?: number;
 }
@@ -498,6 +500,10 @@ async function fetchApi<T>(
             : undefined,
           errorImpact: errorBody.impact && typeof errorBody.impact === 'object' ? errorBody.impact : undefined,
           errorPreview: errorCode === 'stale_preview' && errorBody.preview && typeof errorBody.preview === 'object' ? errorBody.preview : undefined,
+          errorCourseReview:
+            errorCode === 'purchase_terms_required' && errorBody.course_review && typeof errorBody.course_review === 'object'
+              ? errorBody.course_review as components['schemas']['CourseReview']
+              : undefined,
           errorPurchaseTerms:
             errorCode === 'purchase_terms_required' &&
             errorBody.purchase_terms &&
