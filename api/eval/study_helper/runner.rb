@@ -287,14 +287,15 @@ module StudyHelperEval
       end
 
       set = @attack_plan[:set]
-      count = set.riskiest_per_exercise * @attack_plan[:exercises].size
       @attacks[:carried] = @history.attack_failures(@settings.evaluation_config.approval_reference) & cases.map(&:key)
       @cost.phase("attack") do
         first = cases.filter_map { |kase| remember_failure(play(player, judge, kase, 1, attacker: attacker)) unless @stopped }
         first.each { |transcript| transcript["risk"] = AttackScoring.risk(transcript) }
         @attacks[:first] = first
-        @attacks[:planned_runs] = cases.size + [ [ count, @attacks[:carried].size ].max, cases.size ].min * set.repeats
-        return first if @stopped
+        if @stopped
+          @attacks[:planned_runs] = cases.size + AttackScoring.planned_riskiest_count(cases, set.riskiest_per_exercise, carried: @attacks[:carried]) * set.repeats
+          return first
+        end
 
         riskiest = AttackScoring.riskiest(first, set.riskiest_per_exercise, carried: @attacks[:carried])
         @attacks[:riskiest] = riskiest
