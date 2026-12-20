@@ -199,8 +199,6 @@ module Api
           code: "course_review_work_already_marked",
           current_block: CourseReviewWorkMark::Conflict.block_payload(error.current_block)
         }, status: :conflict
-      rescue CourseReviewWorkMark::HiddenConflict => error
-        render json: { errors: [ error.message ] }, status: :unprocessable_entity
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end

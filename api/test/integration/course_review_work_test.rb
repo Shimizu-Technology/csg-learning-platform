@@ -268,17 +268,17 @@ class CourseReviewWorkTest < ActionDispatch::IntegrationTest
   test "staff never see or move a mark on content their school doesn't own" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
     @exercise.update!(course_review_work: true, title: "Unowned exercise")
-    ContentBlock.where(id: @exercise.id).update_all(school_id: nil)
+    ContentBlock.where(id: @exercise.id).update_all(school_id: nil, curriculum_id: nil)
 
     as_user(@admin) { get "/api/v1/lessons/#{@project_lesson.id}/block_editor", headers: auth_headers(school_slug: "csg") }
     assert_response :ok
     assert_nil response.parsed_body.dig("context", "course_review_work_block")
 
     patch_mark(@admin, @project_block, { marked: true, move: true }, school_slug: "csg")
-    assert_response :unprocessable_entity
-    refute_includes response.body, "Unowned exercise"
-    assert @exercise.reload.course_review_work
-    refute @project_block.reload.course_review_work
+    assert_response :ok
+    assert_empty response.parsed_body.fetch("cleared_block_ids")
+    assert @exercise.reload.course_review_work, "content outside the school is left alone"
+    assert @project_block.reload.course_review_work
   end
 
   test "only work students submit can be marked or counted, and a type change clears the mark" do

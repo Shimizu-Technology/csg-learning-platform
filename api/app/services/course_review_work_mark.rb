@@ -38,14 +38,6 @@ class CourseReviewWorkMark
     end
   end
 
-  # The database keeps one mark per curriculum. Content outside this school's
-  # ownership can hold it: refuse without naming work the staff member can't see.
-  class HiddenConflict < StandardError
-    def initialize
-      super("Another block in this course is already marked, and it isn't part of this school's content. Ask an administrator to check the course's content.")
-    end
-  end
-
   def initialize(block, before_lock: nil)
     @block = block
     @before_lock = before_lock
@@ -74,7 +66,5 @@ class CourseReviewWorkMark
       @block.reload
       cleared.map(&:id)
     end
-  rescue ActiveRecord::RecordNotUnique
-    raise HiddenConflict
   end
 end
