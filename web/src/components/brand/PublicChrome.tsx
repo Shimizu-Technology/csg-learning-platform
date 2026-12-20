@@ -43,7 +43,7 @@ export function PublicFooter({ displayBrand }: { displayBrand?: Readonly<Brand> 
   const neutral = footerBrand === hafaClassBrand
   const year = new Date().getFullYear()
   const linkClass =
-    'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-md border border-brand-line bg-surface-raised px-3 hover:text-ink md:border-transparent md:bg-transparent md:px-2'
+    'inline-flex min-h-11 items-center justify-center rounded-md border border-brand-line bg-surface-raised px-3 hover:text-ink md:border-transparent md:bg-transparent md:px-2'
   return (
     <footer className="border-t border-brand-line bg-brand-cream" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
       <div className="safe-px mx-auto flex max-w-[1200px] flex-col gap-4 py-8 text-sm text-ink-secondary lg:flex-row lg:items-center lg:justify-between lg:gap-6">
@@ -53,10 +53,10 @@ export function PublicFooter({ displayBrand }: { displayBrand?: Readonly<Brand> 
         <div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-center md:justify-between lg:shrink-0 lg:gap-4">
           <nav
             aria-label="Footer"
-            className="-my-0.5 flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:gap-1 lg:overflow-visible"
+            className="grid min-w-0 grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center md:gap-1"
           >
-            <a href={siteUrl} className={`${linkClass} gap-1 font-semibold text-ink hover:text-primary-soft-ink`}>
-              {siteHost} <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <a href={siteUrl} className={`${linkClass} col-span-3 min-w-0 gap-1 font-semibold text-ink hover:text-primary-soft-ink`}>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{siteHost}</span> <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
             </a>
             <Link to="/privacy" className={linkClass}>Privacy</Link>
             <Link to="/terms" className={linkClass}>Terms</Link>

@@ -102,9 +102,9 @@ test('the landing makes the invitation path obvious and never scrolls sideways',
   }
 })
 
-test('the shared public footer stays on one row at desktop widths and never overflows sideways', async ({ page }) => {
+test('the shared public footer shows every link, on one row from tablet width up, and never scrolls sideways', async ({ page }) => {
   for (const path of ['/support', '/privacy', '/account-deletion']) {
-    for (const width of [1440, 1280, 1024, 768, 390]) {
+    for (const width of [1440, 1280, 1024, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 800 })
       await page.goto(path)
       await expect(page.locator('footer nav[aria-label="Footer"]')).toBeVisible()
@@ -114,7 +114,7 @@ test('the shared public footer stays on one row at desktop widths and never over
         const theme = document.querySelector<HTMLElement>('footer [role="group"][aria-label="Theme"]')!
         const links = Array.from(nav.querySelectorAll<HTMLElement>('a')).map((el) => {
           const rect = el.getBoundingClientRect()
-          return { text: el.textContent?.trim(), top: rect.top, height: rect.height, centerY: rect.top + rect.height / 2 }
+          return { text: el.textContent?.trim(), left: rect.left, right: rect.right, top: rect.top, height: rect.height, centerY: rect.top + rect.height / 2 }
         })
         const buttons = Array.from(theme.querySelectorAll<HTMLElement>('button')).map((el) => {
           const rect = el.getBoundingClientRect()
@@ -136,9 +136,14 @@ test('the shared public footer stays on one row at desktop widths and never over
       expect(metrics.links.length, `${path} footer link count at ${width}px`).toBe(4)
       expect(metrics.buttons.length, `${path} theme button count at ${width}px`).toBe(3)
 
-      const firstLinkY = metrics.links[0].centerY
+      // On phones the school's site has its own row above Privacy, Terms and Support.
+      const sameRow = width < 640 ? metrics.links.slice(1) : metrics.links
+      for (const link of sameRow) {
+        expect(Math.abs(link.centerY - sameRow[0].centerY), `${path} footer link "${link.text}" wrapped at ${width}px`).toBeLessThanOrEqual(2)
+      }
       for (const link of metrics.links) {
-        expect(Math.abs(link.centerY - firstLinkY), `${path} footer link "${link.text}" wrapped at ${width}px`).toBeLessThanOrEqual(2)
+        expect(link.left, `${path} footer link "${link.text}" cut off at ${width}px`).toBeGreaterThanOrEqual(0)
+        expect(link.right, `${path} footer link "${link.text}" cut off at ${width}px`).toBeLessThanOrEqual(width)
         expect(link.height, `${path} footer link "${link.text}" height at ${width}px`).toBeGreaterThanOrEqual(44)
         expect(link.height, `${path} footer link "${link.text}" multi-line height at ${width}px`).toBeLessThanOrEqual(52)
       }
@@ -154,9 +159,7 @@ test('the shared public footer stays on one row at desktop widths and never over
       if (width >= 768) {
         expect(Math.abs(metrics.navCenterY - metrics.themeCenterY), `${path} footer nav and theme pill misaligned at ${width}px`).toBeLessThanOrEqual(4)
       }
-      if (width >= 1024) {
-        expect(metrics.navOverflow, `${path} footer nav clipped at ${width}px`).toBeLessThanOrEqual(1)
-      }
+      expect(metrics.navOverflow, `${path} footer nav clipped at ${width}px`).toBeLessThanOrEqual(1)
     }
   }
 })
