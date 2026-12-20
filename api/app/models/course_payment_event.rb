@@ -8,8 +8,11 @@ class CoursePaymentEvent < ApplicationRecord
   scope :unresolved, -> { where(resolved_at: nil) }
   scope :unmatched, -> { unresolved.where("event_key LIKE 'unmatched-%'") }
 
+  # Without a known school, only the platform owner can decide whose payment it is.
   def owner_alert?
-    course_purchase && !school_id && !course_purchase.cohort.school_id
+    return false if school_id
+
+    !course_purchase&.cohort&.school_id || course_purchase.fulfillment_needs_attention?
   end
 
   def reviewable?
@@ -32,7 +35,7 @@ class CoursePaymentEvent < ApplicationRecord
       event = create_or_find_by!(event_key: key) do |record|
         record.assign_attributes(attributes)
         record.course_purchase = purchase
-        record.school_id = purchase ? purchase.school_id : School.csg&.id
+        record.school_id = purchase ? purchase.school_id : (School.csg&.id unless SchoolContext.enabled?)
         record.message = message
       end
       if event.previously_new_record?

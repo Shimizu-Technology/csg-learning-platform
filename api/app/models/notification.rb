@@ -84,6 +84,8 @@ class Notification < ApplicationRecord
     unscoped_alerts.where(notifiable_type: "DataDeletionRequest", notification_type: :data_deletion_request)
       .or(unscoped_alerts.where(notifiable_type: "CoursePurchase", notification_type: :course_purchase,
         notifiable_id: CoursePurchase.needs_fulfillment_attention.where(school_id: nil).select(:id)))
+      .or(unscoped_alerts.where(notifiable_type: "CoursePaymentEvent", notification_type: :course_purchase,
+        notifiable_id: CoursePaymentEvent.where(school_id: nil).select(:id)))
       .or(unscoped_alerts.where(notifiable_type: "StudyHelperFlag", notification_type: :study_helper_alert))
   end
 
@@ -172,6 +174,7 @@ class Notification < ApplicationRecord
       if PlatformOwner.granted_to?(user)
         scope = scope.or(where(school_id: nil, user_id: user.id, notifiable_type: "AiSpendLedger"))
           .or(where(school_id: nil, user_id: user.id, notifiable_type: "StudyHelperFlag", notification_type: :study_helper_alert))
+          .or(where(school_id: nil, user_id: user.id, notifiable_type: %w[CoursePurchase CoursePaymentEvent], notification_type: :course_purchase))
       end
       next scope
     end

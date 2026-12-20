@@ -410,6 +410,40 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_equal [ [ @admin.id ], [ @admin.id ] ], deliveries
   end
 
+  test "a payment nobody can identify reaches only the platform owner" do
+    previous = ENV["PLATFORM_OWNER_USER_ID"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,other-terms"
+    owner = create_user("owner", :admin)
+    membership = @csg.school_memberships.create!(user: owner, role: :admin, state: :active)
+    ENV["PLATFORM_OWNER_USER_ID"] = owner.id.to_s
+    deliver({ object: "checkout.session", id: "cs_unknown", payment_intent: "pi_unknown", mode: "payment", livemode: false,
+      payment_status: "paid", metadata: { course_attempt: "unknown" } })
+    event = CoursePaymentEvent.sole
+    notification = Notification.where(notifiable: event).sole
+    assert_equal [ owner.id, nil, nil ], [ notification.user_id, notification.school_id, event.school_id ]
+    assert_includes Notification.visible_to(owner, context: SchoolContext.from_membership(membership)), notification
+    refute_includes Notification.visible_to(@admin, context: SchoolContext.from_membership(@csg_admin_membership)), notification
+    deliveries = []
+    provider = ->(_source, notifications) { deliveries << notifications.pluck(:user_id) }
+    WebPushNotificationService.stub(:admin_alert, provider) do
+      ExpoPushNotificationService.stub(:admin_alert, provider) do
+        PushNotificationJob.perform_now("CoursePaymentEvent", event.id, [ notification.id ])
+      end
+    end
+    assert_equal [ [ owner.id ], [ owner.id ] ], deliveries
+  ensure
+    ENV["PLATFORM_OWNER_USER_ID"] = previous
+  end
+
+  test "returning after a dispute closed in the school’s favor gives access" do
+    attempt = checkout("cs_cleared")
+    with_result(attempt, "disputed") do
+      CourseCheckout.client.v1.disputes.define_singleton_method(:list) { |_| OpenStruct.new(data: [ OpenStruct.new(status: "won") ]) }
+      assert_match(/already in your library/, assert_raises(CourseCheckout::Unavailable) { start }.message)
+    end
+    assert_equal "paid", attempt.reload.outcome
+  end
+
   test "a different account never makes a Stripe request" do
     CourseCheckout.stub(:client, -> { flunk }) do
       deliver({ payment_intent: "pi_unknown", object: "dispute" }, "charge.dispute.created", account: "acct_other")
@@ -735,6 +769,10 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     deliver(payment(attempt))
     assert attempt.course_purchase.reload.fulfillment_needs_attention?
     assert_match(/cannot be sold/, CoursePaymentEvent.unmatched.sole.message)
+    assert_equal [ "Paid checkout needs attention" ], Notification.where(notifiable: purchase).distinct.pluck(:title)
+    assert_equal "needs_attention", purchase.reload.checkout_state
+    get "/api/v1/course_checkouts/#{purchase.id}", headers: auth_headers(@buyer)
+    assert_equal "needs_help", response.parsed_body["status"]
   end
 
   test "staff can record a missed bank failure while clearing an alert" do

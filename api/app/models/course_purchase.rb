@@ -212,7 +212,7 @@ class CoursePurchase < ApplicationRecord
     if status != "paid" && payment_attempts.any?(&:processing?)
       return "processing"
     end
-    return "needs_attention" if SchoolContext.enabled? && fulfillment_needs_attention?
+    return "needs_attention" if fulfillment_needs_attention?
 
     return "setup_failed" if status == "failed" && stripe_session_id.blank?
     return "starting" if status == "pending" && stripe_session_id.blank?

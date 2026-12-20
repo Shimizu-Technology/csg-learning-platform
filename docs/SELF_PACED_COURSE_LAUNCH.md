@@ -26,7 +26,7 @@ Each attempt keeps its own request, accepted terms, session and payment outcome.
 
 Keep the attempt tables on an application rollback. Pause new sales and keep the attempt-aware webhook serving until all attempts are settled. If the webhook must roll back too, defer delivery during the handoff and replay affected events through the attempt-aware handler before reopening. Older handlers cannot reconcile a missing session or distinguish duplicate refunds.
 
-Before the previous release serves the admin inbox, pause writes from the new handler and workers. Run `DELETE FROM notifications WHERE notifiable_type = 'CoursePaymentEvent';` in the application database. Verify `SELECT count(*) FROM notifications WHERE notifiable_type = 'CoursePaymentEvent';` returns zero. The previous release cannot load these notifications. Keep the payment events, attempts and audit entries. Resume event delivery only on an attempt-aware handler.
+Before the previous release serves the admin inbox, turn on maintenance mode so checkouts, webhooks and workers stop writing, and stop the new release. Do not run both releases at once while these notifications exist. Run `DELETE FROM notifications WHERE notifiable_type = 'CoursePaymentEvent';` in the application database. Verify `SELECT count(*) FROM notifications WHERE notifiable_type = 'CoursePaymentEvent';` returns zero. The previous release cannot load these notifications. Keep the payment events, attempts and audit entries. Resume event delivery only on an attempt-aware handler.
 
 ## Required rehearsal
 

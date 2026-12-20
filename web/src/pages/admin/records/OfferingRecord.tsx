@@ -86,6 +86,7 @@ const STATUS: Record<string, { label: string; tone: BadgeTone }> = {
   pending: { label: 'Checkout started', tone: 'pending' },
   processing: { label: 'Confirming payment', tone: 'pending' },
   needs_help: { label: 'Check payment', tone: 'danger' },
+  needs_attention: { label: 'Paid, no access', tone: 'danger' },
   starting: { label: 'Starting checkout', tone: 'pending' },
   setup_failed: { label: 'Checkout didn’t start', tone: 'danger' },
   refunded: { label: 'Refunded', tone: 'neutral' },

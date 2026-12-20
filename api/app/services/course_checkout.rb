@@ -283,7 +283,7 @@ class CourseCheckout
     raise Unavailable, REVIEW unless session.payment_status == "paid" && charge && !charge.is_a?(String)
 
     refunded = fully_refunded?(charge)
-    if refunded || charge.disputed
+    if refunded || (charge.disputed && !CoursePurchaseFulfillment.disputes_cleared?(id))
       CoursePurchaseFulfillment.revoke!(payment_intent_id: id, intent: intent, session_id: session.id,
         status: refunded ? "refunded" : "disputed", event: event)
     elsif intent.status == "succeeded" && intent.amount == session.amount_total && intent.currency == session.currency
