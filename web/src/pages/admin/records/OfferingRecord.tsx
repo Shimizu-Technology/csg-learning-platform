@@ -75,7 +75,7 @@ function PaymentAlert({ alert, onChecked }: {
       <label className="block font-semibold">What did you check?
         <textarea className="mt-2 block w-full rounded-xl border border-line bg-surface-raised p-3 font-normal" required value={note} onChange={e => setNote(e.target.value)} />
       </label>
-      <p>Saving records what Stripe confirmed. It won’t move money or change course access.</p>
+      <p>This saves what Stripe confirmed. It won’t move money or change course access.</p>
       <Button disabled={busy || !note.trim()} onClick={() => void review(true)}>Mark as checked</Button>
     </>}
   </div>
