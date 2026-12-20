@@ -81,13 +81,13 @@ class NewCourseBuyerTest < ActionDispatch::IntegrationTest
     fresh_identity do
       post "/api/v1/sessions", headers: @headers
       assert_response :forbidden
-      assert_match(/sign-up is closed.*contact/i, response.parsed_body["error"])
+      assert_equal "account_not_authorized", response.parsed_body["code"]
       get "/api/v1/session", headers: @headers
       assert_response :forbidden
-      assert_equal "course_signup_closed", response.parsed_body["code"]
+      assert_equal "account_not_authorized", response.parsed_body["code"]
       get PATH, headers: @headers
       assert_response :forbidden
-      assert_equal "course_signup_closed", response.parsed_body["code"]
+      assert_equal "account_not_authorized", response.parsed_body["code"]
     end
     refute User.exists?(email: "fresh@example.test")
     get "/api/v1/course_offerings/#{@course.public_slug}"
@@ -182,6 +182,43 @@ class NewCourseBuyerTest < ActionDispatch::IntegrationTest
         assert_equal "failed", @buyer.course_purchases.sole.status
       end
     end
+  end
+
+  test "a buyer refused while resuming never gets the open session, which is closed" do
+    buyer = User.create!(clerk_id: "resume", email: "resume@example.test")
+    @headers = auth_headers(buyer)
+    accept
+    expired = []
+    with_stripe_spy(retrieve_status: "open", retrieve_url: "https://checkout.stripe.test/spy") do
+      post PATH, params: @terms, headers: @headers, as: :json
+      assert_response :ok
+      sessions = CourseCheckout.client.v1.checkout.sessions
+      original = sessions.method(:retrieve)
+      sessions.define_singleton_method(:expire) { |id| expired << id; OpenStruct.new(status: "expired") }
+      pause = ->(id) { @csg.school_memberships.create!(user: buyer, role: :student, state: :paused); original.call(id) }
+      sessions.stub(:retrieve, pause) do
+        post PATH, params: @terms, headers: @headers, as: :json
+      end
+    end
+    assert_response :forbidden
+    assert_nil response.parsed_body["url"]
+    purchase = buyer.course_purchases.sole
+    assert_equal [ [ purchase.stripe_session_id ], nil, "expired" ], [ expired, purchase.checkout_url, purchase.payment_attempts.sole.outcome ]
+  end
+
+  test "a buyer who joined CSG before paying keeps the receipt version they accepted" do
+    buyer = User.create!(clerk_id: "joined", email: "joined@example.test")
+    @headers = auth_headers(buyer)
+    accept
+    receipt = CheckoutGuidelineReceipt.find_by!(user: buyer)
+    with_stripe_spy { post PATH, params: @terms, headers: @headers, as: :json }
+    @csg.school_memberships.create!(user: buyer, role: :student, state: :active)
+    SchoolCommunityPolicy.find_or_initialize_by(school: @csg).update!(version: "revision-two")
+    2.times { webhook(buyer.course_purchases.sole, "completed") }
+    copy = CommunityPolicyAcceptance.where(user: buyer).sole
+    assert_equal [ receipt.version, receipt.accepted_at ], [ copy.version, copy.accepted_at ]
+    post "/api/v1/sessions", headers: @headers
+    assert_equal [ "revision-two", false ], response.parsed_body.dig("user", "community_policy").values_at("version", "accepted")
   end
 
   test "a session returned after revocation is expired without showing its URL" do

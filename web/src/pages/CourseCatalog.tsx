@@ -30,11 +30,20 @@ export function CourseCatalog() {
   const { isSignedIn, isLoading: authLoading, user: sessionUser, schoolSlug, schoolSelectionRequired, enrollments, sessionError, sessionErrorCode, syncSession, signOut } = useAuthContext()
   const [buyer, setBuyer] = useState<CheckoutList['buyer']>()
   const [refusal, setRefusal] = useState<string | null>(null)
+  const [checkoutRefused, setCheckoutRefused] = useState(false)
   const otherSchool = Boolean(schoolSlug && schoolSlug !== 'csg')
   const needsBuyer = !sessionUser && (sessionErrorCode === 'school_access_required' || schoolSelectionRequired)
   const canCheck = isSignedIn && !authLoading && (needsBuyer || (sessionUser && (!sessionUser.is_staff || otherSchool)))
   const user = buyer && canCheck ? { ...buyer, is_staff: false } : sessionUser
-  const accountHelp = refusal || (sessionErrorCode && ['account_archived', 'course_signup_closed', 'identity_unverified', 'identity_conflict', 'account_not_authorized'].includes(sessionErrorCode) ? sessionError : null)
+  // An account that isn't on file is only refused while sign-up is closed.
+  const signupClosed = sessionErrorCode === 'account_not_authorized'
+  const accountHelp = !isSignedIn ? null : refusal || (signupClosed
+    ? 'Course sign-up is closed. If you already have an account, sign in with that email. If not, contact support for help.'
+    : sessionErrorCode && ['account_archived', 'identity_unverified', 'identity_conflict'].includes(sessionErrorCode) ? sessionError : null)
+  const accountHelpActions = <div className="mt-4 flex flex-wrap items-center gap-4">
+    <Button variant="secondary" onClick={() => void signOut?.()}>Use a different account</Button>
+    <a className="app-link inline-flex min-h-11 items-center underline" href={mailtoHref(brand.supportEmail)}>Contact support</a>
+  </div>
   const location = useLocation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -89,6 +98,7 @@ export function CourseCatalog() {
   useEffect(() => {
     setBuyer(undefined)
     setRefusal(null)
+    setCheckoutRefused(false)
     setPending(null)
     setAccess(null)
     setPurchaseError(false)
@@ -229,6 +239,7 @@ export function CourseCatalog() {
       }
       if (result.status === 403) {
         setRefusal(outcome.message)
+        setCheckoutRefused(true)
         return
       }
       if (isTermsStep) setTermsError(outcome.message)
@@ -264,20 +275,19 @@ export function CourseCatalog() {
 
   const guidelinesAccepted = async (version: string) => {
     if (!buyer) return syncSession()
+    // A CSG student's own session keeps this too, so they aren't asked again.
+    if (sessionUser && !otherSchool && !(await syncSession())) return false
     setBuyer({ ...buyer, community_policy: { accepted: true, version } })
     return true
   }
 
-  if (accountHelp && isSignedIn) {
+  if (accountHelp && (isTermsStep || checkoutRefused)) {
     return <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
       <PublicHeader />
       <main className="safe-px mx-auto w-full max-w-2xl flex-1 py-16">
-        <h1 className="font-display text-3xl">{sessionErrorCode === 'course_signup_closed' ? 'Course sign-up is closed' : 'We can’t start checkout with this account'}</h1>
+        <h1 className="font-display text-3xl">{signupClosed ? 'Course sign-up is closed' : 'We can’t start checkout with this account'}</h1>
         <p role="alert" className="mt-4">{accountHelp}</p>
-        <div className="mt-6 flex flex-wrap items-center gap-4">
-          <Button onClick={() => void signOut?.()}>Use a different account</Button>
-          <a className="app-link inline-flex min-h-11 items-center underline" href={mailtoHref(brand.supportEmail)}>Contact support</a>
-        </div>
+        {accountHelpActions}
       </main>
       <PublicFooter />
     </div>
@@ -565,8 +575,9 @@ export function CourseCatalog() {
                     </div>
                   )
                   : !isSignedIn && offering.signup_open === false ? (
-                    <p className="text-sm leading-6">Course sign-up is closed. <Link className="app-link inline-flex min-h-11 items-center underline" to={cardSignInPath}>Sign in</Link> with an existing account or <a className="app-link inline-flex min-h-11 items-center underline" href={mailtoHref(brand.supportEmail)}>contact support</a>.</p>
+                    <p className="text-sm leading-6">Course sign-up is closed. Already enrolled? <Link className="app-link inline-flex min-h-11 items-center underline" to={cardSignInPath}>Sign in</Link>. Questions? <a className="app-link inline-flex min-h-11 items-center underline" href={mailtoHref(brand.supportEmail)}>Contact support</a>.</p>
                   )
+                  : accountHelp ? <div role="status" className="text-sm leading-6"><p>{accountHelp}</p>{accountHelpActions}</div>
                   : notOpen ? (
                     <div className="flex flex-wrap items-center gap-x-4">
                       <span className="inline-flex min-h-12 items-center text-sm font-bold text-ink-muted">{isGuided ? 'Enrollment is not open yet' : 'Not open yet'}</span>

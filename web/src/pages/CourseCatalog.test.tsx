@@ -619,3 +619,24 @@ it('offers account help before payment when checkout is refused', async () => {
   expect(container.querySelector('main a[href^="mailto:"]')).not.toBeNull()
   expect(state.startCourseCheckout).not.toHaveBeenCalled()
 })
+
+it('keeps the catalog open when an account can’t buy, with help where the button goes', async () => {
+  state.auth.isSignedIn = true
+  state.auth.schoolSlug = 'other'
+  state.auth.user = { id: 7, is_staff: false }
+  state.getPendingCoursePurchases.mockResolvedValue({ status: 403, error: 'This account can’t buy a course.' })
+  await render('/courses')
+  expect(container.textContent).toContain('Python')
+  expect(container.textContent).toContain('Ruby')
+  expect(container.textContent).toContain('This account can’t buy a course.')
+  expect(container.textContent).not.toContain('Checking your purchases')
+})
+
+it('says sign-up is closed when a new account is refused', async () => {
+  state.auth.isSignedIn = true
+  state.auth.sessionErrorCode = 'account_not_authorized'
+  state.auth.sessionError = 'Ask an administrator to invite this email address.'
+  await render('/courses?offering_id=13&checkout=terms')
+  expect(container.querySelector('h1')?.textContent).toBe('Course sign-up is closed')
+  expect(container.textContent).not.toContain('administrator')
+})

@@ -190,6 +190,15 @@ class CourseCheckout
           next
         end
         if session.status == "open" && session.url.present?
+          begin
+            CsgCheckoutBuyer.context!(user, lock: true) if SchoolContext.enabled?
+          rescue SchoolContext::Denied => error
+            previous.update!(expire_required: true)
+            purchase.update!(checkout_url: nil)
+            expire = previous
+            setup_error = error
+            next
+          end
           unless cohort.with_lock { cohort.checkout_open_to?(user) }
             previous.update!(expire_required: true)
             purchase.update!(checkout_url: nil)
@@ -202,7 +211,6 @@ class CourseCheckout
             verify_open_attempt_terms_match!(purchase: purchase, terms_version: purchase_terms_version)
           end
           CoursePaymentAttempt.capture!(purchase)
-          CsgCheckoutBuyer.context!(user, lock: true) if SchoolContext.enabled?
           return session.url
         end
         raise Unavailable, "Checkout needs a status check; contact support" unless session.status == "expired" && session.payment_status == "unpaid"
@@ -237,6 +245,7 @@ class CourseCheckout
 
     if expire
       expire_session!(expire)
+      raise setup_error if setup_error
       check_sales!(cohort, user)
       raise Unavailable, expire.reload.outcome == "expired" ? "Checkout closed. Try again." : REVIEW
     end
