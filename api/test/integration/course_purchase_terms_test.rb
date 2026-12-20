@@ -123,6 +123,7 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     snapshot = CoursePurchase.find_by!(user: @buyer, cohort: course).terms_snapshot
     assert_equal [ "project", "within 3 Guam business days" ], snapshot.values_at("review_offer", "instructor_response_target")
     course.update!(review_response_time: nil)
+    assert_equal snapshot, CoursePurchase.find_by!(user: @buyer, cohort: course).terms_snapshot
 
     with_stripe_spy(retrieve_status: "open", retrieve_url: "https://checkout.stripe.test/still-open") do |calls|
       post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
@@ -135,6 +136,22 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       assert_not_includes calls, :session_create
     end
+  end
+
+  test "a purchase keeps the standard review it was sold with" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    headers = auth_headers(@buyer, school_slug: ("csg" if SchoolContext.enabled?))
+    course = @csg_self_paced
+    sold_with = course.effective_review_response_time
+    with_stripe_spy do
+      post "/api/v1/course_checkouts", params: { cohort_id: course.id, purchase_terms_version: course.purchase_terms_version, confirmed_adult: true },
+        headers: headers, as: :json
+      assert_response :ok
+    end
+    purchase = CoursePurchase.find_by!(user: @buyer, cohort: course)
+    assert_equal [ nil, sold_with ], purchase.terms_snapshot.values_at("review_offer", "instructor_response_target")
+    course.update!(review_response_time: "within 9 Guam business days")
+    assert_equal sold_with, purchase.reload.terms_snapshot.fetch("instructor_response_target")
   end
 
   test "a returning buyer sees the course review with the purchase terms" do
