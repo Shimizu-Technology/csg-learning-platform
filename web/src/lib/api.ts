@@ -345,6 +345,9 @@ async function fetchApi<T>(
   const maxAttempts = canRetry ? 3 : 2;
   let shouldForceTokenRefresh = forceTokenRefresh;
   let didRetryUnauthorized = false;
+  // A write belongs to whoever made it. If another account signs in while it
+  // waits for a token or a retry, it's dropped instead of sent as them.
+  let writer = canRetry || !requireAuth ? null : scopeAccount(cacheScope);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     if (options.signal?.aborted) return canceledRequest();
@@ -368,6 +371,11 @@ async function fetchApi<T>(
         }) : tokenRequest);
         shouldForceTokenRefresh = false;
         if (token) headers['Authorization'] = `Bearer ${token}`;
+        if (!canRetry) {
+          const sender = tokenAccount(token) ?? scopeAccount(apiCacheScope);
+          if (writer && sender && sender !== writer) return canceledRequest();
+          writer ??= sender;
+        }
         try {
           const cohortId = globalThis.localStorage?.getItem('csg-selected-course-id');
           if (cohortId && /^\d+$/.test(cohortId)) headers['X-CSG-Cohort-Id'] = cohortId;
@@ -692,6 +700,21 @@ function isTokenNetworkFailure(error: unknown) {
   // Clerk API errors carry the HTTP status. Transport errors may have status 0.
   const status = (error as { status?: number } | null)?.status;
   return !status;
+}
+
+/** The Clerk account in a cache scope such as `clerk:user_1:school:other:role:student`. */
+function scopeAccount(scope: string | null) {
+  return scope?.startsWith('clerk:') ? scope.split(':')[1] || null : null;
+}
+
+/** The Clerk account a session token was issued to, or null if it can't be read. */
+function tokenAccount(token: string | null) {
+  try {
+    const payload = JSON.parse(globalThis.atob(token!.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.sub === 'string' ? payload.sub : null;
+  } catch {
+    return null;
+  }
 }
 
 function canceledRequest(): ApiResponse<never> {

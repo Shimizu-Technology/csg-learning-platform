@@ -44,7 +44,7 @@ class PersonalPaceOffCohortParityTest < ActionDispatch::IntegrationTest
   teardown { travel_back }
 
   test "Off program windows and submit enforcement remain identical without extensions" do
-    program = cohort(9_100_450, "Lance-shaped Off program", start: Date.new(2026, 10, 5), features: { "student_experience_v2" => false })
+    program = cohort(9_100_450, "Running-program Off cohort", start: Date.new(2026, 10, 5), features: { "student_experience_v2" => false })
     student = person(9_100_020, "window-parity", :student)
     enrollment = Enrollment.create!(user: student, cohort: program, status: :active)
     enrollment.module_assignments.create!(curriculum_module: @prework)
@@ -101,7 +101,7 @@ class PersonalPaceOffCohortParityTest < ActionDispatch::IntegrationTest
     nudges = LearnerNudges.new
     baseline = count_tick_queries(nudges)
     cohorts = [
-      cohort(9_100_410, "Lance-shaped Off program", start: Date.new(2026, 10, 5), features: { "student_experience_v2" => false }),
+      cohort(9_100_410, "Running-program Off cohort", start: Date.new(2026, 10, 5), features: { "student_experience_v2" => false }),
       cohort(9_100_411, "Program v2", start: Date.new(2026, 10, 5), features: { "student_experience_v2" => true }),
       cohort(9_100_412, "Guided, pace off", start: Date.new(2026, 11, 2), delivery: "guided"),
       cohort(9_100_413, "Alumni library", start: Date.new(2026, 1, 5), type: :alumni, features: { "learner_nudges" => true }),

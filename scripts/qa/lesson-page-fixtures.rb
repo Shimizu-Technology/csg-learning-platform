@@ -31,7 +31,7 @@ cohort = Cohort.create!(name: 'QA Lesson Program On', curriculum: curriculum, st
 cohort.instructors << User.find(2)
 enrollment = Enrollment.create!(user_id: 3, cohort: cohort, status: :active)
 [ first, last ].each { |mod| enrollment.module_assignments.create!(curriculum_module: mod, unlocked: true) }
-off = Cohort.create!(name: 'QA Running Program Off (Lance shape)', curriculum: curriculum, start_date: Date.current - 30, status: :active, settings: { 'features' => { 'student_experience_v2' => false } })
+off = Cohort.create!(name: 'QA Running Program Off', curriculum: curriculum, start_date: Date.current - 30, status: :active, settings: { 'features' => { 'student_experience_v2' => false } })
 off.instructors << User.find(2)
 off_enrollment = Enrollment.create!(user_id: 4, cohort: off, status: :active)
 [ first, last ].each { |mod| off_enrollment.module_assignments.create!(curriculum_module: mod, unlocked: true) }

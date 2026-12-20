@@ -51,7 +51,7 @@ it('a module shows the real lesson kind with the switch on and the stored type w
 });
 
 it('keeps the stored type when the flag is missing, even with the kind in the dashboard (P1)', () => {
-  // A pre-rollout cached session: Lance's cohort has no student_experience_v2 key yet.
+  // A pre-rollout cached session: the running cohort has no student_experience_v2 key yet.
   mockFeatures = { recordings: true };
   const cached = render(<ModuleScreen />);
   expect(cached.getByText('exercise · Required')).toBeTruthy();

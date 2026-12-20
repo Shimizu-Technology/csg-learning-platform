@@ -1254,10 +1254,6 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     end
     # Explicit school succeeds
     assert_equal imported.id, CoursePackageImporter.new(package, school: @csg).preview[:existing_curriculum_id]
-
-    # Dated CSG repair tool refuses non-CSG or missing school slug under activation
-    assert_raises(ArgumentError) { CurriculumRepair20261119.new.run }
-    assert_raises(ArgumentError) { CurriculumRepair20261119.new(school_slug: "actualize").run }
   end
 
   test "copy rejects a partially tagged cohort with 422 and leaves learner work intact" do
@@ -1567,27 +1563,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     assert_equal [ tagged_policy.id ], response.parsed_body.fetch("versions").map { |v| v["id"] }
   end
 
-  test "dated CSG repair rejects a foreign draft under COPY_KEY and flag-off prework reuses untagged curriculum" do
-    # Foreign school draft holding COPY_KEY must NOT be matched by dated CSG repair
-    foreign_draft = Curriculum.create!(
-      name: "Foreign Draft", status: :draft, school_id: @other.id,
-      course_package_key: CurriculumRepair20261119::COPY_KEY
-    )
-    # Create a CSG source curriculum at SOURCE_ID so verify_csg_scope! passes
-    Curriculum.insert!({
-      id: CurriculumRepair20261119::SOURCE_ID, name: "CSG Source", status: 1,
-      school_id: @csg.id, grading_scale: "letter_abc_redo", created_at: Time.current, updated_at: Time.current
-    }) unless Curriculum.exists?(id: CurriculumRepair20261119::SOURCE_ID)
-    Curriculum.where(id: CurriculumRepair20261119::SOURCE_ID).update_all(school_id: @csg.id)
-
-    assert_raises(ActiveRecord::RecordNotFound) do
-      CurriculumRepair20261119.copy_reference_snapshot(school_slug: "csg")
-    end
-    assert_raises(ActiveRecord::RecordNotFound) do
-      CurriculumRepair20261119.new(school_slug: "csg").run_copy_references(apply: false)
-    end
-    assert foreign_draft.reload.persisted?
-
+  test "flag-off prework reuses untagged curriculum" do
     # With flag off, finding the CSG bootcamp curriculum reuses an existing untagged row instead of duplicating
     ENV["ACTIVE_SCHOOL_SLUGS"] = ""
     untagged_bootcamp = Curriculum.create!(name: "CSG Full-Stack Bootcamp 2026", status: :active)

@@ -223,7 +223,7 @@ export function CourseCheckoutStatus({
           </p>
         )}
         <p className="mt-2 text-sm text-ink-secondary">{description}</p>
-        {purchaseId && <p className="mt-2 text-xs text-ink-muted">Reference #{purchaseId}</p>}
+        {purchaseId && <p className="mt-2 text-xs text-ink-muted">Reference #{purchaseId}{result && ` · ${result.cohort.name}`}</p>}
         {isSignedIn && result && (canContinue || (starting && result.can_resume)) && activeTerms && !needsCommunityPolicy ? (
           <div className="mt-5 space-y-4 border-t border-line pt-4">
             {result.cohort.review_offer && <p className="text-sm [overflow-wrap:anywhere]">{courseReviewLine(result.cohort)}</p>}

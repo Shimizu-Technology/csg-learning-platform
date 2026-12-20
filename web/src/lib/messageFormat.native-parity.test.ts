@@ -4,7 +4,7 @@ import ts from 'typescript'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { parseMessageBlocks as parseWebMessageBlocks, parseInline as parseWebInline, markdownToPlainText as webPlainText, editorJsonToMarkdown, type InlineNode, type MessageBlock } from './messageFormat'
-import { lanceNov11Markdown, realMessagePatterns } from './markdownFixtures'
+import { gitInitReplyMarkdown, realMessagePatterns } from './markdownFixtures'
 
 // Compile the dependency-free native parser without resolving Expo's tsconfig:
 // the frontend CI job installs web dependencies only.
@@ -26,7 +26,7 @@ it('ships the same message parser to web and mobile', () => {
 })
 
 describe('web/native message rendering parity', () => {
-  it.each([lanceNov11Markdown, ...realMessagePatterns])('parses %s identically', (body) => {
+  it.each([gitInitReplyMarkdown, ...realMessagePatterns])('parses %s identically', (body) => {
     expect(parseMessageBlocks(body)).toEqual(parseWebMessageBlocks(body))
     expect(nativeExports.markdownToPlainText!(body)).toBe(webPlainText(body))
   })

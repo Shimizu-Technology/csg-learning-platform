@@ -47,12 +47,11 @@
       "screenshot": "paused-1280-light.png"
     },
     {
-      "persona": "lance-off",
+      "persona": "running-off",
       "theme": "light",
       "width": 1280,
       "overflow": false,
-      "passed": true,
-      "screenshot": "lance-off-1280-light.png"
+      "passed": true
     },
     {
       "persona": "legal-on",
@@ -127,12 +126,11 @@
       "screenshot": "paused-1280-dark.png"
     },
     {
-      "persona": "lance-off",
+      "persona": "running-off",
       "theme": "dark",
       "width": 1280,
       "overflow": false,
-      "passed": true,
-      "screenshot": "lance-off-1280-dark.png"
+      "passed": true
     },
     {
       "persona": "legal-on",
@@ -207,12 +205,11 @@
       "screenshot": "paused-390-light.png"
     },
     {
-      "persona": "lance-off",
+      "persona": "running-off",
       "theme": "light",
       "width": 390,
       "overflow": false,
-      "passed": true,
-      "screenshot": "lance-off-390-light.png"
+      "passed": true
     },
     {
       "persona": "legal-on",
@@ -287,12 +284,11 @@
       "screenshot": "paused-390-dark.png"
     },
     {
-      "persona": "lance-off",
+      "persona": "running-off",
       "theme": "dark",
       "width": 390,
       "overflow": false,
-      "passed": true,
-      "screenshot": "lance-off-390-dark.png"
+      "passed": true
     },
     {
       "persona": "legal-on",
@@ -344,10 +340,6 @@
     "dm-header-1280-light.png",
     "dm-header-390-dark.png",
     "dm-header-390-light.png",
-    "lance-off-1280-dark.png",
-    "lance-off-1280-light.png",
-    "lance-off-390-dark.png",
-    "lance-off-390-light.png",
     "legal-1280-dark.png",
     "legal-1280-light.png",
     "legal-390-dark.png",

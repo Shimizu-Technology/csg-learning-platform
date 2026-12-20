@@ -248,7 +248,7 @@ QA_OUTLINE=off QA_SPEC=course-outline.spec.ts DEV_LIFECYCLE_SESSION=<session> no
 QA_OUTLINE=on QA_SPEC=course-outline.spec.ts DEV_LIFECYCLE_SESSION=<session> node web/node_modules/@playwright/test/cli.js test --config scripts/qa/playwright.config.ts
 ```
 
-Off is today's Learn (the "before", and Lance's shape); On is the outline. Each pass
+Off is today's Learn (the "before", and the running-program shape); On is the outline. Each pass
 measures the first lesson's position and the page height for eight persona setups at
 1280/390 in light/dark, and writes captures to `docs/qa/course-outline-2026-11-17/`.
 See `docs/qa/course-outline-2026-11-17.md`.
@@ -287,7 +287,7 @@ QA_TODAY=off QA_SPEC=student-today.spec.ts DEV_LIFECYCLE_SESSION=<session> node 
 QA_TODAY=on QA_SPEC=student-today.spec.ts DEV_LIFECYCLE_SESSION=<session> node web/node_modules/@playwright/test/cli.js test --config scripts/qa/playwright.config.ts
 ```
 
-Off is today's Today (the "before", and Lance's shape). Each pass measures Today's height and the first
+Off is today's Today (the "before", and the running-program shape). Each pass measures Today's height and the first
 actionable item for seven persona setups at 1280/390 in light/dark and writes captures to
 `docs/qa/student-today-2026-11-17/`. The On pass also walks View response, the redo link, My work's tabs
 and Ask about this feedback; it marks persona 3's help answer unread again afterwards
@@ -299,7 +299,7 @@ Start the owned harness, then run `first-run-states-fixtures.rb` from `api/`
 with its exact owned `DATABASE_URL`. Run `QA_SPEC=first-run-states.spec.ts`
 with `DEV_LIFECYCLE_SESSION` and the Playwright config above. It covers brand-new
 self-paced, program first day, alumni, two workspaces, paused, and synthetic
-Lance/Off at 390/1280 in light/dark; welcome dismissal/reload, lesson entry,
+running-program Off at 390/1280 in light/dark; welcome dismissal/reload, lesson entry,
 workspace context, profile targets, and public legal recovery. Each new pass
 resets only its welcome dismissal fixtures. See `docs/qa/first-run-states-2026-11-18.md`.
 

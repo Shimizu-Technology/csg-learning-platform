@@ -12,7 +12,7 @@ The operational view uses existing surfaces, sentence case, wrapping actions and
 
 ## Content findings for Leon
 
-No production content or learner data was edited. The current browser harness is synthetic (`docs/qa/README.md`). A separate disposable local database loaded the schema and imported the repository's `scripts/prework_exercises.json` through `curriculum:import_prework`. This is the available prework export, not a fresh production snapshot or the whole live course. Counts below are local import counts; they are not Lance's completion counts.
+No production content or learner data was edited. The current browser harness is synthetic (`docs/qa/README.md`). A separate disposable local database loaded the schema and imported the repository's `scripts/prework_exercises.json` through `curriculum:import_prework`. This is the available prework export, not a fresh production snapshot or the whole live course. Counts below are local import counts; they are not live-cohort completion counts.
 
 The round-2 heuristic matches submission/upload inflections, contextual Git/GitHub pushes, turn in, create a repo/repository, deploy, screenshots and link requests after stripping code and HTML tags. The latest disposable import has **189 blocks, 105 prose matches and 2 audit candidates**. Of the matches, 103 already resolve to a submission and are excluded. Bare `build`, array push and push-notification prose do not match. Dismissals are invalidated by text, block/submission type or lesson submission-requirement changes. Suggestions are not saved automatically.
 
@@ -25,7 +25,7 @@ The round-2 heuristic matches submission/upload inflections, contextual Git/GitH
 
 The terminal-navigation drill (local block 128) is no longer a candidate: its incidental push example lacks a prose hand-in request. Both remaining lessons also have zero completed learners in this content-only import.
 
-Local numeric IDs above identify the disposable import and must not be used for production writes. Locate the same titles in the deployed audit. Leon must approve each content decision in the tool after deploy. Full current live-course coverage, including Lance's lesson 213, still requires an authorized current content seed; this export cannot establish it.
+Local numeric IDs above identify the disposable import and must not be used for production writes. Locate the same titles in the deployed audit. Leon must approve each content decision in the tool after deploy. Full current live-course coverage still requires an authorized current content seed; this export cannot establish it.
 
 ## Verification ledger
 

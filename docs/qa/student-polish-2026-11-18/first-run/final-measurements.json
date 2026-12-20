@@ -42,12 +42,11 @@
       "screenshot": "paused-1280-light.png"
     },
     {
-      "persona": "lance-off",
+      "persona": "running-off",
       "theme": "light",
       "width": 1280,
       "overflow": false,
-      "passed": true,
-      "screenshot": "lance-off-1280-light.png"
+      "passed": true
     },
     {
       "persona": "legal-on",
@@ -134,12 +133,11 @@
       "screenshot": "paused-1280-dark.png"
     },
     {
-      "persona": "lance-off",
+      "persona": "running-off",
       "theme": "dark",
       "width": 1280,
       "overflow": false,
-      "passed": true,
-      "screenshot": "lance-off-1280-dark.png"
+      "passed": true
     },
     {
       "persona": "legal-on",
@@ -226,12 +224,11 @@
       "screenshot": "paused-390-light.png"
     },
     {
-      "persona": "lance-off",
+      "persona": "running-off",
       "theme": "light",
       "width": 390,
       "overflow": false,
-      "passed": true,
-      "screenshot": "lance-off-390-light.png"
+      "passed": true
     },
     {
       "persona": "legal-on",
@@ -318,12 +315,11 @@
       "screenshot": "paused-390-dark.png"
     },
     {
-      "persona": "lance-off",
+      "persona": "running-off",
       "theme": "dark",
       "width": 390,
       "overflow": false,
-      "passed": true,
-      "screenshot": "lance-off-390-dark.png"
+      "passed": true
     },
     {
       "persona": "legal-on",
