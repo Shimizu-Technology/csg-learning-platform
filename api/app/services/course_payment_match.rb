@@ -19,9 +19,11 @@ class CoursePaymentMatch
     target ||= CoursePaymentAttempt.find_by(stripe_session_id: @session_id) if @intent && @session_id
     @purchase = target&.course_purchase || CoursePurchase.find_by(identity)
     @purchase ||= CoursePurchase.find_by(stripe_session_id: @session_id) if @intent && @session_id
-    if !@purchase && @reference.present?
-      target = CoursePaymentAttempt.find_by(reference: @reference)
-      @purchase = target&.course_purchase
+    if !target && @reference.present? && (!@purchase || !@intent)
+      # A previous release may have saved the session on the purchase only.
+      named = CoursePaymentAttempt.find_by(reference: @reference)
+      target = named if named && (!@purchase || named.course_purchase_id == @purchase.id)
+      @purchase ||= target&.course_purchase
     end
     @purchase ||= purchase_from_metadata
     return unmatched unless @purchase
@@ -120,7 +122,7 @@ class CoursePaymentMatch
     end
 
     return false if @purchase_id.present? && @purchase_id != @purchase.id.to_s
-    return false if @object[:client_reference_id] && @object[:client_reference_id] != @purchase.id.to_s
+    return false if @object[:client_reference_id] && ![ @purchase.id.to_s, attempt.reference ].include?(@object[:client_reference_id])
     paid = @object[:payment_status] == "paid"
     return false if (tracked || @object[:mode]) && @object[:mode] != "payment"
     return false if (tracked || @object[:amount_total]) && @object[:amount_total] != attempt.price_cents

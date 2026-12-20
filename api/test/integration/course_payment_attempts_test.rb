@@ -186,6 +186,24 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_equal "cs_earlier", purchase.granting_attempt.stripe_session_id
   end
 
+  test "a checkout resumed on the previous release still grants access" do
+    attempt = lost_response
+    attempt.course_purchase.update!(status: "pending", stripe_session_id: "cs_previous_release")
+    assert_nil attempt.reload.stripe_session_id
+    deliver(payment(attempt).merge(id: "cs_previous_release"))
+    assert_equal attempt, attempt.course_purchase.reload.granting_attempt
+    assert_equal "cs_previous_release", attempt.reload.stripe_session_id
+    assert @buyer.enrollments.sole.active?
+    assert_empty CoursePaymentEvent.all
+  end
+
+  test "a checkout named by its attempt instead of its purchase still grants access" do
+    attempt = checkout("cs_named")
+    deliver(payment(attempt).merge(client_reference_id: attempt.reference))
+    assert_equal "paid", attempt.reload.outcome
+    assert @buyer.enrollments.sole.active?
+  end
+
   test "a refund of a second attempt before either confirmation still honors the first payment" do
     first = checkout("cs_first")
     deliver(payment(first).merge(payment_intent: nil, payment_status: "unpaid"), "checkout.session.expired")
