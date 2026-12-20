@@ -139,7 +139,7 @@ function AccessDeniedCard() {
         </span>
         <h2 className="mt-5 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink">{heading}</h2>
         <p className="mt-3 text-sm leading-6 text-ink-secondary">
-          {sessionError || `${PRODUCT_NAME} is invite-only. Ask ${isHafaClassHost ? 'your school’s' : `a ${SCHOOL_NAME}`} administrator to add the email you use to sign in.`}
+          {signupClosed ? 'New accounts can’t join courses right now.' : sessionError || `${PRODUCT_NAME} is invite-only. Ask ${isHafaClassHost ? 'your school’s' : `a ${SCHOOL_NAME}`} administrator to add the email you use to sign in.`}
         </p>
       </div>
       <div className="space-y-4 px-6 py-6 sm:px-8">
@@ -152,7 +152,7 @@ function AccessDeniedCard() {
         <p className="text-sm leading-6 text-ink-secondary">{guidance}</p>
         <Button size="lg" shape="brand" fullWidth onClick={() => void handleCheckAccess()} disabled={checking || signingOut}>
           {checking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
-          {checking ? 'Checking access…' : sessionErrorCode === 'account_not_authorized' || !sessionErrorCode ? 'I’ve been invited — check again' : 'Check again'}
+          {checking ? 'Checking access…' : !signupClosed && (sessionErrorCode === 'account_not_authorized' || !sessionErrorCode) ? 'I’ve been invited — check again' : 'Check again'}
         </Button>
         <Button size="lg" shape="brand" variant="secondary" fullWidth onClick={() => void handleSignOut()} disabled={checking || signingOut}>
           {signingOut ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}
