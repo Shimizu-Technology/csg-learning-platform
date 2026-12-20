@@ -210,3 +210,28 @@ test('Today shows the behind line for a self-paced learner on a staff-set plan w
     screen.unmount();
   }
 });
+
+test.each([null, 'none', 'check_card'])('Today separates submitted and waiting work for %s', review_offer => {
+  const item = { submission_id: 1, lesson_title: 'First', course_review_included: true, expected_review_on: '2030-06-03' };
+  const dashboard = {
+    cohort: { id: 3 }, modules: [],
+    student_today: {
+      review_offer, first_run: true, submitted_count: 2, review_response_time: 'within 9 days',
+      course_completion: { all_work_handed_in: true, course_completed: false },
+      needs_you: { items: [], count: 0 },
+      waiting: { count: 2, items: [item, { ...item, submission_id: 2, lesson_title: 'Second', course_review_included: false }] },
+    },
+  } as unknown as StudentDashboard;
+  const screen = withQuery(<StudentTodayV2 dashboard={dashboard} githubApp={false} refresh={jest.fn()} />);
+  if (!review_offer) {
+    expect(screen.getByText('2 waiting for review · within 9 days')).toBeTruthy();
+    expect(screen.getByText('Your instructor is finishing the last review.')).toBeTruthy();
+    expect(screen.getByText(/return here for feedback/)).toBeTruthy();
+    return;
+  }
+  expect(screen.getByLabelText('My work, Submitted (2)')).toBeTruthy();
+  expect(screen.queryByText(/9 days|finishing the last review|return here for feedback|Second/)).toBeNull();
+  expect(screen.queryAllByText(/Feedback expected by/)).toHaveLength(review_offer === 'none' ? 0 : 1);
+  if (review_offer === 'none') expect(screen.queryByText(/Waiting on|will send/)).toBeNull();
+  else expect(screen.getAllByText('Your instructor will send one written reply to your check card.').length).toBeGreaterThan(0);
+});

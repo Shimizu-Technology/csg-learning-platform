@@ -14,6 +14,7 @@ import { PressableScale } from '@/components/ui/pressable-scale';
 import { fonts, tabularNums } from '@/constants/csg-theme';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { formatCourseDate } from '@/lib/course-time';
+import { courseReviewMode, homeReviewPromise, waitsForReview } from '@/lib/review-copy';
 import { gradeLabel } from '@/lib/display-labels';
 import { haptic } from '@/lib/haptics';
 import type { components } from '@/lib/api.generated';
@@ -21,12 +22,13 @@ import { resolveSchoolScope } from '@/lib/school-context';
 import { useSession } from '@/providers/session-provider';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 
-type WorkTab = 'needs_you' | 'waiting' | 'graded';
+type WorkTab = 'needs_you' | 'waiting' | 'submitted' | 'graded';
 type MyWorkItem = components['schemas']['MyWorkItem'];
 
 const TABS: { key: WorkTab; label: string }[] = [
   { key: 'needs_you', label: 'Needs you' },
   { key: 'waiting', label: 'Waiting' },
+  { key: 'submitted', label: 'Submitted' },
   { key: 'graded', label: 'Reviewed' },
 ];
 
@@ -78,15 +80,23 @@ export default function MyWork() {
     }, []),
   );
   const work = query.data?.my_work;
-  const defaultTab: WorkTab = work
-    ? work.counts.needs_you > 0
-      ? 'needs_you'
-      : work.counts.waiting > 0
-        ? 'waiting'
-        : 'graded'
-    : 'needs_you';
-  const activeTab = selectedTab ?? defaultTab;
-  const items: MyWorkItem[] = work ? work[activeTab] : [];
+  const legacy = work?.review_offer == null;
+  const noReview = courseReviewMode(work) === 'unreviewed';
+  const waiting: MyWorkItem[] = [];
+  const submitted = [...(work?.submitted ?? [])];
+  for (const item of work?.waiting ?? []) {
+    if (work && waitsForReview(work, item)) waiting.push(item);
+    else submitted.push(item);
+  }
+  const lists = { needs_you: work?.needs_you ?? [], waiting, submitted, graded: work?.graded ?? [] };
+  const tabs = TABS.filter(({ key }) => {
+    if (key === 'waiting') return !noReview;
+    if (key === 'submitted') return noReview || submitted.length > 0;
+    return true;
+  });
+  const defaultTab = tabs.find(({ key }) => lists[key].length)?.key ?? (noReview ? 'submitted' : 'graded');
+  const activeTab = selectedTab && tabs.some(tab => tab.key === selectedTab) ? selectedTab : defaultTab;
+  const items = lists[activeTab];
 
   const openLesson = (item: MyWorkItem) =>
     router.push({
@@ -142,9 +152,10 @@ export default function MyWork() {
           )}
 
           <View style={styles.segmented} accessibilityRole="tablist">
-            {TABS.map((tab) => {
+            {tabs.map((tab) => {
               const active = activeTab === tab.key;
-              const count = work.counts[tab.key];
+              const count = lists[tab.key].length;
+              const label = legacy ? tab.label : tab.key === 'graded' ? 'Graded' : tab.key === 'waiting' ? 'Waiting for review' : tab.label;
               return (
                 <PressableScale
                   key={tab.key}
@@ -154,10 +165,10 @@ export default function MyWork() {
                     if (!active) haptic('selection');
                     setSelectedTab(tab.key);
                   }}
-                  style={[styles.segment, active && styles.segmentActive]}
+                  style={[styles.segment, !legacy && styles.stackedSegment, active && styles.segmentActive]}
                 >
-                  <Text numberOfLines={1} style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
-                    {tab.label}
+                  <Text numberOfLines={legacy ? 1 : undefined} style={[styles.segmentLabel, !legacy && styles.centerLabel, active && styles.segmentLabelActive]}>
+                    {label}
                   </Text>
                   <Text style={[styles.segmentCount, active && styles.segmentCountActive]}>{count}</Text>
                 </PressableScale>
@@ -181,13 +192,15 @@ export default function MyWork() {
                   ? 'Nothing needs you right now'
                   : activeTab === 'waiting'
                     ? 'Nothing is waiting for review'
-                    : 'No reviewed work yet'}
+                    : activeTab === 'submitted' ? 'Nothing submitted yet' : legacy ? 'No reviewed work yet' : 'No graded work yet'}
               </Text>
               <Text style={styles.emptyCopy}>
                 {activeTab === 'needs_you'
                   ? 'When your instructor asks for a redo, it appears here with their feedback.'
                   : activeTab === 'waiting'
-                    ? 'Exercises and projects you hand in wait here until your instructor reviews them.'
+                    ? homeReviewPromise(work, work.reviewer?.full_name) || 'Exercises and projects you hand in wait here until your instructor reviews them.'
+                    : activeTab === 'submitted' ? 'Open a lesson in Learn to submit your work.'
+                    : !legacy ? 'If your instructor grades your work, you’ll find it here.'
                     : 'Your reviewed exercises and projects will appear here with feedback.'}
               </Text>
             </View>
@@ -199,28 +212,31 @@ export default function MyWork() {
                   where || null,
                   `Attempt ${item.attempt}`,
                   item.submitted_at ? `Submitted ${formatCourseDate(item.submitted_at, { withYear: false })}` : null,
-                  item.grader?.full_name ? `Reviewed by ${item.grader.full_name}` : null,
+                  item.grader?.full_name ? `${legacy ? 'Reviewed' : 'Graded'} by ${item.grader.full_name}` : null,
                 ].filter(Boolean);
-                const tone = item.status === 'redo' ? 'warning' : item.status === 'waiting' ? 'pending' : 'success';
-                const statusText = item.status === 'waiting'
+                const isSubmitted = activeTab === 'submitted';
+                const tone = isSubmitted ? 'success' : item.status === 'redo' ? 'warning' : item.status === 'waiting' ? 'pending' : 'success';
+                const statusText = isSubmitted ? 'Submitted' : item.status === 'waiting'
                   ? 'Waiting'
                   : item.grade
                     ? gradeLabel(item.grade)
                     : item.status === 'redo'
                       ? 'Redo'
-                      : 'Reviewed';
+                      : legacy ? 'Reviewed' : 'Graded';
                 const titleSuffix = item.block_title && item.block_title !== item.lesson_title ? `, ${item.block_title}` : '';
                 return (
                   <View key={item.submission_id} style={[styles.itemRow, idx > 0 && styles.rowDivider]}>
                     <PressableScale
                       accessibilityRole="button"
-                      accessibilityLabel={`Open ${item.lesson_title}${titleSuffix}`}
+                      accessibilityLabel={`Open ${item.lesson_title}${titleSuffix}${legacy ? '' : `, ${statusText}`}`}
                       onPress={() => openLesson(item)}
                       style={styles.itemTap}
                     >
                       <View style={styles.itemTop}>
                         <View style={[styles.statusTile, item.status === 'redo' ? styles.warningTile : item.status === 'graded' ? styles.successTile : null]}>
-                          {item.status === 'redo' ? (
+                          {isSubmitted ? (
+                            <ClipboardCheck color={c.status.success.fg} size={16} />
+                          ) : item.status === 'redo' ? (
                             <RotateCcw color={c.status.warning.fg} size={16} />
                           ) : item.status === 'graded' ? (
                             <CheckCircle2 color={c.status.success.fg} size={16} />
@@ -238,7 +254,10 @@ export default function MyWork() {
                         <Badge label={statusText} tone={tone} />
                       </View>
                     </PressableScale>
-                    {!!item.expected_review_on && item.status === 'waiting' && (
+                    {activeTab === 'waiting' && !item.expected_review_on && !legacy && (
+                      <Text style={styles.expectedReview}>{homeReviewPromise(work, work.reviewer?.full_name?.split(' ')[0])}</Text>
+                    )}
+                    {activeTab === 'waiting' && !!item.expected_review_on && (
                       <Text style={styles.expectedReview}>
                         Feedback expected by {formatCourseDate(item.expected_review_on, { withYear: false, weekday: true })}
                       </Text>
@@ -251,7 +270,7 @@ export default function MyWork() {
                     {item.status === 'redo' && item.submissions_closed && (
                       <Text style={styles.closedNote}>Submissions are closed.</Text>
                     )}
-                    {item.status !== 'waiting' && (
+                    {!isSubmitted && item.status !== 'waiting' && (
                       <View style={styles.actions}>
                         {item.status === 'redo' && (
                           <Button
@@ -335,11 +354,13 @@ const useStyles = makeStyles(({ colors: c, radius }) => StyleSheet.create({
     gap: 6,
     paddingHorizontal: 8,
   },
+  stackedSegment: { flexDirection: 'column', paddingHorizontal: 0, gap: 2 },
   segmentActive: {
     backgroundColor: c.surface.raised,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: c.border.subtle,
   },
+  centerLabel: { textAlign: 'center' },
   segmentLabel: { color: c.text.body, fontFamily: fonts.semibold, fontSize: 13 },
   segmentLabelActive: { color: c.text.strong, fontFamily: fonts.bold },
   segmentCount: { ...tabularNums, color: c.text.muted, fontFamily: fonts.bold, fontSize: 12 },

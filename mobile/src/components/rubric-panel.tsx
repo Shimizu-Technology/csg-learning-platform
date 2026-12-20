@@ -6,13 +6,13 @@ import type { Rubric, RubricRating } from '@/lib/types';
 
 const labels: Record<RubricRating, string> = { exceeds: 'EXCEEDS', meets: 'MEETS', developing: 'DEVELOPING', redo: 'REVISION' };
 
-export function RubricPanel({ rubric }: { rubric?: Rubric | null }) {
+export function RubricPanel({ rubric, unreviewed }: { rubric?: Rubric | null; unreviewed?: boolean }) {
   const styles = useStyles();
   const { colors: c } = useTheme();
   if (!rubric) return null;
   const reviewed = rubric.criteria.some((criterion) => criterion.rating);
   return <View accessibilityLabel={`Rubric: ${rubric.title}`} style={styles.card}>
-    <View style={styles.header}><View style={styles.icon}>{reviewed ? <BadgeCheck color={c.status.success.fg} size={19} /> : <CircleDashed color={c.status.success.fg} size={19} />}</View><View style={styles.flex}><Text style={styles.eyebrow}>{reviewed ? 'YOUR CRITERION FEEDBACK' : 'HOW THIS WORK WILL BE REVIEWED'}</Text><Text style={styles.title}>{rubric.title}</Text>{rubric.description && <Text style={styles.description}>{rubric.description}</Text>}</View></View>
+    <View style={styles.header}><View style={styles.icon}>{reviewed ? <BadgeCheck color={c.status.success.fg} size={19} /> : <CircleDashed color={c.status.success.fg} size={19} />}</View><View style={styles.flex}><Text style={styles.eyebrow}>{reviewed ? 'YOUR CRITERION FEEDBACK' : unreviewed ? 'CRITERIA' : 'HOW THIS WORK WILL BE REVIEWED'}</Text><Text style={styles.title}>{rubric.title}</Text>{rubric.description && <Text style={styles.description}>{rubric.description}</Text>}</View></View>
     <View style={styles.criteria}>{rubric.criteria.map((criterion) => <View key={criterion.id} style={styles.criterion}><View style={styles.criterionHeader}><Text style={styles.criterionTitle}>{criterion.title}</Text>{criterion.rating && <Text style={styles.rating}>{labels[criterion.rating]}</Text>}</View><Text style={styles.criterionDescription}>{criterion.description}</Text>{criterion.feedback && <Text style={styles.feedback}>{criterion.feedback}</Text>}</View>)}</View>
   </View>;
 }

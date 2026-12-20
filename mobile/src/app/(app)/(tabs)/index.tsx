@@ -29,6 +29,7 @@ import { demoDashboard, demoWeeklyPlan } from '@/lib/demo-learning';
 import { demoStaffDashboardForCohort } from '@/lib/demo-staff';
 import { openAuthenticatedWebPage, openExternalPage } from '@/lib/external-links';
 import { isStudentDashboard, learningKeys } from '@/lib/learning';
+import { homeReviewPromise } from '@/lib/review-copy';
 import { lessonStatus } from '@/lib/learning-status';
 import { gradeLabel } from '@/lib/display-labels';
 import type { StaffDashboard, StudentDashboard } from '@/lib/types';
@@ -206,7 +207,7 @@ export default function TodayScreen() {
   const modules = dashboard.modules || [];
   // Enrolled but nothing assigned yet: say so plainly instead of "caught up" and 100% of nothing.
   const courseNotOpen = modules.length === 0 || modules.every((mod) => mod.lessons.length === 0);
-  const awaitingReviewCount = modules.reduce((sum, mod) => sum + mod.lessons.filter((lesson) => lessonStatus(lesson) === 'awaiting_review').length, 0);
+  const awaitingReviewCount = modules.reduce((sum, mod) => sum + mod.lessons.filter((lesson) => lessonStatus(lesson, dashboard) === 'awaiting_review').length, 0);
   const showWeeklyPlan = !paused && !library && Boolean((!courseNotOpen || weeklyPlan?.plan_kind === 'self_paced') && weeklyPlan?.enrolled && (!selectedCohortId || weeklyPlan.cohort?.id === selectedCohortId));
   // One progress number on Today: the week's required work when the plan shows it, otherwise the course.
   const showCourseProgress = !paused && !library && !courseNotOpen && !(showWeeklyPlan && weeklyPlan?.mode !== 'library' && (weeklyPlan?.summary?.required_count || 0) > 0);
@@ -240,7 +241,7 @@ export default function TodayScreen() {
             } catch (error) { Alert.alert('Could not open message', (error as Error).message); }
           })(); }} style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}><MessageSquare color={c.text.strong} size={17} /><Text style={styles.secondaryButtonText}>Message your instructor</Text></Pressable>
         </View> : !dashboard.continue_lesson && closedRequiredWork(dashboard).length ? <ClosedWorkRecovery dashboard={dashboard} /> : <LearningCard onPress={dashboard.continue_lesson ? () => router.push(`/lesson/${dashboard.continue_lesson!.id}`) : undefined} label={dashboard.continue_lesson ? `Continue ${dashboard.continue_lesson.title}` : undefined}>
-          <View style={styles.cardTop}><View style={styles.continueIcon}>{!dashboard.continue_lesson && awaitingReviewCount > 0 ? <Clock3 color={statusTones.pending.text} size={21} /> : <BookOpen color={c.text.body} size={21} />}</View><View style={styles.flex}><Text style={styles.cardKicker}>NEXT BEST ACTION</Text><Text style={styles.cardTitle}>{dashboard.continue_lesson?.title || (awaitingReviewCount > 0 ? 'Everything open is submitted' : 'You’re caught up')}</Text><Text style={styles.cardMeta}>{dashboard.continue_lesson ? 'Continue your current lesson' : awaitingReviewCount > 0 ? `Your instructor is reviewing ${awaitingReviewCount === 1 ? 'one piece of work' : `${awaitingReviewCount} pieces of work`}.` : 'New lessons will appear here when they open.'}</Text></View>{dashboard.continue_lesson && <ArrowRight color={c.text.body} size={20} />}</View>
+          <View style={styles.cardTop}><View style={styles.continueIcon}>{!dashboard.continue_lesson && awaitingReviewCount > 0 ? <Clock3 color={statusTones.pending.text} size={21} /> : <BookOpen color={c.text.body} size={21} />}</View><View style={styles.flex}><Text style={styles.cardKicker}>NEXT BEST ACTION</Text><Text style={styles.cardTitle}>{dashboard.continue_lesson?.title || (awaitingReviewCount > 0 ? 'Everything open is submitted' : 'You’re caught up')}</Text><Text style={styles.cardMeta}>{dashboard.continue_lesson ? 'Continue your current lesson' : awaitingReviewCount > 0 ? homeReviewPromise(dashboard) || `Your instructor is reviewing ${awaitingReviewCount === 1 ? 'one piece of work' : `${awaitingReviewCount} pieces of work`}.` : 'New lessons will appear here when they open.'}</Text></View>{dashboard.continue_lesson && <ArrowRight color={c.text.body} size={20} />}</View>
           {showCourseProgress && <><View style={styles.progressCopy}><Text style={styles.progressLabel}>Course progress</Text><Text style={styles.progressValue}>{Math.round(progress)}%</Text></View><ProgressBar value={progress} label="Course progress" /></>}
         </LearningCard>}
 

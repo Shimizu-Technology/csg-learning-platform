@@ -355,3 +355,37 @@ test('staff keeps retained enrollment work visible when current curriculum block
   fireEvent.press(screen.getByRole('button', { name: 'Review Retained enrollment work' }));
   expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/staff/submission/[id]', params: { id: '902', cohort_id: '4', student_id: String(progress.user.id) } });
 });
+
+test.each([null, 'none', 'project'])('Today, Learn and the module agree on handed-in rows for %s', async review_offer => {
+  const lesson = { ...openLesson, completed: true, learner_status: 'awaiting_review', submitted_without_review: review_offer === 'project' };
+  const lessons = [lesson, { ...lesson, id: 79, title: 'Second', submitted_without_review: false }];
+  dashboard.mockResolvedValue({ dashboard: {
+    ...demoDashboard, review_offer, continue_lesson: null, action_items: [], recently_graded: [],
+    modules: [{ ...moduleFixture, lessons }],
+  } });
+  const home = mount(<TodayScreen />);
+  await home.findByText(review_offer === 'project' ? 'Your instructor will review your project.'
+    : review_offer === 'none' ? 'You’re caught up' : 'Your instructor is reviewing 2 pieces of work.');
+  home.unmount();
+
+  const submitted = review_offer === 'none' ? 2 : review_offer ? 1 : 0;
+  const mod = mount(<ModuleScreen />);
+  await mod.findByText('Second');
+  expect(mod.queryAllByText('Submitted')).toHaveLength(submitted);
+  expect(mod.queryAllByText('Waiting for review')).toHaveLength(2 - submitted);
+  mod.unmount();
+
+  const current = jest.mocked(useSession).getMockImplementation()!();
+  const outline = {
+    review_offer, mode: 'program', lesson_count: 2, filters: { todo: 0, redo: 0 }, current_group_key: 'g',
+    modules: [{ id: 1, name: 'Practice', groups: [{ key: 'g', current: true, available: true,
+      lessons: lessons.map((row, i) => ({ ...row, number: i + 1, status: row.learner_status })) }] }],
+  };
+  Object.assign(current.api, { courseOutline: jest.fn().mockResolvedValue({ outline }) });
+  const learn = mount(<LearnScreen />);
+  await learn.findByText('Second');
+  expect(learn.queryAllByText('Submitted')).toHaveLength(submitted);
+  expect(learn.queryAllByText('Waiting for review')).toHaveLength(2 - submitted);
+  if (submitted) expect(learn.getByLabelText('Open Find arrays, Submitted')).toBeTruthy();
+  if (review_offer === 'project') expect(learn.getByLabelText('Open Second, Waiting for review')).toBeTruthy();
+});

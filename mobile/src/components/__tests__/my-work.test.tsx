@@ -131,6 +131,34 @@ describe('MyWork screen', () => {
     client.clear();
   });
 
+  it.each([null, 'none', 'project'])('keeps submissions separate from reviews for %s', async review_offer => {
+    const first = { submission_id: 1, lesson_title: 'First', attempt: 1, course_review_included: true, status: 'waiting' };
+    const second = { ...first, submission_id: 2, lesson_title: 'Second', course_review_included: false, expected_review_on: '2030-06-03' };
+    mockMyWork.mockResolvedValueOnce({ my_work: {
+      review_offer, needs_you: [], counts: { needs_you: 0, waiting: 2, graded: 1 },
+      waiting: [first, second], submitted: review_offer ? [{ ...second, status: 'submitted', submission_id: 3, lesson_title: 'Third' }] : undefined,
+      graded: [{ ...first, submission_id: 4, lesson_title: 'Fourth', status: 'graded', feedback: 'Clear work.', grade: 'A' }],
+    } });
+    const view = render(<QueryClientProvider client={client}><MyWork /></QueryClientProvider>);
+    await view.findByText('First');
+    if (review_offer) {
+      if (review_offer === 'none') expect(view.queryByRole('tab', { name: /Waiting/ })).toBeNull();
+      else {
+        expect(view.getByText('Your instructor will review your project.')).toBeTruthy();
+        expect(view.queryByText('Second')).toBeNull();
+      }
+      fireEvent.press(view.getByRole('tab', { name: /Submitted/ }));
+      expect(view.getByLabelText('Open Second, Submitted')).toBeTruthy();
+      expect(view.getByLabelText('Open Third, Submitted')).toBeTruthy();
+      expect(view.queryByText(/Feedback expected by/)).toBeNull();
+    } else {
+      expect(view.getByText(/Feedback expected by/)).toBeTruthy();
+      expect(view.queryByRole('tab', { name: /Submitted/ })).toBeNull();
+    }
+    fireEvent.press(view.getByRole('tab', { name: review_offer ? /Graded/ : /Reviewed/ }));
+    expect(view.getByText('Clear work.')).toBeTruthy();
+  });
+
   it('auto-selects Needs you, supports switching tabs, and opens DM from Ask about this feedback', async () => {
     const view = render(
       <QueryClientProvider client={client}>

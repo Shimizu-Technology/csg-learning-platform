@@ -746,3 +746,35 @@ it('leaves the code response box to follow its own caret', () => {
   const screen = renderWithQuery(<KeyboardHarness><LessonContentBlockCard block={checkpoint({ submission_type: 'text_submission' })} lesson={lesson} /></KeyboardHarness>);
   expect(screen.getByTestId('submission-code-input').props.onContentSizeChange).toBeUndefined();
 });
+
+it.each([
+  [undefined, false, 'Submitted · your instructor will review it.'],
+  ['none', true, 'Submitted.'],
+  ['project', false, 'Submitted.'],
+  ['check_card', true, 'Submitted. One written reply to your check card. Your instructor will reply here.'],
+] as const)('confirms only included submissions (%s, %s)', async (review_offer, course_review_included, confirmation) => {
+  mockCreateSubmission.mockResolvedValue({ submission: { ...submission(), content_block_id: 204 } });
+  const screen = renderWithQuery(<LessonContentBlockCard block={checkpoint({ course_review_included })} lesson={{ ...lesson, review_offer }} />);
+  if (review_offer === 'check_card') expect(screen.getByText('One written reply to your check card. Your instructor will reply here.')).toBeTruthy();
+  if (confirmation === 'Submitted.') expect(screen.queryByText(/review/i)).toBeNull();
+  fireEvent.changeText(screen.getByTestId('submission-code-input'), 'Practice');
+  fireEvent.press(screen.getByRole('button', { name: 'Submit work' }));
+  await waitFor(() => expect(screen.getByText(confirmation)).toBeTruthy());
+});
+
+it('keeps a past grade and its feedback when review is no longer included', () => {
+  const block = checkpoint({ submissions: [submission({ grade: 'A', feedback: 'Clear work.' })] });
+  const screen = renderWithQuery(<LessonContentBlockCard block={block} lesson={{ ...lesson, review_offer: 'none' }} />);
+  expect(screen.getByText(/Reviewed by your instructor/)).toBeTruthy();
+  expect(screen.getByTestId('submission-feedback')).toBeTruthy();
+});
+
+it.each([false, true])('confirms changes without promising review (redo %s)', async redo => {
+  const block = checkpoint({ submissions: [submission({ grade: redo ? 'R' : null })] });
+  (redo ? mockCreateSubmission : mockUpdateSubmission).mockResolvedValue({ submission: submission() });
+  const screen = renderWithQuery(<LessonContentBlockCard block={block} lesson={{ ...lesson, review_offer: 'none' }} />);
+  fireEvent.changeText(screen.getByTestId('submission-code-input'), 'Updated answer');
+  fireEvent.press(screen.getByRole('button', { name: redo ? 'Submit redo' : 'Update submission' }));
+  await waitFor(() => expect(screen.getByText(redo ? 'Resubmitted.' : 'Updated.')).toBeTruthy());
+  expect(screen.queryByText(/waiting for review/i)).toBeNull();
+});

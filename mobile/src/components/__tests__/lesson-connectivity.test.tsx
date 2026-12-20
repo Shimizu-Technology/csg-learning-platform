@@ -36,7 +36,6 @@ jest.mock('@/lib/external-links', () => ({ openAuthenticatedWebLesson: jest.fn()
 jest.mock('@/lib/submission-storage', () => ({ ...jest.requireActual('@/lib/submission-storage'), loadSubmissionDraft: jest.fn().mockResolvedValue(null), clearSubmissionDraft: jest.fn().mockResolvedValue(undefined), saveSubmissionDraft: (...args: unknown[]) => mockSaveDraft(...args) }));
 jest.mock('@/components/staff-curriculum-management', () => ({ LessonSettingsModal: () => null }));
 jest.mock('@/components/lesson-objectives', () => ({ LessonObjectives: () => null }));
-jest.mock('@/components/rubric-panel', () => ({ RubricPanel: () => null }));
 jest.mock('@/components/contextual-help', () => ({ ContextualHelp: () => null }));
 jest.mock('@/components/native-video-player', () => ({ NativeVideoPlayer: (props: object) => jest.requireActual('react').createElement(jest.requireActual('react-native').View, { testID: 'video', ...props }) }));
 jest.mock('@/components/in-app-media-player', () => ({ InAppMediaPlayer: () => null }));
@@ -342,4 +341,28 @@ describe('the Get a hint flag on Hafa Code starter links', () => {
     await act(async () => {});
     expect(openedHash(screen).has('helper')).toBe(false);
   });
+});
+
+it.each([null, 'none', 'project'])('shows the same status in the lesson header, progress, rubric and attempt for %s', async review_offer => {
+  const first = {
+    ...savedLesson.content_blocks[0], title: 'First', learner_state: 'submitted',
+    course_review_included: false, rubric: { title: 'Guide', criteria: [] },
+    submissions: [{ id: 1, grade: null, text: 'First', created_at: '2030-06-03T00:00:00Z' }],
+  };
+  const second = { ...first, id: 2, title: 'Second', course_review_included: true, rubric: null };
+  mockLesson.mockResolvedValue({ lesson: {
+    ...savedLesson, review_offer, learner_status: 'awaiting_review', content_blocks: [first, second],
+  } });
+  const screen = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  await screen.findByText('Guide');
+  expect(screen.getByText(review_offer ? 'CRITERIA' : 'HOW THIS WORK WILL BE REVIEWED')).toBeTruthy();
+  expect(screen.queryAllByText('Submitted.')).toHaveLength(review_offer === 'none' ? 2 : review_offer ? 1 : 0);
+  if (review_offer === 'none') {
+    expect(screen.getByLabelText('Status: Submitted')).toBeTruthy();
+    expect(screen.queryByText(/review/i)).toBeNull();
+  } else {
+    expect(screen.getByText('Waiting for review')).toBeTruthy();
+    if (review_offer) expect(screen.getByText(/Your instructor will review your project/)).toBeTruthy();
+    else expect(screen.getAllByText(/Your instructor will reply here/)).toHaveLength(2);
+  }
 });
