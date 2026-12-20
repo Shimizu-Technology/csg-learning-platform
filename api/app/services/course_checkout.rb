@@ -21,7 +21,7 @@ class CourseCheckout
     Stripe::StripeClient.new(ENV.fetch("STRIPE_RESTRICTED_KEY"), stripe_version: "2026-08-26.dahlia")
   end
 
-  def self.verify_offering_price!(cohort)
+  def self.verify_offering_price!(cohort, actor: nil)
     captured_id = cohort.stripe_price_id
     captured_cents = cohort.public_price_cents
     raise SetupFailure, "Stripe is not configured for this school." if ENV["STRIPE_RESTRICTED_KEY"].blank?
@@ -36,6 +36,7 @@ class CourseCheckout
 
       stamp = { "stripe_price_id" => captured_id, "price_cents" => captured_cents, "verified_at" => Time.current.iso8601 }
       cohort.update!(settings: cohort.settings.to_h.merge("offering_price_verified" => stamp))
+      CourseSales.new(cohort).record!(actor) if actor
       stamp
     end
   rescue ActiveRecord::RecordInvalid => error
@@ -75,7 +76,12 @@ class CourseCheckout
   end
   private_class_method :usd_price
 
+  def self.check_sales!(cohort, user)
+    raise Unavailable, "Not open yet" unless cohort.checkout_open_to?(user)
+  end
+
   def self.start!(user:, cohort:, purchase_terms_version: nil, confirmed_adult: false)
+    check_sales!(cohort, user)
     raise Unavailable, "Course checkout is not available" unless enabled? && cohort.purchase_ready?(require_verified_price: false, require_purchase_terms: false, require_review_time: false)
     raise Unavailable, "This course is already in your library" if user.enrollments.with_read_access.exists?(cohort: cohort)
 
@@ -119,6 +125,7 @@ class CourseCheckout
         session = client.v1.checkout.sessions.retrieve(purchase.stripe_session_id)
         raise Unavailable, "Your payment is being confirmed" if session.payment_status == "paid"
         if session.status == "open" && session.url.present?
+          cohort.with_lock { check_sales!(cohort, user) }
           if purchase.purchase_terms_required? && !purchase.purchase_terms_accepted?
             record_acceptance_for_open_purchase!(purchase: purchase, cohort: cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
           else
@@ -129,6 +136,7 @@ class CourseCheckout
         raise Unavailable, "Checkout needs a status check; contact support" unless session.status == "expired"
       end
       if purchase.status == "pending" && purchase.stripe_session_id.blank?
+        cohort.with_lock { check_sales!(cohort, user) }
         unless purchase.checkout_resumable?
           raise Unavailable, "Checkout needs a status check; contact support before trying another payment"
         end
@@ -159,10 +167,14 @@ class CourseCheckout
 
     raise setup_error if setup_error
 
-    purchase.with_lock do
+    session_id = nil
+    url = purchase.with_lock do
+      # Read again without locking the course: the Stripe request below can be
+      # slow, and the course row must stay free for enrollments and staff edits.
+      check_sales!(cohort.reload, user)
       # Another caller/webhook may have resolved this attempt while we waited.
       raise Unavailable, "This purchase needs a status check" unless purchase.status == "pending" && purchase.checkout_attempt == attempt
-      return purchase.checkout_url if purchase.stripe_session_id.present? && purchase.checkout_url.present?
+      next purchase.checkout_url if purchase.stripe_session_id.present? && purchase.checkout_url.present?
       raise Unavailable, "Checkout needs a status check; contact support" unless purchase.checkout_resumable?
 
       # Every creation error remains uncertain. Replay only the saved request
@@ -170,9 +182,33 @@ class CourseCheckout
       session = client.v1.checkout.sessions.create(attempt.fetch("params").deep_symbolize_keys,
         { idempotency_key: attempt.fetch("key") })
       purchase.update!(stripe_session_id: session.id, checkout_url: session.url, checkout_expires_at: Time.at(session.expires_at))
+      session_id = session.id
       session.url
     end
+
+    # Staff may have closed sales while Stripe was answering. The session is
+    # saved by now, so its expiry or a payment still finds this purchase.
+    unless cohort.reload.checkout_open_to?(user)
+      expire_session!(purchase, session_id) if session_id
+      raise Unavailable, "Not open yet"
+    end
+    url
   end
+
+  # Frees the seat right away once Stripe confirms. If Stripe can't be reached,
+  # the attempt stays open on its agreed terms until it expires or is paid.
+  def self.expire_session!(purchase, session_id)
+    return unless client.v1.checkout.sessions.expire(session_id).status == "expired"
+
+    purchase.with_lock do
+      if purchase.status == "pending" && purchase.stripe_session_id == session_id
+        purchase.update!(status: "expired", checkout_url: nil, checkout_expires_at: nil)
+      end
+    end
+  rescue Stripe::StripeError => error
+    Rails.logger.warn("Could not expire checkout session after sales closed: #{error.class}")
+  end
+  private_class_method :expire_session!
 
   def self.prepare_attempt!(purchase, user, cohort, terms_version:, confirmed_adult:)
     verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
@@ -201,6 +237,7 @@ class CourseCheckout
     # Acquire cohort row lock to serialize concurrent seat reservations and
     # verify price/terms did not change while Stripe verified the price.
     cohort.with_lock do
+      check_sales!(cohort, user)
       if cohort.stripe_price_id != captured_price_id || cohort.public_price_cents != captured_price_cents
         raise PriceChanged, "The course price changed while checkout was starting. Reload and try again."
       end

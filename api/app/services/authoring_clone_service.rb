@@ -329,7 +329,7 @@ class AuthoringCloneService
     defaults&.each_value do |value|
       value["unlock_date_override"] = (Date.iso8601(value["unlock_date_override"]) + days).iso8601 if value["unlock_date_override"].present?
     end
-    attributes = source.attributes.except("id", "created_at", "updated_at", "public_slug", "class_template_id", "class_setup_snapshot")
+    attributes = source.attributes.except("id", "created_at", "updated_at", "public_slug", "class_template_id", "class_setup_snapshot", "checkout_test_student_id")
       .merge("name" => @attributes["name"].strip, "start_date" => start_date, "status" => "upcoming",
         "curriculum_id" => curriculum.id, "settings" => settings, "content_defaults" => defaults, "public_checkout_enabled" => false)
     %w[end_date guided_access_ends_on guided_support_ends_on].each { |key| attributes[key] = source[key] && source[key] + days }

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_20_040000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -994,7 +994,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
     t.text "purchase_terms_text"
     t.string "purchase_terms_version"
     t.string "review_offer"
+    t.bigint "checkout_test_student_id"
     t.index "to_tsvector('simple'::regconfig, (COALESCE(name, ''::character varying))::text)", name: "index_cohorts_search_document", using: :gin
+    t.index ["checkout_test_student_id"], name: "index_cohorts_on_checkout_test_student_id", where: "(checkout_test_student_id IS NOT NULL)"
     t.index ["class_template_id"], name: "index_cohorts_on_class_template_id"
     t.index ["curriculum_id"], name: "index_cohorts_on_curriculum_id"
     t.index ["public_slug"], name: "index_cohorts_on_public_slug", unique: true
@@ -1002,6 +1004,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
     t.index ["school_id", "id"], name: "idx_cohorts_school_id_id", unique: true
     t.index ["status"], name: "index_cohorts_on_status"
     t.index ["support_instructor_id"], name: "index_cohorts_on_support_instructor_id"
+    t.check_constraint "checkout_test_student_id IS NULL OR course_delivery::text = 'self_paced'::text AND cohort_type <> 2", name: "cohorts_test_student_self_paced"
     t.check_constraint "class_template_id IS NULL OR school_id IS NOT NULL", name: "class_template_cohort_school_required"
     t.check_constraint "course_delivery::text = ANY (ARRAY['program'::character varying::text, 'guided'::character varying::text, 'self_paced'::character varying::text])", name: "cohort_course_delivery_valid"
     t.check_constraint "guided_access_months IS NULL OR guided_access_months > 0", name: "cohorts_guided_access_months_positive"
@@ -3426,8 +3429,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
   add_foreign_key "cohorts", "class_templates", column: ["school_id", "class_template_id"], primary_key: ["school_id", "id"]
   add_foreign_key "cohorts", "curricula", column: "curriculum_id"
   add_foreign_key "cohorts", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_cohorts_curriculum_school", validate: false
+  add_foreign_key "cohorts", "school_memberships", column: ["school_id", "checkout_test_student_id"], primary_key: ["school_id", "user_id"], name: "fk_cohorts_checkout_test_membership"
   add_foreign_key "cohorts", "school_memberships", column: ["school_id", "support_instructor_id"], primary_key: ["school_id", "user_id"], name: "fk_cohorts_support_instructor_membership", validate: false
   add_foreign_key "cohorts", "schools", name: "fk_cohorts_school", validate: false
+  add_foreign_key "cohorts", "users", column: "checkout_test_student_id", name: "fk_cohorts_checkout_test_student"
   add_foreign_key "cohorts", "users", column: "support_instructor_id"
   add_foreign_key "community_policy_acceptances", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_community_policy_acceptances_user_membership"
   add_foreign_key "community_policy_acceptances", "schools", name: "fk_community_policy_acceptances_school"

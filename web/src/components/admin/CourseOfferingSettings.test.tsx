@@ -322,6 +322,18 @@ it('keeps the terms box and its draft in place while readiness refreshes on an o
   expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ purchase_terms_text: 'Placeholder terms text.' }))
 })
 
+it('never opens sales from the settings save on an offering just switched to self-paced', async () => {
+  api.getSetupReadiness.mockResolvedValue({
+    data: { readiness: { ...cohort.offering_readiness, purchase_terms_set: true, catalog_copy: true, school_checkout_enabled: true }, school_checkout: schoolCheckoutEnabled, errors: [] },
+  })
+  const onDraftChange = vi.fn()
+  await act(async () => root.render(<TestRouter><CourseOfferingSettings cohort={cohort} courseDelivery="self_paced" onSaved={onSaved} onDraftChange={onDraftChange} onSalesChange={vi.fn()} offeringDirty /></TestRouter>))
+  await waitForReadiness()
+  expect(checkoutToggle()).toBeNull()
+  expect(container.textContent).toContain('Save settings first. Then test and open sales here.')
+  for (const [draft] of onDraftChange.mock.calls) expect(draft).not.toHaveProperty('public_checkout_enabled')
+})
+
 it('links the missing reply time to its field and keeps checkout off', async () => {
   api.getSetupReadiness.mockResolvedValue({ data: {
     readiness: { ...cohort.offering_readiness, catalog_copy: true, school_checkout_enabled: true, review_response_time_set: false },
@@ -352,6 +364,41 @@ it('checks readiness again once changed review settings are saved', async () => 
   expect(container.textContent).toContain('New checkouts are paused')
   const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'Open direct course link')
   expect(link?.getAttribute('href')).toBe('/courses/sample-course')
+})
+
+it('uses a separate confirmation to test, open or close sales', async () => {
+  const onSalesChange = vi.fn()
+  const sales = { test_student_email: null, revision: 0, blocked_reason: null }
+  const testing = { ...sales, test_student_email: 'student@example.test', revision: 1 }
+  api.getSetupReadiness.mockResolvedValue({ data: { readiness: { ...cohort.offering_readiness, catalog_copy: true, school_checkout_enabled: true }, school_checkout: schoolCheckoutEnabled, errors: [] } })
+  const show = async (course_sales: NonNullable<CourseOfferingTerms['course_sales']>, enabled: boolean) =>
+    act(async () => root.render(<TestRouter><CourseOfferingSettings cohort={{ ...cohort, public_checkout_enabled: enabled, course_sales }} onSaved={onSaved} onSalesChange={onSalesChange} /></TestRouter>))
+  const click = (name: string) => act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === name)!.click())
+  await show(sales, false)
+  await waitForReadiness()
+  expect(container.textContent).toContain('Ready to test')
+  const field = container.querySelector('input[type="email"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, testing.test_student_email)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  api.updateCohort.mockResolvedValue({ data: { cohort: { ...cohort, course_sales: testing, public_checkout_enabled: true } } })
+  await click('Start test')
+  expect(api.updateCohort).not.toHaveBeenCalled()
+  await click('Confirm: Start test')
+  expect(onSalesChange).toHaveBeenCalledWith(testing, true)
+  await show(testing, true)
+  await click('Open sales')
+  expect(container.textContent).toContain('Anyone eligible')
+  await click('Cancel')
+  await click('Close sales')
+  expect(container.textContent).toContain('Existing buyers keep access')
+  await click('Confirm: Close sales')
+  expect(api.updateCohort).toHaveBeenLastCalledWith(13, { public_checkout_enabled: false })
+  await show({ ...testing, blocked_reason: 'Wait for payment.' }, true)
+  expect(container.textContent).toContain('Wait for payment.')
+  expect(container.textContent).not.toContain('Open sales')
+  expect(container.textContent).toContain('Refresh sales')
 })
 
 it('shows a non-blocking note in checkout readiness when no work is marked for review yet', async () => {
