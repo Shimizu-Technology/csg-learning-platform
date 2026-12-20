@@ -82,6 +82,7 @@ class Cohort < ApplicationRecord
   # Bookkeeping for "Make a copy for this cohort"; the database cascades both.
   has_many :curriculum_copies, dependent: :delete_all
   has_many :content_redirects, dependent: :delete_all
+  belongs_to :checkout_test_student, class_name: "User", optional: true
   has_many :course_purchases, dependent: :restrict_with_error
 
   around_save :lock_curriculum_for_availability
@@ -255,10 +256,18 @@ class Cohort < ApplicationRecord
     errors.add(:public_slug, "cannot change") if persisted? && public_slug_in_database.present? && will_save_change_to_public_slug?
   end
 
+  def checkout_provider_available?(context)
+    !context || (context.csg? && context.admin? && context.owns?(self) && purchase_terms_required?)
+  end
+
+  def checkout_open_to?(user)
+    public_checkout_enabled? && !archived? && (!checkout_test_student_id || checkout_test_student_id == user&.id)
+  end
+
   def setup_readiness(context: nil)
     offering_readiness(context: context).merge(
       catalog_copy: public_title.present? && public_description.present? && public_image_url.present?,
-      school_checkout_enabled: !context && CourseCheckout.enabled?
+      school_checkout_enabled: checkout_provider_available?(context) && CourseCheckout.enabled?
     )
   end
 
@@ -641,6 +650,9 @@ class Cohort < ApplicationRecord
   end
 
   def checkout_delivery_allowed
+    if checkout_test_student_id && !purchase_terms_required?
+      errors.add(alumni? ? :cohort_type : :course_delivery, "cannot change until you remove the test student")
+    end
     errors.add(:public_checkout_enabled, "requires a guided or self-paced course") if public_checkout_enabled? && !checkout_eligible_delivery?
   end
 
@@ -664,6 +676,7 @@ class Cohort < ApplicationRecord
   end
 
   def support_instructor_is_staff
+    return if purchase_terms_required? && will_save_change_to_public_checkout_enabled? && !public_checkout_enabled? && !will_save_change_to_support_instructor_id?
     return unless support_instructor_id && (new_record? || will_save_change_to_support_instructor_id? || will_save_change_to_public_checkout_enabled?)
 
     errors.add(:support_instructor, "must be an active instructor assigned to this cohort") unless valid_support_instructor?

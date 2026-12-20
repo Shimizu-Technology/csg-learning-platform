@@ -19,7 +19,7 @@ const baseSubmission = (overrides: Partial<Submission>): Submission => ({
   enrollment_id: 11,
   content_block_id: 100,
   user_id: 6,
-  user_name: 'Lance Student',
+  user_name: 'Kelvan Student',
   submission_type: 'text_submission',
   text: null,
   grade: null,
@@ -59,9 +59,9 @@ const progress: StudentProgressResponse = {
   enrollment: { id: 11, status: 'active', module_assignments: [] },
   user: {
     id: 6,
-    full_name: 'Lance Student',
-    email: 'lance@example.com',
-    github_username: 'lance-dev',
+    full_name: 'Kelvan Student',
+    email: 'kelvan@example.com',
+    github_username: 'kelvan-dev',
     avatar_url: null,
     last_sign_in_at: null,
     last_seen_at: null,
@@ -75,7 +75,7 @@ const progress: StudentProgressResponse = {
   },
   continue_lesson: { id: 218, title: 'Create the Organizer React Client' },
   personal_plan: {
-    title: 'Lance Plan',
+    title: 'Kelvan Plan',
     description: null,
     target_date: '2026-12-30',
     next_check_in_on: null,
@@ -411,7 +411,7 @@ const submissions: Submission[] = [
     num_submissions: 1,
     grade: 'R',
     feedback: 'Missing form validation.',
-    repo_url: 'https://github.com/lance-dev/organizer-v1',
+    repo_url: 'https://github.com/kelvan-dev/organizer-v1',
     created_at: '2026-12-01T12:00:00Z',
     graded_at: '2026-12-01T14:00:00Z',
   }),
@@ -423,8 +423,8 @@ const submissions: Submission[] = [
     num_submissions: 2,
     grade: 'R',
     feedback: 'Please fix the form state.',
-    repo_url: 'https://github.com/lance-dev/organizer',
-    live_url: 'https://organizer-lance.netlify.app',
+    repo_url: 'https://github.com/kelvan-dev/organizer',
+    live_url: 'https://organizer-kelvan.netlify.app',
     created_at: '2026-12-03T12:00:00Z',
     graded_at: '2026-12-03T14:00:00Z',
   }),
@@ -490,8 +490,8 @@ describe('buildStudentCurriculumModel', () => {
     expect(l218.milestones).toEqual([{ title: 'React Client Milestone', dueOn: '2026-12-12' }])
     expect(l218.dueOn).toBe('2026-12-12')
     expect(l218.attempts.map((a) => a.submission.id)).toEqual([62, 61])
-    expect(l218.submissionPreview?.repoUrl).toBe('https://github.com/lance-dev/organizer')
-    expect(l218.submissionPreview?.liveUrl).toBe('https://organizer-lance.netlify.app')
+    expect(l218.submissionPreview?.repoUrl).toBe('https://github.com/kelvan-dev/organizer')
+    expect(l218.submissionPreview?.liveUrl).toBe('https://organizer-kelvan.netlify.app')
     expect(l218.lastActivityAt).toBe('2026-12-03T14:00:00Z')
 
     const l219 = model.lessonsById.get(219)!

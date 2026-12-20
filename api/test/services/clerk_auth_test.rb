@@ -1,6 +1,15 @@
 require "test_helper"
+require "base64"
+require "stringio"
 
-class ClerkAuthTest < ActiveSupport::TestCase
+class ClerkAuthTest < ActionDispatch::IntegrationTest
+  MALFORMED_PAYLOADS = {
+    "array" => '["not-an-object"]',
+    "number" => "12345",
+    "string" => '"secret-payload-string"',
+    "null" => "null"
+  }.freeze
+
   setup do
     @private_key = OpenSSL::PKey::RSA.generate(2048)
     @jwk = JWT::JWK.new(@private_key).export
@@ -49,7 +58,50 @@ class ClerkAuthTest < ActiveSupport::TestCase
     end
   end
 
+  MALFORMED_PAYLOADS.each do |kind, payload_json|
+    test "returns nil without raising for a token with a JSON #{kind} payload" do
+      with_clerk_env do
+        assert_nil ClerkAuth.verify(raw_token(payload_json))
+      end
+    end
+
+    test "returns 401 when an authenticated endpoint receives a token with a JSON #{kind} payload" do
+      with_clerk_env do
+        get "/api/v1/session", headers: { "Authorization" => "Bearer #{raw_token(payload_json)}" }
+        assert_response :unauthorized
+      end
+    end
+  end
+
+  test "logs rejected_malformed_payload without token or payload content" do
+    with_clerk_env do
+      token = raw_token('"secret-payload-string"')
+      logs = capture_logs { assert_nil ClerkAuth.verify(token) }
+
+      assert_includes logs, "[ClerkAuth] rejected_malformed_payload"
+      refute_includes logs, token
+      refute_includes logs, "secret-payload-string"
+    end
+  end
+
   private
+
+  def raw_token(payload_json)
+    header = Base64.urlsafe_encode64({ alg: "RS256", typ: "JWT", kid: @jwk.fetch(:kid) }.to_json, padding: false)
+    payload = Base64.urlsafe_encode64(payload_json, padding: false)
+    signature = Base64.urlsafe_encode64("unsigned-test-signature", padding: false)
+    "#{header}.#{payload}.#{signature}"
+  end
+
+  def capture_logs
+    buffer = StringIO.new
+    original = Rails.logger
+    Rails.logger = ActiveSupport::Logger.new(buffer)
+    yield
+    buffer.string
+  ensure
+    Rails.logger = original
+  end
 
   def token_for(issuer:, authorized_party: nil)
     now = Time.current.to_i

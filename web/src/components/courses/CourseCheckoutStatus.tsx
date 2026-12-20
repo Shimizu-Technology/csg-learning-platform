@@ -175,7 +175,9 @@ export function CourseCheckoutStatus({
   const supportSubject = purchaseId ? `Enrollment help (reference #${purchaseId})` : 'Enrollment help'
   const supportHref = mailtoHref(brand.supportEmail, supportSubject)
 
-  const heading = !isSignedIn
+  // Someone back from paying, or whose order needs checking, still hears about their payment.
+  const closed = result?.checkout_closed && (setupFailed || starting || (canceled && !fulfilled && result.status !== 'refunded'))
+  const heading = closed ? 'Not open yet' : !isSignedIn
     ? 'Sign in to confirm your enrollment'
     : canContinue && canceled
       ? 'Checkout wasn’t finished'
@@ -193,7 +195,7 @@ export function CourseCheckoutStatus({
                 ? 'Still confirming — this can take a minute'
                 : 'Confirming your enrollment…'
 
-  const description = !isSignedIn
+  const description = closed ? 'Checkout is unavailable. If you already paid, check back here for confirmation or contact support.' : !isSignedIn
     ? 'Sign in with the account you used at checkout so we can confirm your seat. Please check here before making another payment.'
     : canContinue
       ? 'Checkout wasn’t confirmed yet — if you already completed payment, give it a moment or contact support before trying again.'
@@ -223,7 +225,7 @@ export function CourseCheckoutStatus({
           </p>
         )}
         <p className="mt-2 text-sm text-ink-secondary">{description}</p>
-        {purchaseId && <p className="mt-2 text-xs text-ink-muted">Reference #{purchaseId}</p>}
+        {purchaseId && <p className="mt-2 text-xs text-ink-muted">Reference #{purchaseId}{result && ` · ${result.cohort.name}`}</p>}
         {isSignedIn && result && (canContinue || (starting && result.can_resume)) && activeTerms && !needsCommunityPolicy ? (
           <div className="mt-5 space-y-4 border-t border-line pt-4">
             {result.cohort.review_offer && <p className="text-sm [overflow-wrap:anywhere]">{courseReviewLine(result.cohort)}</p>}
@@ -245,7 +247,7 @@ export function CourseCheckoutStatus({
           <>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               {!isSignedIn && <LinkButton to={`/sign-in?${signInParams}`}>Sign in to check enrollment</LinkButton>}
-              {setupFailed && <LinkButton to={retrySlug ? `/courses/${retrySlug}` : `/courses?offering_id=${result.cohort.id}`}>Try checkout again</LinkButton>}
+              {setupFailed && !closed && <LinkButton to={retrySlug ? `/courses/${retrySlug}` : `/courses?offering_id=${result.cohort.id}`}>Try checkout again</LinkButton>}
               {canContinue && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Opening checkout…' : 'Continue checkout'}</Button>}
               {starting && result.can_resume && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Resuming…' : 'Resume checkout'}</Button>}
               {(stopped || problem) && !canContinue && isSignedIn && purchaseId && <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>}

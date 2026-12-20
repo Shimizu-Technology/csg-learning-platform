@@ -7,13 +7,20 @@ module Api
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_student!
-      before_action :require_community_terms!, only: :create
       before_action -> { response.headers["Cache-Control"] = "no-store" }
 
       def index
-        render json: { purchases: owned_purchases.where(status: %w[pending expired]).map { |purchase|
-          { id: purchase.id, cohort_id: purchase.cohort_id }
-        } }
+        available = if CourseCheckout.enabled?
+          cohort_scope.where(checkout_test_student_id: current_user.id, public_checkout_enabled: true).select(&:purchase_ready?).map(&:id)
+        end
+        purchases = owned_purchases.where(status: %w[pending expired]).includes(:cohort).map do |purchase|
+          item = { id: purchase.id, cohort_id: purchase.cohort_id }
+          item[:checkout_closed] = true unless purchase.cohort.checkout_open_to?(current_user)
+          item
+        end
+        payload = { purchases: purchases }
+        payload[:available_cohort_ids] = available if available.present?
+        render json: payload
       end
 
       # Local records only: never query Stripe from the confirmation loop.
@@ -37,8 +44,9 @@ module Api
         else "pending"
         end
         default_name = purchase.cohort.guided? ? "Small-class course" : "Self-paced course"
-        can_resume = purchase.checkout_resumable?
-        can_continue = purchase.status == "expired" || (purchase.status == "pending" && purchase.stripe_session_id.present?)
+        open = purchase.cohort.checkout_open_to?(current_user)
+        can_resume = open && purchase.checkout_resumable?
+        can_continue = open && (purchase.status == "expired" || (purchase.status == "pending" && purchase.stripe_session_id.present?))
         # Past its expiry, a checkout for a course that no longer needs terms can
         # continue without them. Stripe is still checked first, and asks for them
         # if the old session turns out to be open. Accepted checkouts never ask
@@ -60,6 +68,7 @@ module Api
             **(purchase.cohort[:review_offer] ? purchase.cohort.course_review : {}) },
           enrollment_id: state == "fulfilled" ? enrollment.id : nil
         }
+        payload[:checkout_closed] = true unless open
         payload[:purchase_terms] = terms if terms
         render json: payload
       end
@@ -82,6 +91,10 @@ module Api
 
       def create
         cohort = cohort_scope.find(params.require(:cohort_id))
+        CourseCheckout.check_sales!(cohort, current_user)
+        require_community_terms!
+        return if performed?
+
         render json: {
           url: CourseCheckout.start!(
             user: current_user,

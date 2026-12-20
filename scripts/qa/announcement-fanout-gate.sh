@@ -63,7 +63,7 @@ for prepared in false true; do
     sleep 0.1
   done
   export POOLER_CANARY=1 EXPECTED_PREPARED_STATEMENTS=$prepared EXPECTED_MAX_PREPARED=$max_prepared
-  export DATABASE_URL="postgres://postgres:postgres@127.0.0.1:16432/csg_learning_platform_test?prepared_statements=$prepared"
+  export DATABASE_URL="postgres://postgres:postgres@127.0.0.1:16432/csg_learning_platform_test?prepared_statements=$prepared&statement_limit=100000"
   bundle exec ruby ../.github/pgbouncer/verify.rb
   if [[ ${FANOUT_REVIEW_GATE:-0} == 1 ]]; then
     run_suite focused test/jobs/announcement_fanout_job_test.rb test/jobs/push_notification_job_test.rb \

@@ -18,6 +18,7 @@ import { SCHOOL_COURSES_URL } from '../lib/brand'
 import { hasCourseAccess } from '../lib/courseAccess'
 import { formatShortDate } from '../lib/format'
 
+type CheckoutList = NonNullable<Awaited<ReturnType<typeof api.getPendingCoursePurchases>>['data']>
 type Offering = NonNullable<Awaited<ReturnType<typeof api.getCourseOfferings>>['data']>['offerings'][number]
 
 function CourseUnavailable() {
@@ -31,7 +32,10 @@ export function CourseCatalog() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { slug } = useParams()
-  const [offerings, setOfferings] = useState<Offering[]>([])
+  const [access, setAccess] = useState<{ userId: number; ids: number[] } | null>(null)
+  const [publicOfferings, setOfferings] = useState<Offering[]>([])
+  const offerings = publicOfferings.map(course => isSignedIn && user && access?.userId === user.id && access.ids.includes(course.id)
+    ? { ...course, checkout_available: true } : course)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [checkingOut, setCheckingOut] = useState<number | null>(null)
@@ -42,7 +46,7 @@ export function CourseCatalog() {
   const [openCheckoutNotice, setOpenCheckoutNotice] = useState<{ cohortId: number; message: string } | null>(null)
   const [notFound, setNotFound] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
-  const [pending, setPending] = useState<Array<{ id: number; cohort_id: number }> | null>(null)
+  const [pending, setPending] = useState<CheckoutList['purchases'] | null>(null)
   const [purchaseError, setPurchaseError] = useState(false)
   const [purchaseReloadKey, setPurchaseReloadKey] = useState(0)
   const checkoutMode = searchParams.get('checkout')
@@ -79,13 +83,18 @@ export function CourseCatalog() {
     if (!isSignedIn || !user || user.is_staff) return
     let active = true
     setPurchaseError(false)
+    setPending(null)
+    setAccess(null)
     api.getPendingCoursePurchases().then((result) => {
       if (!active) return
-      if (result.data && !result.error) setPending(result.data.purchases)
+      if (result.data && !result.error) {
+        setPending(result.data.purchases)
+        setAccess({ userId: user.id, ids: result.data.available_cohort_ids ?? [] })
+      }
       else setPurchaseError(true)
     }).catch(() => { if (active) setPurchaseError(true) })
     return () => { active = false }
-  }, [isSignedIn, user?.id, user?.is_staff, purchaseReloadKey])
+  }, [isSignedIn, user?.id, user?.is_staff, purchaseReloadKey, slug, reloadKey])
 
   const isUnlistedOffering = Boolean(slug && offerings[0]?.unlisted)
 
@@ -428,6 +437,7 @@ export function CourseCatalog() {
           {visibleOfferings.map((offering) => {
             const enrolled = enrollments.some((entry) => entry.cohort.id === offering.id && hasCourseAccess(entry))
             const pendingPurchase = pending?.find((purchase) => purchase.cohort_id === offering.id)
+            const notOpen = pendingPurchase?.checkout_closed || (!pendingPurchase && !offering.checkout_available && (!isSignedIn || (pending && !purchaseError)))
             const isGuided = offering.course_delivery === 'guided'
             const hasSeatCap = offering.seat_limit != null
             const soldOut = Boolean(offering.sold_out)
@@ -491,6 +501,12 @@ export function CourseCatalog() {
                 {user?.is_staff ? <p className="text-sm text-ink-secondary">Staff preview — students see the enrollment button here.</p>
                   : enrolled ? <LinkButton to={`/dashboard?cohort_id=${offering.id}`} size="lg" shape="brand">Open course <ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
                   : returning ? null
+                  : notOpen ? (
+                    <div className="flex flex-wrap items-center gap-x-4">
+                      <span className="inline-flex min-h-12 items-center text-sm font-bold text-ink-muted">{isGuided ? 'Enrollment is not open yet' : 'Not open yet'}</span>
+                      {pendingPurchase && <Link to={`${returnCoursePath}?checkout=return&purchase_id=${pendingPurchase.id}&offering_id=${offering.id}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink">Already paid? Check your enrollment</Link>}
+                    </div>
+                  )
                   : pendingPurchase && (isCanceled || openCheckoutNotice?.cohortId === offering.id) ? (
                     <CourseCheckoutStatus
                       key={pendingPurchase.id}
@@ -519,7 +535,6 @@ export function CourseCatalog() {
                       {purchaseError && <Button variant="secondary" shape="brand" onClick={() => setPurchaseReloadKey((key) => key + 1)}>Try again</Button>}
                     </div>
                   )
-                  : !offering.checkout_available ? <span className="inline-flex min-h-12 items-center text-sm font-bold text-ink-muted">Enrollment is not open yet</span>
                   : soldOut ? (
                     <div>
                       <Button size="lg" shape="brand" disabled>Class full</Button>

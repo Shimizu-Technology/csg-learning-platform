@@ -126,7 +126,7 @@ class OfferingPriceVerificationTest < ActionDispatch::IntegrationTest
   private
 
   def enable_checkout
-    patch @path, params: { public_checkout_enabled: true }, headers: auth_headers, as: :json
+    patch @path, params: { public_checkout_enabled: true, sales_revision: 0 }, headers: auth_headers, as: :json
   end
 
   def verify_price

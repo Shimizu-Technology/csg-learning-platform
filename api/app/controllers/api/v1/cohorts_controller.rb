@@ -133,6 +133,7 @@ module Api
         candidate = @cohort
         candidate.assign_attributes(authorized_cohort_params)
         candidate.valid?
+        available = candidate.checkout_provider_available?(current_school_context)
         review_work_block = %w[project check_card].include?(candidate[:review_offer]) ? candidate.course_review_work_block(context: current_school_context) : nil
         render json: {
           readiness: candidate.setup_readiness(context: current_school_context),
@@ -141,17 +142,17 @@ module Api
             course_review_work_block: review_work_block && CourseReviewWorkMark::Conflict.block_payload(review_work_block)
           } : {}),
           school_checkout: {
-            enabled: !current_school_context && CourseCheckout.enabled?,
-            stripe_configured: !current_school_context && ENV["STRIPE_RESTRICTED_KEY"].present?,
-            webhook_configured: !current_school_context && CourseCheckout.webhook_ready?
+            enabled: available && CourseCheckout.enabled?,
+            stripe_configured: available && ENV["STRIPE_RESTRICTED_KEY"].present?,
+            webhook_configured: available && CourseCheckout.webhook_ready?
           },
           errors: candidate.errors.full_messages
         }
       end
 
       def verify_offering_price
-        require_school_provider_binding!
-        render json: { offering_price_verified: CourseCheckout.verify_offering_price!(@cohort) }
+        require_school_provider_binding! unless @cohort.checkout_provider_available?(current_school_context)
+        render json: { offering_price_verified: CourseCheckout.verify_offering_price!(@cohort, actor: current_user) }
       rescue CourseCheckout::PriceChanged => error
         render json: { error: error.message }, status: :conflict
       rescue CourseCheckout::SetupFailure => error
@@ -197,14 +198,25 @@ module Api
           with_school_admin_write(legacy_transaction: true) do
             lock_cohort_for_update!(extra_recipient_ids:, baseline_curriculum_id:)
             @cohort.assign_attributes(authorized_cohort_params)
+            sales = CourseSales.new(@cohort)
+            sales.close_for_new_delivery!
+            if params.key?(:test_student_email) || params.key?(:sales_revision)
+              require_school_provider_binding! unless @cohort.checkout_provider_available?(current_school_context)
+              sales.assign!(params, students: checkout_students)
+            end
             assign_next_step(@cohort)
             @cohort.edited_by = current_user
             # null (or an empty list) turns learner-chosen pace off.
             @cohort.learner_pace_weeks = nil if params.key?(:learner_pace_weeks) && params[:learner_pace_weeks].blank?
-            if @cohort.will_save_change_to_public_checkout_enabled? && @cohort.public_checkout_enabled? && !@cohort.setup_readiness(context: current_school_context).values.all?
-              return render json: { errors: @cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready } }, status: :unprocessable_entity
+            sales_changed = @cohort.will_save_change_to_public_checkout_enabled? || @cohort.will_save_change_to_checkout_test_student_id?
+            if sales_changed && @cohort.public_checkout_enabled?
+              missing = @cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready }
+              return render json: { errors: missing }, status: :unprocessable_entity if missing.any?
+
+              sales.require_confirmation!(params)
             end
             if @cohort.save
+              sales.record!(current_user)
               reconcile_cohort_email_lifecycle!
               render json: { cohort: cohort_detail_json }
             else
@@ -454,6 +466,9 @@ module Api
             extra_recipient_ids:
           )
         end
+        # Saving a test student takes a key lock on their account. Take it first,
+        # in the order a payment confirmation locks the buyer and then the course.
+        CourseSales.lock_student!(checkout_students, params[:test_student_email])
         @cohort.lock!("FOR NO KEY UPDATE")
         return if @cohort.curriculum_id == baseline_curriculum_id
 
@@ -462,6 +477,15 @@ module Api
 
       def viewer_enrollments
         current_school_context ? current_school_context.enrollments_for(current_user) : current_user.enrollments
+      end
+
+      def checkout_students
+        return school_users(:student) if current_school_context
+
+        students = LegacyCsgMembership.with_role(User.not_archived, [ :student ])
+        return students unless @cohort.school_id
+
+        students.where(id: SchoolMembership.active.student.where(school_id: @cohort.school_id).select(:user_id))
       end
 
       def authorized_cohort_params
@@ -881,6 +905,9 @@ module Api
           grade_progress_csv_available: current_user.can_teach_cohort?(@cohort) &&
             FeatureSwitches.enabled?(:grade_progress_csv, cohort: @cohort)
         ).tap do |detail|
+          if current_school_admin? && @cohort.purchase_terms_required?
+            detail[:course_sales] = CourseSales.new(@cohort).details
+          end
           if CohortSetupChecklist.available?(@cohort, context: current_school_context, school_features: detail[:features])
             detail[:class_setup_available] = true
           end

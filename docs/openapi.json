@@ -9920,6 +9920,22 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "listCourseCheckouts",
+        "summary": "Check pending purchases and additional courses available to this student",
+        "responses": {
+          "200": {
+            "description": "Current student purchases",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseCheckoutList"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/course_checkouts/{id}/status": {
@@ -33526,6 +33542,32 @@
                   "null"
                 ]
               },
+              "course_sales": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "test_student_email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "blocked_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "test_student_email",
+                  "blocked_reason"
+                ],
+                "additionalProperties": false
+              },
               "course_review_work_marked": {
                 "type": "boolean"
               },
@@ -47434,6 +47476,15 @@
                 "type": "null"
               }
             ]
+          },
+          "sales_revision": {
+            "type": "integer"
+          },
+          "test_student_email": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -48265,6 +48316,9 @@
           },
           "purchase_terms": {
             "$ref": "#/components/schemas/CoursePurchaseTerms"
+          },
+          "checkout_closed": {
+            "type": "boolean"
           }
         }
       },
@@ -53168,6 +53222,43 @@
           "none",
           null
         ]
+      },
+      "CourseCheckoutList": {
+        "type": "object",
+        "properties": {
+          "purchases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "cohort_id": {
+                  "type": "integer"
+                },
+                "checkout_closed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "cohort_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "available_cohort_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "purchases"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {

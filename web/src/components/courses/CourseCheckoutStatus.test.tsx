@@ -55,7 +55,7 @@ it.each(['failed', 'refunded'])('shows a recoverable %s state and stops polling'
   await render()
   expect(container.textContent).toContain(status === 'refunded' ? 'refunded' : 'couldn’t confirm')
   expect(container.textContent).toContain('Contact support')
-  expect(container.textContent).toContain('Reference #20')
+  expect(container.textContent).toContain('Reference #20 · Python')
   expect(container.querySelector('a[href^="mailto:"]')?.getAttribute('href')).toContain('reference%20%2320')
   await act(async () => vi.advanceTimersByTimeAsync(10000))
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledOnce()
@@ -338,4 +338,28 @@ it('focuses the inline terms heading only when opened by user action or when a r
   expect(document.activeElement).toBe(inlineHeading)
   expect(scrollIntoView).toHaveBeenCalledTimes(2)
   expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'auto' })
+})
+
+it.each(['starting', 'setup_failed'])('offers no checkout action after sales close (%s)', async status => {
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response(status).data, checkout_closed: true, can_resume: false, can_continue: false } })
+  await render()
+  expect(container.textContent).toContain('Not open yet')
+  expect(container.textContent).not.toMatch(/Resume checkout|Continue checkout|Try checkout again/)
+})
+
+it.each([
+  ['pending', 'Confirming your enrollment'],
+  ['failed', 'We couldn’t confirm your course access'],
+])('still answers a returning buyer about their payment after sales close (%s)', async (status, heading) => {
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response(status).data, checkout_closed: true, can_resume: false, can_continue: false } })
+  await render()
+  expect(container.textContent).toContain(heading)
+  expect(container.textContent).not.toMatch(/Not open yet|Resume checkout|Continue checkout|Try checkout again/)
+})
+
+it.each(['pending', 'failed'])('says a canceled checkout can’t continue after sales close (%s)', async status => {
+  state.getCourseCheckoutStatus.mockResolvedValue({ data: { ...response(status).data, checkout_closed: true, can_resume: false, can_continue: false } })
+  await act(async () => root.render(<MemoryRouter><CourseCheckoutStatus purchaseId="20" canceled /></MemoryRouter>))
+  expect(container.textContent).toContain('Not open yet')
+  expect(container.textContent).toContain('If you already paid')
 })

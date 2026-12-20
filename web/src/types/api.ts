@@ -497,6 +497,7 @@ export interface CohortDetail extends CohortSummary, Pick<CohortSettingsFields, 
 }
 
 export interface CourseOfferingTerms {
+  course_sales?: CohortSettingsFields['course_sales'];
   public_slug?: string | null;
   public_outcomes?: string | null;
   public_duration?: string | null;

@@ -118,7 +118,16 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const scope = clerkUserId ? `clerk:${clerkUserId}` : null
     if (scope !== clerkScopeRef.current) {
-      if (clerkScopeRef.current) clearApiCacheForAccount(clerkScopeRef.current.slice('clerk:'.length))
+      if (clerkScopeRef.current) {
+        clearApiCacheForAccount(clerkScopeRef.current.slice('clerk:'.length))
+        // Another account took over: nothing may show, or act for, the last one
+        // while the new session loads.
+        setUser(null)
+        setEnrollments([])
+        setSessionError(null)
+        setSessionErrorCode(null)
+        setAccessDenied(false)
+      }
       forgetViewerSummaries()
       clerkScopeRef.current = scope
       // Keep the legacy CSG key readable before the session resolves.
