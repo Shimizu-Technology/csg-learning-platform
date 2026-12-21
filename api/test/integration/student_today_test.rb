@@ -445,10 +445,12 @@ class StudentTodayTest < ActionDispatch::IntegrationTest
     @cohort.update!(course_delivery: "self_paced", end_date: nil)
     prepare_course_school
     midnight = NOW.tomorrow.beginning_of_day
-    @enrollment.update!(access_expires_at: midnight)
+    # A date kept from when the course was guided isn't this course's until the first open.
+    @enrollment.update!(access_expires_at: midnight, support_expires_at: NOW + 3.hours)
     get "/api/v1/course_outline", params: { cohort_id: @cohort.id, include_question_period: true }, headers: headers(@student)
     assert_response :success
     assert_equal midnight, Time.iso8601(response.parsed_body.dig("outline", "support_expires_if_opened_now"))
+    assert_nil response.parsed_body.dig("outline", "support_expires_at")
     assert_nil @enrollment.reload.first_opened_at
     support = fetch_today.fetch("support")
     assert_equal midnight, Time.iso8601(support.fetch("support_expires_at"))

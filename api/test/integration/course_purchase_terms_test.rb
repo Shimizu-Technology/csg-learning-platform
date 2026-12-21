@@ -1088,6 +1088,15 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     patch path, params: { public_checkout_enabled: false, sales_revision: 0 }, headers: auth_headers(second, school_slug: "csg"), as: :json
     assert_response :ok, "Closing from an old page still closes"
     assert_not @csg_self_paced.reload.public_checkout_enabled?
+
+    @csg_self_paced.update_columns(public_checkout_enabled: true)
+    price = @csg_self_paced.public_price_cents
+    patch path, params: { public_checkout_enabled: false, public_price_cents: price + 1000, sales_revision: 0 }, headers: auth_headers(second, school_slug: "csg"), as: :json
+    assert_response :unprocessable_entity, "An old page can't change anything else while closing"
+    assert_includes response.parsed_body.fetch("errors").join, "Reload settings"
+    @csg_self_paced.reload
+    assert @csg_self_paced.public_checkout_enabled?
+    assert_equal price, @csg_self_paced.public_price_cents
   end
 
   test "a student who already has the course can't be its test student" do

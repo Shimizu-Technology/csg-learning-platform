@@ -24,10 +24,12 @@ class EnrollmentCapabilities
 
   def self.question_period(enrollment, features:, now: Time.current)
     return {} unless enrollment.cohort.self_paced? && features["help_requests"]
-    return { support_expires_at: enrollment.support_expires_at } if enrollment.support_expires_at
-    return {} unless enrollment.active? && !enrollment.first_opened_at
+    # Before the first open, a deadline kept from earlier terms isn't final: opening sets this course's.
+    opens_later = enrollment.active? && !enrollment.first_opened_at
+    return { support_expires_at: enrollment.support_expires_at } if enrollment.support_expires_at && !opens_later
+    return {} unless opens_later
 
-    { support_expires_if_opened_now: enrollment.support_end_from(now) }
+    { support_expires_at: nil, support_expires_if_opened_now: enrollment.support_end_from(now) }
   end
 
   def self.course_questions_available?(enrollment, blocked_support: nil, context: nil)
