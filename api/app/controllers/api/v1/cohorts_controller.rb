@@ -208,6 +208,7 @@ module Api
             @cohort.edited_by = current_user
             # null (or an empty list) turns learner-chosen pace off.
             @cohort.learner_pace_weeks = nil if params.key?(:learner_pace_weeks) && params[:learner_pace_weeks].blank?
+            sales.check_stale_close!
             sales_changed = @cohort.will_save_change_to_public_checkout_enabled? || @cohort.will_save_change_to_checkout_test_student_id?
             if sales_changed && @cohort.public_checkout_enabled?
               missing = @cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready }

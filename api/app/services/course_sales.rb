@@ -32,14 +32,21 @@ class CourseSales
     }
   end
 
+  STALE = "Sales changed. Reload settings before trying again."
+
+  # A close from an older page saves nothing else. Call once every field is assigned.
+  def check_stale_close!
+    raise ArgumentError, STALE if @stale_close && (@cohort.changed - %w[public_checkout_enabled]).any?
+  end
+
   # Called after the cohort has been locked and reloaded.
   def assign!(params, students:)
     # Closing never needs a current page: it only stops new checkouts.
-    # Only when the request does nothing else: a stale page never saves its other fields.
-    closing = params.key?(:public_checkout_enabled) && !@cohort.public_checkout_enabled? && !params.key?(:test_student_email) &&
-      (@cohort.changed - %w[public_checkout_enabled]).empty?
-    if params.key?(:sales_revision) && params[:sales_revision] != revision && !closing
-      raise ArgumentError, "Sales changed. Reload settings before trying again."
+    closing = params.key?(:public_checkout_enabled) && !@cohort.public_checkout_enabled? && !params.key?(:test_student_email)
+    if params.key?(:sales_revision) && params[:sales_revision] != revision
+      raise ArgumentError, STALE unless closing
+
+      @stale_close = true
     end
     return unless params.key?(:test_student_email)
 

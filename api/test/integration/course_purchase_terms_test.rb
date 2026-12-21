@@ -1097,6 +1097,13 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     @csg_self_paced.reload
     assert @csg_self_paced.public_checkout_enabled?
     assert_equal price, @csg_self_paced.public_price_cents
+
+    @csg_self_paced.update_columns(learner_pace_weeks: [ 6, 3 ])
+    patch path, params: { public_checkout_enabled: false, learner_pace_weeks: nil, sales_revision: 0 }, headers: auth_headers(second, school_slug: "csg"), as: :json
+    assert_response :unprocessable_entity, "Nor can it change settings applied after the sales fields"
+    assert_includes response.parsed_body.fetch("errors").join, "Reload settings"
+    assert @csg_self_paced.reload.public_checkout_enabled?
+    assert_equal [ 6, 3 ], @csg_self_paced.learner_pace_weeks
   end
 
   test "a student who already has the course can't be its test student" do

@@ -883,6 +883,78 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     refute_match(/reversed/, message)
   end
 
+  test "winning an old dispute never restores access from a refunded renewal" do
+    first = checkout("cs_old_term")
+    deliver(payment(first))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_renewed")
+    deliver(payment(renewal))
+    reverse(first, "disputed")
+    assert renewal.course_purchase.live_access?
+    reverse(renewal)
+    refute renewal.course_purchase.live_access?
+
+    reverse(first, "won")
+    refute first.course_purchase.reload.live_access?
+    assert_equal "paid", first.course_purchase.status
+    assert_match(/course access did not change/, first.course_purchase.payment_events.sole.message)
+  end
+
+  test "winning an old dispute during a renewal settles it without a refund alert" do
+    first = checkout("cs_old_paid")
+    deliver(payment(first))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_current")
+    deliver(payment(renewal))
+    dates = @buyer.enrollments.sole.attributes.slice("access_expires_at", "support_expires_at")
+    reverse(first, "disputed")
+    reverse(first, "won")
+    assert_equal "paid", first.course_purchase.reload.status
+    assert_equal dates, @buyer.enrollments.sole.attributes.slice(*dates.keys)
+    refute CoursePaymentEvent.unresolved.exists?
+  end
+
+  test "a checkout lookup that read an open dispute never undoes its closing" do
+    attempt = checkout("cs_stale_dispute")
+    deliver(payment(attempt))
+    reverse(attempt, "disputed")
+    reverse(attempt, "won")
+    assert attempt.course_purchase.reload.live_access?
+
+    # The lookup saw the dispute open, then reached the lock after the closing event finished.
+    intent = OpenStruct.new(id: payment(attempt)[:payment_intent], amount: attempt.price_cents, currency: "usd", livemode: false,
+      metadata: attempt.request.dig("params", "payment_intent_data", "metadata"))
+    listed = OpenStruct.new(data: [ OpenStruct.new(status: "won") ])
+    disputes = Object.new
+    disputes.define_singleton_method(:list) { |_| listed }
+    CourseCheckout.stub(:client, OpenStruct.new(v1: OpenStruct.new(disputes: disputes))) do
+      CoursePurchaseFulfillment.revoke!(payment_intent_id: intent.id, intent: intent, session_id: attempt.stripe_session_id,
+        status: "disputed", event: { livemode: false })
+    end
+    assert_equal "paid", attempt.reload.outcome
+    assert attempt.course_purchase.reload.live_access?
+  end
+
+  test "a paid learner over capacity gets access after a paused membership is restored" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    @course.update!(seat_limit: @course.seats_taken.succ)
+    attempt = checkout("cs_paused_full")
+    @csg_buyer_membership.update_column(:state, :paused)
+    deliver(payment(attempt))
+    purchase = attempt.course_purchase.reload
+    assert purchase.fulfillment_needs_attention?
+    assert Notification.exists?(notifiable: purchase)
+
+    other = create_user("another", :student)
+    @csg.school_memberships.find_or_create_by!(user: other, role: :student, state: :active)
+    @course.enrollments.create!(user: other, school_id: @csg.id, curriculum_id: @course.curriculum_id, status: :active)
+    @csg_buyer_membership.update_column(:state, :active)
+    deliver(payment(attempt))
+    assert @buyer.enrollments.sole.active?
+    assert purchase.reload.over_capacity?
+    assert_match(/now gives access. Over capacity/, purchase.payment_events.unresolved.sole.message)
+  end
+
   test "access waits until every dispute on a payment is cleared" do
     attempt = checkout("cs_two_disputes")
     deliver(payment(attempt))

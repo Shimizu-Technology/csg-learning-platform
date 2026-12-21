@@ -8,7 +8,8 @@ class CoursePurchaseFulfillment
     return unless intent
     CoursePaymentMatch.new(intent, intent_id: payment_intent_id, session_id: session_id, event: event).with_attempt do |purchase, attempt|
       next if attempt.outcome == "refunded"
-      if event[:type].in?(%w[charge.dispute.created charge.dispute.closed])
+      # A checkout lookup may have read the dispute before its closing event finished, so ask again here.
+      if status == "disputed" || event[:type].in?(%w[charge.dispute.created charge.dispute.closed])
         # One payment can have more than one dispute. Access returns when all are cleared.
         if disputes_cleared?(payment_intent_id)
           next unless attempt.outcome == "disputed"
@@ -106,6 +107,14 @@ class CoursePurchaseFulfillment
         else
           purchase.user.enrollments.where(cohort_id: purchase.cohort_id).update_all(status: Enrollment.statuses.fetch("dropped"), updated_at: Time.current)
         end
+      elsif purchase.status == "disputed" && changed.outcome == "paid" && previous == changed.stripe_payment_intent_id &&
+          others.where("id > ?", purchase.id).where(status: %w[paid refunded disputed]).exists?
+        # A later purchase took over this one's course dates. Winning the dispute settles this
+        # payment, but it never brings back access the later purchase gave or lost.
+        purchase.update!(status: "paid", checkout_url: nil)
+        CoursePaymentEvent.report!(purchase, "dispute-won-#{changed.reference}",
+          "The dispute on payment #{previous} closed in the school’s favor. A later purchase replaced this one, so course access did not change.",
+          resolved_at: Time.current, resolution_note: "No access change", stripe_states: { paid: previous })
       elsif other && purchase.live_access? && !(previous && other.id < purchase.id)
         duplicate!(purchase, changed, other.stripe_payment_intent_id) if changed.outcome == "paid"
       elsif previous && !purchase.terms_snapshot&.key?("fulfillment_attention") &&
@@ -245,7 +254,14 @@ class CoursePurchaseFulfillment
         "user_id=#{purchase.user_id}"
       )
     end
-    if over_capacity || fixed_window_elapsed
+    if (over_capacity || fixed_window_elapsed) && purchase.notifications.exists?
+      # Staff already hold this purchase's one notification (an earlier alert), so a
+      # second one can't be created. Put the review in the payment inbox instead.
+      notes = [ ("Over capacity: review enrollment." if over_capacity),
+        ("The fixed access window ended before payment settled: review or extend enrollment." if fixed_window_elapsed) ].compact
+      CoursePaymentEvent.report!(purchase, "granted-#{intent_id}", "Payment #{intent_id} now gives access. #{notes.join(' ')}",
+        stripe_payment_intent_id: intent_id)
+    elsif over_capacity || fixed_window_elapsed
       # Persist durable in-app admin notifications inside the fulfillment
       # transaction so a post-commit crash or delivery error cannot lose them.
       durable_notifications = NotificationDeliveryService.admin_alert(purchase, push: false)
