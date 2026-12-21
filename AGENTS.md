@@ -13,7 +13,7 @@ Monorepo: `api/` (Rails 8.1 API-only) + `web/` (React 19 + Vite + Tailwind v4)
 - **CSS:** Tailwind v4 only. No CSS modules or styled-components.
 - **API:** RESTful JSON. All endpoints namespaced under `/api/v1/`
 - **CORS:** Allow frontend origin only (`FRONTEND_URL` env var)
-- **Deploy:** Render Singapore (API) + Netlify (frontend) + Neon (DB)
+- **Deploy:** Render Singapore (API) + Netlify (frontend) + Neon (DB). Render deploys the API from `main`. A merge to `main` does **not** publish the web app: Netlify Git builds are stopped (since Dec 8, 2026), and the merge owner publishes deliberately, at most once a day, with the pinned CLI. Workers never publish. Steps: `docs/DEPLOYMENT.md` → Deploy Process.
 - **Region:** Always Singapore on Render (closest to Guam)
 - **Tests:** Minitest for Rails. TypeScript strict mode (`tsc --noEmit`) for frontend.
 - **Linting:** RuboCop (rails-omakase) for Ruby. ESLint for TypeScript.

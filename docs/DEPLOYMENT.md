@@ -980,11 +980,47 @@ DNS for `learn.codeschoolofguam.com` should point to Netlify (CNAME or Netlify D
 
 ### Deploy Process
 
-1. Push to `main` triggers auto-deploy
-2. Netlify loads `/netlify.toml` and evaluates the ignore command
-3. Relevant changes run `npm run build` from the `web/` directory
-4. TypeScript project compilation (`tsc -b`) runs before the Vite build
-5. Static files from `web/dist/` are deployed to the CDN
+**A merge to `main` does not publish the web app.** Since Dec 8, 2026, the
+Netlify site `csg-learn` (`6c7c1972-7e29-4c99-b35c-533e133faf7b`) has
+`build_settings.stop_builds: true`, so Netlify builds nothing from Git, and
+`prevent_non_git_prod_deploys: false` so a CLI publish is accepted. Render still
+deploys the API and cron from `main` on its own. Each production deploy costs
+15 credits from the team pool that every Shimizu site shares; when the pool runs
+out, Netlify takes every site down.
+
+Publishing the web app is a deliberate step:
+
+- Only the lane's merge owner (the lead or the named merge owner) publishes.
+  Workers never publish.
+- Publish at most once per ChST day, batching the day's web merges, and only
+  after the API post-deploy checks for the same merge pass (Render live on the
+  commit, `/health` and `/api/v1/ready` 200), because the new web build may call
+  new API routes.
+- Build the exact `main` commit in a clean detached worktree, then upload it
+  with the pinned CLI (`27.17.0` fails with "Project not found"):
+
+```bash
+SHA=<full 40-character main commit>
+export NETLIFY_SITE_ID=6c7c1972-7e29-4c99-b35c-533e133faf7b   # csg-learn only
+NL="npx --yes netlify-cli@27.16.2"
+git fetch origin main
+git merge-base --is-ancestor "$SHA" origin/main || exit 1
+git worktree add --detach "/tmp/csg-learn-publish-${SHA:0:9}" "$SHA"
+cd "/tmp/csg-learn-publish-${SHA:0:9}"
+(cd web && npm ci)
+$NL build --context production
+$NL deploy --prod --no-build --dir web/dist --message "$SHA"
+```
+
+- Run `deploy --prod` once. Never retry it in a loop or use it to test; a
+  failed upload is investigated before any second attempt.
+- Check that the live entry `assets/index-*.js` matches the local build and
+  that `/`, `/sign-in` and `/privacy` return 200.
+- The lead's release log (`release-status.md`, "Web publishing (manual)") holds
+  the shared publish lock and each publish record.
+
+The ignore command above still applies if Git builds are ever turned back on.
+Rollback: publish the last good deploy in Netlify → Deploys.
 
 Validate a configuration change before merging:
 
