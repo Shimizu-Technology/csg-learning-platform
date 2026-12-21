@@ -17,7 +17,7 @@ import {
   Target,
 } from 'lucide-react-native';
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Avatar } from './avatar';
 import { ClosedWorkRecovery } from './closed-work-recovery';
 import { LearningCard, ProgressBar, SectionHeading } from './learning-ui';
@@ -42,6 +42,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
   const { api, enrollments, user, school } = useSession();
   const { colors: c } = useTheme();
   const styles = useStyles();
+  const largeText = useWindowDimensions().fontScale >= 1.5;
   const today = dashboard.student_today!;
   const cohortId = dashboard.cohort!.id;
   const enrollmentId = enrollments?.find((item) => item.cohort.id === cohortId)?.id;
@@ -227,8 +228,8 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
           {nextDeadline && <Text style={styles.meta}>{nextDeadline}</Text>}
           {coursePercent !== null && counts && (
             <View style={styles.progressBlock}>
-              <View style={styles.progressHeader}>
-                <Text style={[styles.meta, styles.flex]}>
+              <View style={[styles.progressHeader, largeText && styles.progressHeaderStacked]}>
+                <Text style={[styles.meta, !largeText && styles.flex]}>
                   {counts.completed_lessons} of {counts.total_lessons} lessons {legacy ? 'completed' : 'done or submitted'}
                 </Text>
                 <Text style={styles.progressPercent}>{coursePercent}%</Text>
@@ -566,6 +567,8 @@ const useStyles = makeStyles(({ colors: c, radius }) => StyleSheet.create({
   infoTile: { backgroundColor: c.status.info.bg },
   progressBlock: { gap: 6 },
   progressHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  // At large text sizes the percentage goes under the count, so neither the words nor the number are cut.
+  progressHeaderStacked: { flexDirection: 'column', alignItems: 'flex-start', gap: 2 },
   progressPercent: { ...tabularNums, color: c.text.strong, fontFamily: fonts.bold, fontSize: 13 },
   choiceList: { gap: 8 },
   list: { marginTop: 2 },

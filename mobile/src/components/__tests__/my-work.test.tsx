@@ -160,6 +160,31 @@ describe('MyWork screen', () => {
     expect(view.getByText('Clear work.')).toBeTruthy();
   });
 
+  // Side by side at the largest size, the tab labels broke mid-word and the badge left the title one letter wide.
+  it.each([
+    [1, { tabs: 'row', tabStretches: false, badgeUnderTitle: false }],
+    [3, { tabs: 'column', tabStretches: true, badgeUnderTitle: true }],
+  ])('at text scale %s lays out the tabs and status badge to fit', async (fontScale, expected) => {
+    const { Dimensions, StyleSheet } = jest.requireActual('react-native');
+    const window = Dimensions.get('window');
+    const screenSize = Dimensions.get('screen');
+    const hostView = (node: { parent: unknown } | null) => { let up = node?.parent as { type?: unknown; parent: unknown } | null; while (up && up.type !== 'View') up = up.parent as typeof up; return up; };
+    Dimensions.set({ window: { ...window, fontScale }, screen: { ...screenSize, fontScale } });
+    try {
+      mockMyWork.mockResolvedValueOnce({ my_work: { review_offer: 'none', needs_you: [], waiting: [], graded: [], counts: {},
+        submitted: [{ submission_id: 3, lesson_title: 'Harbor 1.3', attempt: 1, status: 'submitted' }] } });
+      const view = render(<QueryClientProvider client={client}><MyWork /></QueryClientProvider>);
+      const title = await view.findByText('Harbor 1.3');
+      expect({
+        tabs: StyleSheet.flatten(view.getByTestId('my-work-tabs').props.style).flexDirection,
+        tabStretches: StyleSheet.flatten(view.getByRole('tab', { name: 'Submitted, 1' }).props.style).alignSelf === 'stretch',
+        badgeUnderTitle: view.getAllByText('Submitted').some(label => hostView(hostView(label)) === hostView(title)),
+      }).toEqual(expected);
+    } finally {
+      Dimensions.set({ window, screen: screenSize });
+    }
+  });
+
   it('auto-selects Needs you, supports switching tabs, and opens DM from Ask about this feedback', async () => {
     const view = render(
       <QueryClientProvider client={client}>

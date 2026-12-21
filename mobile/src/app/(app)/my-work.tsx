@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { ArrowRight, CheckCircle2, ClipboardCheck, Clock3, MessageSquare, RotateCcw } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthoredContent } from '@/components/authored-content';
 import { BackButton } from '@/components/back-button';
@@ -39,6 +39,7 @@ export default function MyWork() {
   const router = useRouter();
   const { colors: c } = useTheme();
   const styles = useStyles();
+  const largeText = useWindowDimensions().fontScale >= 1.5;
   const [selectedTab, setSelectedTab] = useState<WorkTab | null>(null);
   const [openingDmId, setOpeningDmId] = useState<number | null>(null);
   const openingDmRef = useRef(false);
@@ -151,7 +152,7 @@ export default function MyWork() {
             </View>
           )}
 
-          <View style={[styles.segmented, !legacy && styles.wrappedSegments]} accessibilityRole="tablist">
+          <View style={[styles.segmented, !legacy && (largeText ? styles.listSegments : styles.wrappedSegments)]} accessibilityRole="tablist" testID="my-work-tabs">
             {tabs.map((tab) => {
               const active = activeTab === tab.key;
               const count = lists[tab.key].length;
@@ -166,9 +167,9 @@ export default function MyWork() {
                     if (!active) haptic('selection');
                     setSelectedTab(tab.key);
                   }}
-                  style={[styles.segment, !legacy && styles.stackedSegment, active && styles.segmentActive]}
+                  style={[styles.segment, !legacy && (largeText ? styles.listSegment : styles.stackedSegment), active && styles.segmentActive]}
                 >
-                  <Text numberOfLines={legacy ? 1 : undefined} style={[styles.segmentLabel, !legacy && styles.centerLabel, active && styles.segmentLabelActive]}>
+                  <Text numberOfLines={legacy ? 1 : undefined} style={[styles.segmentLabel, !legacy && (largeText ? styles.listLabel : styles.centerLabel), active && styles.segmentLabelActive]}>
                     {label}
                   </Text>
                   <Text style={[styles.segmentCount, active && styles.segmentCountActive]}>{count}</Text>
@@ -251,8 +252,9 @@ export default function MyWork() {
                             {item.block_title && item.block_title !== item.lesson_title ? ` · ${item.block_title}` : ''}
                           </Text>
                           <Text style={styles.itemMeta}>{metaParts.join(' · ')}</Text>
+                          {largeText && <Badge label={statusText} tone={tone} style={styles.stackedBadge} />}
                         </View>
-                        <Badge label={statusText} tone={tone} />
+                        {!largeText && <Badge label={statusText} tone={tone} />}
                       </View>
                     </PressableScale>
                     {activeTab === 'waiting' && !item.expected_review_on && !legacy && (
@@ -355,9 +357,12 @@ const useStyles = makeStyles(({ colors: c, radius }) => StyleSheet.create({
     gap: 6,
     paddingHorizontal: 8,
   },
-  // Each tab keeps its words whole. With large text the tabs use a second row.
+  // Each tab keeps its words whole: a second row when they don't fit, and one full-width row per tab at large text sizes.
   wrappedSegments: { flexWrap: 'wrap' },
   stackedSegment: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto', flexDirection: 'column', paddingVertical: 6, gap: 2 },
+  listSegments: { flexDirection: 'column' },
+  listSegment: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', alignSelf: 'stretch', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 8 },
+  listLabel: { flexShrink: 1 },
   segmentActive: {
     backgroundColor: c.surface.raised,
     borderWidth: StyleSheet.hairlineWidth,
@@ -378,6 +383,8 @@ const useStyles = makeStyles(({ colors: c, radius }) => StyleSheet.create({
   successTile: { backgroundColor: c.status.success.bg },
   itemTitle: { color: c.text.strong, fontFamily: fonts.bold, fontSize: 15, lineHeight: 21 },
   itemMeta: { ...tabularNums, color: c.text.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, marginTop: 2 },
+  // Beside the title at large text sizes, the badge left room for one letter per line.
+  stackedBadge: { marginTop: 8 },
   expectedReview: { ...tabularNums, color: c.text.strong, fontFamily: fonts.semibold, fontSize: 13 },
   feedbackBox: {
     borderLeftWidth: 2,

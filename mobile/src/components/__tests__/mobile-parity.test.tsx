@@ -245,3 +245,30 @@ test('Today shows no waiting card when none of the listed work gets a review', (
   const screen = withQuery(<StudentTodayV2 dashboard={dashboard} githubApp={false} refresh={jest.fn()} />);
   expect(screen.queryByText(/Waiting on/)).toBeNull();
 });
+
+test('at large text sizes Today puts the course percentage under the lesson count', () => {
+  const { Dimensions } = jest.requireActual('react-native');
+  const window = Dimensions.get('window');
+  const screenSize = Dimensions.get('screen');
+  const dashboard = {
+    cohort: { id: 3 }, modules: [],
+    student_today: { next_lesson: { id: 42, title: 'Harbor 1.3', status: 'not_started' }, counts: { completed_lessons: 2, total_lessons: 18 }, needs_you: { items: [], count: 0 }, waiting: { items: [], count: 0 } },
+  } as unknown as StudentDashboard;
+  const header = (fontScale: number) => {
+    Dimensions.set({ window: { ...window, fontScale }, screen: { ...screenSize, fontScale } });
+    const screen = withQuery(<StudentTodayV2 dashboard={dashboard} githubApp={false} refresh={jest.fn()} />);
+    const count = screen.getByText('2 of 18 lessons completed');
+    let row = count.parent;
+    while (row && (row.type as unknown) !== 'View') row = row.parent;
+    const result = { row: StyleSheet.flatten(row?.props.style).flexDirection, text: StyleSheet.flatten(count.props.style).flex };
+    screen.unmount();
+    return result;
+  };
+  try {
+    expect(header(1)).toEqual({ row: 'row', text: 1 });
+    // Beside the percentage, "completed" broke mid-word at the largest size.
+    expect(header(3)).toEqual({ row: 'column', text: undefined });
+  } finally {
+    Dimensions.set({ window, screen: screenSize });
+  }
+});
