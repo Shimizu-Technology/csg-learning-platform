@@ -54,10 +54,10 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/course_checkouts", headers: auth(@buyer, @actualize)
     assert_response :ok
-    assert_equal '{"purchases":[]}', response.body
-    [ "#{purchase.id}/status", "#{purchase.stripe_session_id}/status", "#{purchase.id}/receipt" ].each do |path|
+    assert_equal purchase.id, response.parsed_body.fetch("purchases").sole.fetch("id")
+    [ "#{purchase.id}/status", "#{purchase.stripe_session_id}/status" ].each do |path|
       get "/api/v1/course_checkouts/#{path}", headers: auth(@buyer, @actualize)
-      assert_response :not_found
+      assert_response :ok
     end
     get "/api/v1/course_checkouts/#{purchase.id}/status", headers: auth(@buyer, @csg)
     assert_response :ok
@@ -177,6 +177,16 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
     end
     assert_equal CourseCheckout::REVIEW, error.message
     assert_equal purchase, @buyer.course_purchases.sole
+
+    # An unfinished one is never resumed or moved to this school either.
+    purchase.payment_events.delete_all
+    purchase.update_columns(status: "expired", terms_snapshot: purchase.terms_snapshot.except("fulfillment_attention"))
+    purchase.payment_attempts.update_all(outcome: "expired")
+    error = CourseCheckout.stub(:client, -> { flunk "Stripe was called" }) do
+      assert_raises(CourseCheckout::Unavailable) { CourseCheckout.start!(user: @buyer, cohort: @actualize_cohort) }
+    end
+    assert_equal CourseCheckout::REVIEW, error.message
+    assert_equal @csg.id, purchase.reload.school_id
   end
 
   test "a revoked membership stays revoked and the paid checkout is queued for school review" do

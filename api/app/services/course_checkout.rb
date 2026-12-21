@@ -142,6 +142,8 @@ class CourseCheckout
       open_purchase = purchases.where(status: CoursePurchase::OPEN_ATTEMPT_STATUSES).order(id: :desc).first
       # Previously opened sessions and immutable requests can still resume on their agreed terms.
       if open_purchase
+        raise Unavailable, REVIEW unless open_purchase.school_id.in?([ nil, cohort.school_id ])
+
         open_purchase
       else
         raise Unavailable, "Course checkout is not available" unless cohort.ready_for_new_checkout?
@@ -194,6 +196,15 @@ class CourseCheckout
           next
         end
         if session.status == "open" && session.url.present?
+          begin
+            CsgCheckoutBuyer.context!(user, lock: true) if SchoolContext.enabled?
+          rescue SchoolContext::Denied => error
+            previous.update!(expire_required: true)
+            purchase.update!(checkout_url: nil)
+            expire = previous
+            setup_error = error
+            next
+          end
           unless cohort.with_lock { cohort.checkout_open_to?(user) }
             previous.update!(expire_required: true)
             purchase.update!(checkout_url: nil)
@@ -240,6 +251,7 @@ class CourseCheckout
 
     if expire
       expire_session!(expire)
+      raise setup_error if setup_error
       check_sales!(cohort, user)
       raise Unavailable, expire.reload.outcome == "expired" ? "Checkout closed. Try again." : REVIEW
     end
@@ -324,6 +336,7 @@ class CourseCheckout
 
   def self.deliver!(attempt, user, cohort)
     purchase = attempt.course_purchase
+    denial = nil
     allowed = purchase.with_lock do
       attempt.reload
       unless cohort.reload.checkout_open_to?(user)
@@ -334,12 +347,22 @@ class CourseCheckout
         explain!(attempt)
       end
       check_payments!(purchase.related_purchases)
+      # Keep the dispatch decision and send count under lock. The network
+      # call must stay outside so early webhooks can settle this attempt.
+      begin
+        CsgCheckoutBuyer.context!(user, lock: true) if SchoolContext.enabled?
+      rescue SchoolContext::Denied => error
+        denial = error
+        attempt.finish!("failed") if attempt.sends.zero?
+        next false
+      end
       return purchase.checkout_url if purchase.checkout_url.present? && !attempt.expire_required?
       raise Unavailable, "Checkout needs a status check. Contact support." unless purchase.checkout_resumable?
 
       # Count even a send interrupted before its answer reached us.
       attempt.update!(sends: attempt.sends + 1)
     end
+    raise denial if denial
     raise Unavailable, "Not open yet" unless allowed
 
     session = create_session!(attempt)
@@ -349,7 +372,12 @@ class CourseCheckout
         raise Unavailable, "Contact support before paying again."
       end
       attempt.update!(stripe_session_id: session.id, expires_at: Time.at(session.expires_at))
-      closed = !cohort.reload.checkout_open_to?(user) || attempt.expire_required?
+      begin
+        CsgCheckoutBuyer.context!(user, lock: true) if SchoolContext.enabled?
+      rescue SchoolContext::Denied => error
+        denial = error
+      end
+      closed = denial.present? || !cohort.reload.checkout_open_to?(user) || attempt.expire_required?
       if attempt.outcome == "pending"
         closed ||= !attempt.current? || purchase.status != "pending" || purchase.unmatched_payment?
         attempt.update!(expire_required: true) if closed
@@ -361,6 +389,7 @@ class CourseCheckout
     end
     if closed
       expire_session!(attempt) if attempt.expire_required?
+      raise denial if denial
       check_sales!(cohort, user)
       raise Unavailable, REVIEW if purchase.reload.unmatched_payment?
       explain!(attempt.reload)

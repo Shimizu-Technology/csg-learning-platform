@@ -307,6 +307,7 @@ export interface ApiResponse<T> {
   /** Per-turn refusals when building a candidate evaluation case (POST /study_helper/review/marks/:id/eval_case, 422). */
   errorRefusals?: components['schemas']['StudyHelperEvalCaseRefusal'][];
   /** Current purchase terms returned when POST /api/v1/course_checkouts refuses with purchase_terms_required. */
+  errorGuidelinesVersion?: string;
   errorPurchaseTerms?: { version: string; text: string };
   /** The course's current review, sent with those terms. */
   errorCourseReview?: components['schemas']['CourseReview'];
@@ -493,6 +494,7 @@ async function fetchApi<T>(
                   ),
               )
             : undefined,
+          errorGuidelinesVersion: typeof errorBody.community_policy?.version === 'string' ? errorBody.community_policy.version : undefined,
           errorBlockIds: Array.isArray(errorBody.block_ids) ? errorBody.block_ids.filter((id: unknown): id is number => typeof id === 'number') : undefined,
           errorCompletionImpact: errorBody.completion_impact,
           errorCurrentBlock: errorBody.current_block && typeof errorBody.current_block === 'object' && typeof errorBody.current_block.id === 'number'
@@ -1028,6 +1030,10 @@ export const api = {
     fetchApi<components['schemas']['CoursePaymentResolution']>(`/api/v1/course_payment_events/${id}/resolve`, { method: 'POST', body: JSON.stringify({ revision, note }) }),
   getCourseCheckoutStatus: (id: string | number) =>
     fetchApi<components['schemas']['CourseCheckoutStatusResponse']>(`/api/v1/course_checkouts/${encodeURIComponent(id)}/status`, { cache: 'no-store' }, true, 10_000),
+  acceptCheckoutGuidelines: (version: string) =>
+    fetchApi<components['schemas']['CommunityPolicyResponse']>('/api/v1/course_checkouts/accept_guidelines', {
+      method: 'POST', body: JSON.stringify({ version, accepted: true }),
+    }),
   getPendingCoursePurchases: () =>
     fetchApi<components['schemas']['CourseCheckoutList']>('/api/v1/course_checkouts', { cache: 'no-store' }),
   startCourseCheckout: (cohortId: number, acceptance?: { purchaseTermsVersion: string; confirmedAdult: boolean }) =>

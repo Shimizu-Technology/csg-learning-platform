@@ -316,7 +316,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         cacheScopeRef.current = null
         setApiCacheScope(null)
       }
-      setSessionErrorCode((prevCode) => (denied ? (res.errorCode ?? null) : prevCode))
+      setSessionErrorCode((prevCode) => (denied || res.errorCode === 'school_access_required' ? (res.errorCode ?? null) : prevCode))
       setSessionError(res.error || `Could not connect to your ${brand.schoolAbbreviation} account. Check your connection and try again.`)
       return false
     } catch (err) {

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CourseCheckoutStatus } from './CourseCheckoutStatus'
 const state = vi.hoisted(() => ({
   isSignedIn: true,
+  isLoading: false,
   user: null as { id: number; email?: string; community_policy?: { version: string; accepted: boolean } } | null,
   getCourseCheckoutStatus: vi.fn(),
   startCourseCheckout: vi.fn(),
@@ -13,12 +14,13 @@ const state = vi.hoisted(() => ({
   syncSession: vi.fn(),
 }))
 vi.mock('../../lib/api', () => ({ api: state }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ isSignedIn: state.isSignedIn, user: state.user, syncSession: state.syncSession }) }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ isSignedIn: state.isSignedIn, isLoading: state.isLoading, user: state.user, syncSession: state.syncSession }) }))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root, container: HTMLDivElement
 const response = (status: string) => ({ data: { status, purchase_id: 20, cohort: { id: 13, name: 'Python' }, enrollment_id: status === 'fulfilled' ? 2 : null } })
 beforeEach(() => {
   vi.useFakeTimers(); vi.clearAllMocks()
+  state.isLoading = false
   state.isSignedIn = true
   state.user = null
   state.getCourseCheckoutStatus.mockResolvedValue(response('pending'))
@@ -37,6 +39,16 @@ it('polls pending until fulfilled, then stops and offers the exact course', asyn
   expect(state.syncSession).toHaveBeenCalledOnce()
   await act(async () => vi.advanceTimersByTimeAsync(120000))
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledTimes(2)
+})
+it('loads the new course before offering to open it', async () => {
+  let finish: (synced: boolean) => void = () => {}
+  state.syncSession.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  state.getCourseCheckoutStatus.mockResolvedValue(response('fulfilled'))
+  await render()
+  expect(container.textContent).toContain('Confirming your enrollment…')
+  expect(container.textContent).not.toContain('Open Python')
+  await act(async () => finish(true))
+  expect(container.textContent).toContain('Open Python')
 })
 it('bounds pending polling at one minute and retries without offering checkout', async () => {
   await render()
@@ -400,4 +412,13 @@ it('checks a refund again without repeating the previous checkout error', async 
   await act(async () => container.querySelector('button')!.click())
   expect(container.textContent).not.toContain('Please contact support first.')
   expect(state.startCourseCheckout).toHaveBeenCalledOnce()
+})
+
+it('waits for authentication before checking the first payment return', async () => {
+  state.isLoading = true
+  await render()
+  expect(state.getCourseCheckoutStatus).not.toHaveBeenCalled()
+  state.isLoading = false
+  await render()
+  expect(state.getCourseCheckoutStatus).toHaveBeenCalledOnce()
 })

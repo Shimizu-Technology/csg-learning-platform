@@ -27,7 +27,23 @@ function CourseUnavailable() {
 }
 
 export function CourseCatalog() {
-  const { isSignedIn, isLoading: authLoading, user, enrollments, sessionError, syncSession, signOut } = useAuthContext()
+  const { isSignedIn, isLoading: authLoading, user: sessionUser, schoolSlug, schoolSelectionRequired, schools, enrollments, sessionError, sessionErrorCode, syncSession, signOut } = useAuthContext()
+  const [buyer, setBuyer] = useState<CheckoutList['buyer']>()
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [checkoutRefused, setCheckoutRefused] = useState(false)
+  const otherSchool = Boolean(schoolSlug && schoolSlug !== 'csg')
+  const needsBuyer = !sessionUser && (sessionErrorCode === 'school_access_required' || schoolSelectionRequired)
+  const canCheck = isSignedIn && !authLoading && (needsBuyer || (sessionUser && (!sessionUser.is_staff || otherSchool)))
+  const user = buyer && canCheck ? { ...buyer, is_staff: false } : otherSchool ? null : sessionUser
+  // An account that isn't on file is only refused while sign-up is closed.
+  const signupClosed = sessionErrorCode === 'account_not_authorized'
+  const accountHelp = !isSignedIn ? null : refusal || (signupClosed
+    ? 'Course sign-up is closed. If you already have an account, sign in with that email. If not, contact support for help.'
+    : sessionErrorCode && ['account_archived', 'identity_unverified', 'identity_conflict'].includes(sessionErrorCode) ? sessionError : null)
+  const accountHelpActions = <div className="mt-4 flex flex-wrap items-center gap-4">
+    <Button variant="secondary" onClick={() => void signOut?.()}>Use a different account</Button>
+    <a className="app-link inline-flex min-h-11 items-center underline" href={mailtoHref(brand.supportEmail)}>Contact support</a>
+  </div>
   const location = useLocation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -47,6 +63,8 @@ export function CourseCatalog() {
   const [notFound, setNotFound] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [pending, setPending] = useState<CheckoutList['purchases'] | null>(null)
+  const [ownedIds, setOwnedIds] = useState<number[]>([])
+  const isEnrolled = (id: number) => ownedIds.includes(id) || enrollments.some((entry) => entry.cohort.id === id && hasCourseAccess(entry))
   const [purchaseError, setPurchaseError] = useState(false)
   const [purchaseReloadKey, setPurchaseReloadKey] = useState(0)
   const checkoutMode = searchParams.get('checkout')
@@ -80,21 +98,29 @@ export function CourseCatalog() {
   }, [reloadKey, slug])
 
   useEffect(() => {
-    if (!isSignedIn || !user || user.is_staff) return
-    let active = true
-    setPurchaseError(false)
+    setBuyer(undefined)
+    setRefusal(null)
+    setCheckoutRefused(false)
     setPending(null)
+    setOwnedIds([])
     setAccess(null)
+    setPurchaseError(false)
+    if (!canCheck) return
+    let active = true
     api.getPendingCoursePurchases().then((result) => {
       if (!active) return
-      if (result.data && !result.error) {
+      if (result.data && !result.error && (!needsBuyer || result.data.buyer)) {
         setPending(result.data.purchases)
-        setAccess({ userId: user.id, ids: result.data.available_cohort_ids ?? [] })
+        setOwnedIds(result.data.enrolled_cohort_ids ?? [])
+        setBuyer(result.data.buyer)
+        const id = result.data.buyer?.id ?? sessionUser?.id
+        if (id) setAccess({ userId: id, ids: result.data.available_cohort_ids ?? [] })
       }
+      else if (result.status === 403) setRefusal(result.error || 'This account can’t buy a course.')
       else setPurchaseError(true)
     }).catch(() => { if (active) setPurchaseError(true) })
     return () => { active = false }
-  }, [isSignedIn, user?.id, user?.is_staff, purchaseReloadKey, slug, reloadKey])
+  }, [canCheck, needsBuyer, sessionUser?.id, purchaseReloadKey, slug, reloadKey])
 
   const isUnlistedOffering = Boolean(slug && offerings[0]?.unlisted)
 
@@ -223,6 +249,11 @@ export function CourseCatalog() {
         if (isTermsStep) exitTermsStep()
         return
       }
+      if (result.status === 403) {
+        setRefusal(outcome.message)
+        setCheckoutRefused(true)
+        return
+      }
       if (isTermsStep) setTermsError(outcome.message)
       else setError(outcome.message)
       if (outcome.status === 409) setReloadKey((key) => key + 1)
@@ -254,14 +285,46 @@ export function CourseCatalog() {
     await runCheckout(offering.id)
   }
 
-  if (pendingCommunityCheckout && user) {
+  const guidelinesAccepted = async (version: string) => {
+    if (!buyer) return needsBuyer || syncSession()
+    // A CSG student's own session keeps this too, so they aren't asked again.
+    if (sessionUser && !otherSchool && !(await syncSession())) return false
+    setBuyer({ ...buyer, community_policy: { accepted: true, version } })
+    return true
+  }
+
+  const sessionFailed = Boolean(isSignedIn && !authLoading && !sessionUser && !needsBuyer)
+  const retrySession = () => {
+    setRetryingSession(true)
+    void Promise.resolve(syncSession()).finally(() => setRetryingSession(false))
+  }
+  // A course bought from another school's account opens in CSG.
+  const openCourse = async (id: number) => {
+    if (schools && !schools.some((school) => school.slug === 'csg')) await syncSession()
+    navigate(`/dashboard?cohort_id=${id}&school_slug=csg`)
+  }
+
+  if (accountHelp && (isTermsStep || checkoutRefused)) {
+    return <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
+      <PublicHeader actions={sessionUser ? <LinkButton to="/dashboard" variant="quiet" shape="brand" className="px-3 text-ink">My learning</LinkButton> : undefined} />
+      <main className="safe-px mx-auto w-full max-w-2xl flex-1 py-16">
+        <h1 className="font-display text-3xl">{signupClosed ? 'Course sign-up is closed' : 'We can’t start checkout with this account'}</h1>
+        <p role="alert" className="mt-4">{accountHelp}</p>
+        {accountHelpActions}
+      </main>
+      <PublicFooter />
+    </div>
+  }
+
+  if (pendingCommunityCheckout && (user || needsBuyer)) {
     return (
       <CommunityStandardsGate
+        checkout={Boolean(buyer || needsBuyer)}
         version={pendingCommunityCheckout.version}
-        accountEmail={user.email}
+        accountEmail={user?.email}
         onSignOut={signOut}
         onAccepted={async () => {
-          const synced = await syncSession()
+          const synced = await guidelinesAccepted(pendingCommunityCheckout.version)
           const { cohortId, resumeAfterAccept = true, resumedFrom } = pendingCommunityCheckout
           setPendingCommunityCheckout(null)
           if (synced && resumeAfterAccept) await runCheckout(cohortId, undefined, resumedFrom)
@@ -271,9 +334,9 @@ export function CourseCatalog() {
   }
 
   if (isTermsStep && isSignedIn) {
-    const waitingForSession = Boolean((authLoading || retryingSession) && !user)
-    const sessionLoadFailed = Boolean(!authLoading && !retryingSession && !user)
-    const waitingForPurchases = Boolean(user && !user.is_staff && pending === null && !purchaseError)
+    const waitingForSession = Boolean((authLoading || retryingSession || (needsBuyer && !purchaseError)) && !user)
+    const sessionLoadFailed = sessionFailed && !retryingSession
+    const waitingForPurchases = Boolean(canCheck && pending === null && !purchaseError)
     if (loading || waitingForSession || waitingForPurchases) {
       return (
         <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
@@ -308,10 +371,7 @@ export function CourseCatalog() {
                 <Button
                   shape="brand"
                   onClick={() => {
-                    if (sessionLoadFailed) {
-                      setRetryingSession(true)
-                      void Promise.resolve(syncSession()).finally(() => setRetryingSession(false))
-                    }
+                    if (sessionLoadFailed) retrySession()
                     if (!targetTermsOffering && error) setReloadKey((k) => k + 1)
                     if (purchaseError) setPurchaseReloadKey((k) => k + 1)
                   }}
@@ -328,7 +388,7 @@ export function CourseCatalog() {
     }
 
     if (targetTermsOffering && user && !user.is_staff) {
-      const enrolled = enrollments.some((entry) => entry.cohort.id === targetTermsOffering.id && hasCourseAccess(entry))
+      const enrolled = isEnrolled(targetTermsOffering.id)
       const pendingPurchase = pending?.find((purchase) => purchase.cohort_id === targetTermsOffering.id)
       const canEnterTerms = !enrolled && !pendingPurchase && targetTermsOffering.checkout_available && !targetTermsOffering.sold_out
 
@@ -338,13 +398,15 @@ export function CourseCatalog() {
 
       if (canEnterTerms) {
         if (user.community_policy && !user.community_policy.accepted) {
+          const version = user.community_policy.version
           return (
             <CommunityStandardsGate
-              version={user.community_policy.version}
+              checkout={Boolean(buyer)}
+              version={version}
               accountEmail={user.email}
               onSignOut={signOut}
               onAccepted={async () => {
-                const synced = await syncSession()
+                const synced = await guidelinesAccepted(version)
                 if (synced && !needsTerms) {
                   await runCheckout(targetTermsOffering.id)
                 }
@@ -400,14 +462,16 @@ export function CourseCatalog() {
   const isCanceled = searchParams.get('checkout') === 'canceled'
   const hasInlineCanceledStatus = isCanceled && !returning && Boolean(
     isSignedIn && !user?.is_staff && pending && visibleOfferings.some((offering) => {
-      const enrolled = enrollments.some((entry) => entry.cohort.id === offering.id && hasCourseAccess(entry))
+      const enrolled = isEnrolled(offering.id)
       return !enrolled && pending.some((purchase) => purchase.cohort_id === offering.id)
     }),
   )
 
   return (
     <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
-      <PublicHeader actions={<LinkButton to={isSignedIn ? '/dashboard' : signInPath} variant="quiet" shape="brand" className="px-3 text-ink">{isSignedIn ? 'My learning' : 'Sign in'}</LinkButton>} />
+      <PublicHeader actions={isSignedIn && !sessionUser && sessionErrorCode === 'school_access_required' && !ownedIds.length
+        ? <Button variant="quiet" shape="brand" onClick={() => void signOut?.()}>Sign out</Button>
+        : <LinkButton to={isSignedIn ? '/dashboard' : signInPath} variant="quiet" shape="brand" className="px-3 text-ink">{isSignedIn ? 'My learning' : 'Sign in'}</LinkButton>} />
       <main className="safe-px mx-auto w-full max-w-[1200px] flex-1 py-12 lg:py-20">
         <p className="brand-eyebrow">Focused courses</p>
         <h1 className="mt-4 max-w-3xl font-display text-4xl font-medium leading-tight tracking-[-0.03em] sm:text-6xl">{slug ? (returning && notFound ? 'Enrollment confirmation' : offerings[0]?.name || 'Course') : 'Learn one useful skill at a time.'}</h1>
@@ -424,6 +488,7 @@ export function CourseCatalog() {
             purchaseId={searchParams.get('purchase_id') || ''}
             slug={validatedSlug ?? undefined}
             offeringId={selectedId ?? offerings[0]?.id ?? null}
+            checkoutPolicy={buyer?.community_policy}
             onRequireCommunityStandards={requireCommunityStandardsForCheckout}
           />
         )}
@@ -457,7 +522,7 @@ export function CourseCatalog() {
             </div>
           )}
           {visibleOfferings.map((offering) => {
-            const enrolled = enrollments.some((entry) => entry.cohort.id === offering.id && hasCourseAccess(entry))
+            const enrolled = isEnrolled(offering.id)
             const pendingPurchase = pending?.find((purchase) => purchase.cohort_id === offering.id)
             const notOpen = pendingPurchase?.checkout_closed || (!pendingPurchase && !offering.checkout_available && (!isSignedIn || (pending && !purchaseError)))
             const isGuided = offering.course_delivery === 'guided'
@@ -466,7 +531,7 @@ export function CourseCatalog() {
             const offeringSlug = validOfferingSlug(offering.slug)
             const offeringAuthParams = new URLSearchParams({ offering_id: String(offering.id) })
             if (offeringSlug) offeringAuthParams.set('offering_slug', offeringSlug)
-            if (isTermsStep && (Boolean(slug) || selectedId === offering.id)) {
+            if (offering.purchase_terms_required || (isTermsStep && (Boolean(slug) || selectedId === offering.id))) {
               offeringAuthParams.set('checkout', 'terms')
             }
             const signUpPath = `/sign-up?${offeringAuthParams}`
@@ -512,7 +577,7 @@ export function CourseCatalog() {
                 <p className="flex items-start gap-3"><MessageCircle className="mt-0.5 h-4 w-4 shrink-0 text-primary-ink" aria-hidden="true" />{supportLine}</p>
               </div>
               <p className="mt-6 text-sm text-ink-secondary [overflow-wrap:anywhere]">{courseReviewLine(offering)}</p>
-              <p className="mt-3 text-sm text-ink-secondary">{offering.lesson_count} lessons{offering.duration ? ` · ${offering.duration}` : ''}</p>
+              <p className="mt-3 text-sm text-ink-secondary">{offering.lesson_count} {offering.lesson_count === 1 ? 'lesson' : 'lessons'}{offering.duration ? ` · ${offering.duration}` : ''}</p>
 
               <div className="mt-auto pt-7">
                 {!slug && offeringSlug && (
@@ -521,6 +586,7 @@ export function CourseCatalog() {
                   </div>
                 )}
                 {user?.is_staff ? <p className="text-sm text-ink-secondary">Staff preview — students see the enrollment button here.</p>
+                  : enrolled && (otherSchool || !sessionUser) ? <Button size="lg" shape="brand" onClick={() => void openCourse(offering.id)}>Open course <ArrowRight className="h-4 w-4" aria-hidden="true" /></Button>
                   : enrolled ? <LinkButton to={`/dashboard?cohort_id=${offering.id}`} size="lg" shape="brand">Open course <ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
                   : returning ? null
                   : pendingPurchase?.payment_state ? (
@@ -529,6 +595,16 @@ export function CourseCatalog() {
                       <LinkButton to={`${returnCoursePath}?checkout=return&purchase_id=${pendingPurchase.id}&offering_id=${offering.id}`} variant="secondary">Check status and get help</LinkButton>
                     </div>
                   )
+                  : !isSignedIn && offering.signup_open === false ? (
+                    <div className="text-sm leading-6">
+                      <p>Course sign-up is closed. If you’re already enrolled, sign in.</p>
+                      <div className="mt-2 flex flex-wrap gap-x-5">
+                        <Link className="app-link inline-flex min-h-11 items-center underline" to={cardSignInPath}>Sign in</Link>
+                        <a className="app-link inline-flex min-h-11 items-center underline" href={mailtoHref(brand.supportEmail)}>Contact support</a>
+                      </div>
+                    </div>
+                  )
+                  : accountHelp ? <div role="status" className="text-sm leading-6"><p>{accountHelp}</p>{accountHelpActions}</div>
                   : notOpen ? (
                     <div className="flex flex-wrap items-center gap-x-4">
                       <span className="inline-flex min-h-12 items-center text-sm font-bold text-ink-muted">{isGuided ? 'Enrollment is not open yet' : 'Not open yet'}</span>
@@ -543,10 +619,17 @@ export function CourseCatalog() {
                       notice={openCheckoutNotice?.cohortId === offering.id ? openCheckoutNotice.message : undefined}
                       slug={validatedSlug ?? offeringSlug ?? undefined}
                       offeringId={offering.id}
+                      checkoutPolicy={buyer?.community_policy}
                       onRequireCommunityStandards={requireCommunityStandardsForCheckout}
                     />
                   )
                   : pendingPurchase ? <LinkButton to={`${returnCoursePath}?checkout=return&purchase_id=${pendingPurchase.id}&offering_id=${offering.id}`} variant="secondary">Check enrollment confirmation</LinkButton>
+                  : sessionFailed ? (
+                    <div role="status" className="space-y-3 text-sm text-ink-secondary">
+                      <p>{retryingSession ? 'Loading your account…' : 'We couldn’t load your account. Try again before starting checkout.'}</p>
+                      <Button variant="secondary" shape="brand" disabled={retryingSession} onClick={retrySession}>Try again</Button>
+                    </div>
+                  )
                   : isSignedIn && (!pending || purchaseError) ? (
                     <div role="status" className="space-y-3 text-sm text-ink-secondary">
                       <p>

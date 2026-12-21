@@ -1,12 +1,11 @@
 module Api
   module V1
     class CourseCheckoutsController < ApplicationController
-      include CohortSchoolBoundary
-      self.school_access = :required
+      self.school_access = :optional
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :require_student!
+      before_action :require_student!, unless: -> { SchoolContext.enabled? && !current_school_context }
       before_action -> { response.headers["Cache-Control"] = "no-store" }
 
       def index
@@ -22,6 +21,14 @@ module Api
           item
         end
         payload = { purchases: purchases }
+        if SchoolContext.enabled?
+          payload[:buyer] = { id: current_user.id, email: current_user.email,
+            community_policy: checkout_policy.slice(:version, :accepted) }
+          # The session lists only the selected school's enrollments.
+          enrolled = current_school_context ? current_user.enrollments.with_read_access
+            .merge(Enrollment.for_school(context: current_school_context)).pluck(:cohort_id) : []
+          payload[:enrolled_cohort_ids] = enrolled if enrolled.any?
+        end
         payload[:available_cohort_ids] = available if available.present?
         render json: payload
       end
@@ -39,6 +46,7 @@ module Api
 
         enrollments = current_user.enrollments.with_read_access
         enrollments = enrollments.merge(Enrollment.for_school(context: current_school_context)) if current_school_context
+        enrollments = enrollments.none if SchoolContext.enabled? && !current_school_context
         enrollment = enrollments.find_by(cohort_id: purchase.cohort_id)
         state = case purchase.checkout_state
         when "paid" then enrollment ? "fulfilled" : (purchase.unmatched_payment? ? "needs_help" : "failed")
@@ -97,11 +105,27 @@ module Api
         render json: { error: "Receipt could not load. Try again or contact #{receipt_contact} for a copy." }, status: :service_unavailable
       end
 
+      def accept_guidelines
+        if params[:accepted] == true && CsgCheckoutBuyer.accept!(current_user, params[:version])
+          render json: { community_policy: checkout_policy }
+        else
+          render json: { error: "Reload the page and accept the latest guidelines." }, status: :unprocessable_entity
+        end
+      end
+
       def create
         cohort = cohort_scope.find(params.require(:cohort_id))
         CourseCheckout.check_sales!(cohort, current_user)
-        require_community_terms!
-        return if performed?
+        if SchoolContext.enabled? && !current_school_context
+          policy = checkout_policy
+          unless policy[:accepted]
+            return render json: { error: "Accept the Community Guidelines to continue.",
+              code: "community_terms_required", community_policy: policy }, status: :forbidden
+          end
+        else
+          require_community_terms!
+          return if performed?
+        end
 
         render json: {
           url: CourseCheckout.start!(
@@ -135,13 +159,28 @@ module Api
 
       private
 
+      def resolve_school_context
+        CsgCheckoutBuyer.context!(current_user)
+      end
+
+      def checkout_policy
+        return CommunityPolicy.checkout_json(current_user) if SchoolContext.enabled? && !current_school_context
+
+        CommunityPolicy.as_json(current_user, context: current_school_context)
+      end
+
+      def cohort_scope
+        return Cohort.legacy_csg unless SchoolContext.enabled?
+
+        Cohort.where(school_id: School::CSG_ID, curriculum_id: Curriculum.where(school_id: School::CSG_ID).select(:id))
+      end
+
       def owned_purchases
         purchases = current_user.course_purchases
-        return purchases unless current_school_context
+        return purchases unless SchoolContext.enabled?
 
-        school_id = current_school_context.school_id
         # Older purchases inherit their boundary from the cohort until backfill.
-        purchases.where(cohort_id: current_school_context.cohorts.select(:id), school_id: [ nil, school_id ])
+        purchases.where(cohort_id: cohort_scope.select(:id), school_id: [ nil, School::CSG_ID ])
       end
 
       def receipt_contact

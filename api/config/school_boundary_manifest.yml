@@ -1825,12 +1825,23 @@ api/v1/course_checkout_webhooks#create:
   routes:
     - "POST /api/v1/course_checkout_webhooks(.:format)"
   reviewed_lookups: []
+api/v1/course_checkouts#accept_guidelines:
+  observer: deny
+  scope: school_scoped
+  school_path: user
+  policy: "CSG checkout buyer + current CSG guidelines for the authenticated user"
+  tests:
+    - test/integration/new_course_buyer_test.rb
+  routes:
+    - "POST /api/v1/course_checkouts/accept_guidelines(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/course_checkouts#create:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "required school context + student and community terms + school-owned offering"
+  policy: "CSG checkout buyer + current guidelines + CSG offering"
   tests:
+    - test/integration/new_course_buyer_test.rb
     - test/integration/slice9_school_boundary_test.rb
   routes:
     - "POST /api/v1/course_checkouts(.:format)"
@@ -1846,8 +1857,9 @@ api/v1/course_checkouts#index:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "required school context + buyer and school-owned cohort boundary"
+  policy: "CSG checkout buyer + own purchases on CSG offerings"
   tests:
+    - test/integration/new_course_buyer_test.rb
     - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/course_checkouts(.:format)"
@@ -1856,8 +1868,9 @@ api/v1/course_checkouts#receipt:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "required school context + buyer and school-owned cohort boundary"
+  policy: "CSG checkout buyer + own purchases on CSG offerings"
   tests:
+    - test/integration/new_course_buyer_test.rb
     - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/course_checkouts/:id/receipt(.:format)"
@@ -1866,8 +1879,9 @@ api/v1/course_checkouts#status:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "required school context + buyer and school-owned cohort boundary"
+  policy: "CSG checkout buyer + own purchases on CSG offerings"
   tests:
+    - test/integration/new_course_buyer_test.rb
     - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/course_checkouts/:id/status(.:format)"
@@ -1877,6 +1891,7 @@ api/v1/course_offerings#index:
   scope: public
   school_path: cohort
   policy: "Public CSG catalog; during activation both cohort and curriculum must belong to CSG."
+  tests: ["test/integration/new_course_buyer_test.rb"]
   routes:
     - "GET /api/v1/course_offerings(.:format)"
   reviewed_lookups: []
@@ -1885,6 +1900,7 @@ api/v1/course_offerings#show:
   scope: public
   school_path: cohort
   policy: "Public CSG catalog; during activation both cohort and curriculum must belong to CSG."
+  tests: ["test/integration/new_course_buyer_test.rb"]
   routes:
     - "GET /api/v1/course_offerings/:slug(.:format)"
   reviewed_lookups: []
@@ -4680,7 +4696,7 @@ api/v1/sessions#create:
   scope: school_scoped
   school_path: membership
   policy: "SchoolContext resolves verified identity, accepts eligible legacy CSG invitations or redeems an account- and school-bound grant atomically with identity attachment, then resolves the selected-school role and enrollments with class dictation opt-outs"
-  tests: ["test/integration/school_membership_authorization_test.rb"]
+  tests: ["test/integration/new_course_buyer_test.rb", "test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/sessions(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
@@ -4689,7 +4705,7 @@ api/v1/sessions#show:
   scope: school_scoped
   school_path: membership
   policy: "Read-only counterpart to sessions#create; resolves verified identity and selected-school role/enrollments with class dictation opt-outs without recording a new auth session or redeeming invitations (used during maintenance writer-pause)"
-  tests: ["test/integration/school_membership_authorization_test.rb"]
+  tests: ["test/integration/new_course_buyer_test.rb", "test/integration/school_membership_authorization_test.rb"]
   routes:
     - "GET /api/v1/session(.:format)"
   reviewed_lookups: *clerk_authentication_lookups

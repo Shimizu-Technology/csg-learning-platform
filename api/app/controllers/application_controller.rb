@@ -63,8 +63,7 @@ class ApplicationController < ActionController::API
       raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
     end
 
-    SchoolContext::Request.context = SchoolContext.resolve(user: current_user,
-      selector: school_selector, optional: school_access == :optional, invitation: school_invitation_token)
+    SchoolContext::Request.context = resolve_school_context
     # Only now has this request chosen its school (an optional action may
     # choose none). Webhooks, public and account actions never get here.
     SchoolContext::Request.resolved = true
@@ -82,6 +81,11 @@ class ApplicationController < ActionController::API
       return render_rate_limit(retry_after) if retry_after
     end
     raise
+  end
+
+  def resolve_school_context
+    SchoolContext.resolve(user: current_user, selector: school_selector,
+      optional: school_access == :optional, invitation: school_invitation_token)
   end
 
   # Account-only and legacy actions normally skip the selected school. An
