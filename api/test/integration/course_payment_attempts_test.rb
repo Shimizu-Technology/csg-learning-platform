@@ -952,7 +952,26 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     deliver(payment(attempt))
     assert @buyer.enrollments.sole.active?
     assert purchase.reload.over_capacity?
-    assert_match(/now gives access. Over capacity/, purchase.payment_events.unresolved.sole.message)
+    event = purchase.payment_events.find_by!(event_key: "granted-#{payment(attempt)[:payment_intent]}")
+    assert_match(/now gives access. Over capacity/, event.message)
+    refute purchase.payment_events.unresolved.exists?, "The note never holds up a later checkout"
+  end
+
+  test "winning a dispute on a payment that took over access restores it" do
+    first, second = two_attempts
+    reverse(second)
+    third = checkout("cs_took_over")
+    deliver(payment(third))
+    deliver(payment(first))
+    reverse(third)
+    assert_equal first, first.course_purchase.reload.granting_attempt
+    enrollment = @buyer.enrollments.sole
+    reverse(first, "disputed")
+    assert enrollment.reload.dropped?
+
+    reverse(first, "won")
+    assert enrollment.reload.active?
+    assert first.course_purchase.reload.live_access?
   end
 
   test "access waits until every dispute on a payment is cleared" do
