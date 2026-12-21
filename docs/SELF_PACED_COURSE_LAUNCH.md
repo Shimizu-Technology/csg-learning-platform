@@ -26,9 +26,13 @@ Each attempt keeps its own request, accepted terms, session and payment outcome.
 
 Keep the attempt tables on an application rollback. Pause new sales and keep the attempt-aware webhook serving until all attempts are settled. If the webhook must roll back too, defer delivery during the handoff and replay affected events through the attempt-aware handler before reopening. Older handlers cannot reconcile a missing session or distinguish duplicate refunds.
 
+Checkouts for courses with a seat limit carry the attempt key in `client_reference_id`. Handlers from before this release reject those sessions. Before rolling the webhook back past this release, let every limited checkout settle, or replay its events on this version afterward.
+
 Before the previous release serves the admin inbox, turn on maintenance mode so checkouts, webhooks and workers stop writing, and stop the new release. Do not run both releases at once while these notifications exist. Run `DELETE FROM notifications WHERE notifiable_type = 'CoursePaymentEvent';` in the application database. Verify `SELECT count(*) FROM notifications WHERE notifiable_type = 'CoursePaymentEvent';` returns zero. The previous release cannot load these notifications. Keep the payment events, attempts and audit entries. Resume event delivery only on an attempt-aware handler.
 
 ## Required rehearsal
+
+The restricted key must be able to list Checkout Sessions. Before launch, prove this in the sandbox with a seat-limited self-paced course. Interrupt the response after Stripe creates a session. Confirm the seat opens at the saved expiry. Try again and verify Learn finds the original session by its attempt reference, including on a later page. Check both an unpaid expiry and a completed payment. Confirm an inconclusive lookup sends an alert to Purchases and points the buyer to support. When Stripe has no session with the reference, confirm staff can clear the alert with a note and the buyer can start a new checkout.
 
 The Netlify deploy preview is a frontend preview, **not** a complete staging environment. During September 27 browser QA, its `/courses` request could not reach the new route because the API still ran production code and did not allow the preview origin. The preview also used a production Clerk key that rejected the Netlify hostname. The page now shows a retryable unavailable state rather than treating that failure as an empty catalog. Do not use the public preview to claim authenticated catalog or checkout QA. Set up an approved staging hostname with a matching Rails branch/database, its own allowed CORS origin, and a Clerk environment authorized for that hostname; use Stripe sandbox credentials there. Keep production auth and CORS limited to their intended domains.
 

@@ -23,11 +23,15 @@ type Offering = NonNullable<Awaited<ReturnType<typeof api.getCourseOfferings>>['
 
 function CourseUnavailable() {
   const catalogAvailable = usePublicCatalogAvailability()
-  return <div className="flex min-h-svh flex-col bg-brand-cream text-ink"><PublicHeader /><main className="safe-px mx-auto w-full max-w-[1200px] flex-1 py-16"><h1 className="font-display text-4xl">This course isn’t available</h1><p className="mt-5 max-w-xl text-ink-secondary">It may no longer be open for enrollment. Your existing learning is still available when you sign in.</p><LinkButton className="mt-6" to={catalogAvailable ? '/courses' : '/sign-in'}>{catalogAvailable ? 'Browse courses' : 'Sign in'}</LinkButton></main><PublicFooter /></div>
+  const { isSignedIn } = useAuthContext()
+  return <div className="flex min-h-svh flex-col bg-brand-cream text-ink"><PublicHeader /><main className="safe-px mx-auto w-full max-w-[1200px] flex-1 py-16"><h1 className="font-display text-4xl">This course isn’t available</h1><p className="mt-5 max-w-xl text-ink-secondary">It may no longer be open for enrollment. {isSignedIn ? 'Courses you already have are still in My learning.' : 'Your existing learning is still available when you sign in.'}</p><div className="mt-6 flex flex-wrap gap-3">{isSignedIn && <LinkButton to="/dashboard">My learning</LinkButton>}{catalogAvailable ? <LinkButton to="/courses" variant={isSignedIn ? 'secondary' : 'primary'}>Browse courses</LinkButton> : !isSignedIn && <LinkButton to="/sign-in">Sign in</LinkButton>}</div></main><PublicFooter /></div>
 }
 
+// The catalog page on screen, kept when a school change remounts it; null once the buyer leaves it.
+let shownCatalogEntry: string | null = null
+
 export function CourseCatalog() {
-  const { isSignedIn, isLoading: authLoading, user: sessionUser, schoolSlug, schoolSelectionRequired, schools, enrollments, sessionError, sessionErrorCode, syncSession, signOut } = useAuthContext()
+  const { isSignedIn, isLoading: authLoading, user: sessionUser, schoolSlug, schoolSelectionRequired, schools, enrollments, sessionError, sessionErrorCode, sessionSignupClosed, syncSession, signOut } = useAuthContext()
   const [buyer, setBuyer] = useState<CheckoutList['buyer']>()
   const [refusal, setRefusal] = useState<string | null>(null)
   const [checkoutRefused, setCheckoutRefused] = useState(false)
@@ -35,17 +39,21 @@ export function CourseCatalog() {
   const needsBuyer = !sessionUser && (sessionErrorCode === 'school_access_required' || schoolSelectionRequired)
   const canCheck = isSignedIn && !authLoading && (needsBuyer || (sessionUser && (!sessionUser.is_staff || otherSchool)))
   const user = buyer && canCheck ? { ...buyer, is_staff: false } : otherSchool ? null : sessionUser
-  // An account that isn't on file is only refused while sign-up is closed.
-  const signupClosed = sessionErrorCode === 'account_not_authorized'
+  // The server says when an email is refused only because sign-up is closed.
+  const signupClosed = sessionErrorCode === 'account_not_authorized' && sessionSignupClosed === true
   const accountHelp = !isSignedIn ? null : refusal || (signupClosed
     ? 'Course sign-up is closed. If you already have an account, sign in with that email. If not, contact support for help.'
-    : sessionErrorCode && ['account_archived', 'identity_unverified', 'identity_conflict'].includes(sessionErrorCode) ? sessionError : null)
+    : sessionErrorCode && ['account_not_authorized', 'account_archived', 'identity_unverified', 'identity_conflict'].includes(sessionErrorCode) ? sessionError : null)
   const accountHelpActions = <div className="mt-4 flex flex-wrap items-center gap-4">
     <Button variant="secondary" onClick={() => void signOut?.()}>Use a different account</Button>
     <a className="app-link inline-flex min-h-11 items-center underline" href={mailtoHref(brand.supportEmail)}>Contact support</a>
   </div>
   const location = useLocation()
   const navigate = useNavigate()
+  useEffect(() => {
+    shownCatalogEntry = location.key
+    return () => { if (shownCatalogEntry === location.key) shownCatalogEntry = null }
+  }, [location.key])
   const [searchParams] = useSearchParams()
   const { slug } = useParams()
   const [access, setAccess] = useState<{ userId: number; ids: number[] } | null>(null)
@@ -300,7 +308,10 @@ export function CourseCatalog() {
   }
   // A course bought from another school's account opens in CSG.
   const openCourse = async (id: number) => {
+    const entry = location.key
     if (schools && !schools.some((school) => school.slug === 'csg')) await syncSession()
+    // The buyer may have moved on while the session refreshed.
+    if (shownCatalogEntry !== entry) return
     navigate(`/dashboard?cohort_id=${id}&school_slug=csg`)
   }
 
@@ -528,6 +539,7 @@ export function CourseCatalog() {
             const isGuided = offering.course_delivery === 'guided'
             const hasSeatCap = offering.seat_limit != null
             const soldOut = Boolean(offering.sold_out)
+            const checkingSeat = !isGuided && soldOut && pendingPurchase && !pendingPurchase.checkout_closed
             const offeringSlug = validOfferingSlug(offering.slug)
             const offeringAuthParams = new URLSearchParams({ offering_id: String(offering.id) })
             if (offeringSlug) offeringAuthParams.set('offering_slug', offeringSlug)
@@ -559,11 +571,13 @@ export function CourseCatalog() {
               <p className="mt-2 text-sm text-ink-secondary">{offering.description}</p>
               {offering.checkout_available && offering.price_cents && <p className="mt-3 text-2xl font-extrabold">${(offering.price_cents / 100).toFixed(2)} <span className="text-sm font-semibold text-ink-muted">USD one-time</span></p>}
               {hasSeatCap && (
-                <p className={`mt-3 inline-flex items-center gap-2 self-start rounded-md px-3 py-1.5 text-sm font-semibold ${soldOut ? 'border border-danger-line bg-danger-soft text-danger-ink' : 'border border-brand-line bg-brand-cream text-ink'}`}>
+                <p className={`mt-3 inline-flex items-center gap-2 self-start rounded-md px-3 py-1.5 text-sm font-semibold ${soldOut && !checkingSeat ? 'border border-danger-line bg-danger-soft text-danger-ink' : 'border border-brand-line bg-brand-cream text-ink'}`}>
                   <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {soldOut
-                    ? `Class full · 0 of ${offering.seat_limit} seats remaining`
-                    : `${offering.seats_remaining ?? 0} of ${offering.seat_limit} ${offering.seats_remaining === 1 ? 'seat' : 'seats'} remaining`}
+                  {checkingSeat
+                    ? 'All seats are taken or held for checkout'
+                    : soldOut
+                    ? `Class full · 0 of ${offering.seat_limit} ${offering.seat_limit === 1 ? 'seat' : 'seats'} remaining`
+                    : `${offering.seats_remaining ?? 0} of ${offering.seat_limit} ${offering.seat_limit === 1 ? 'seat' : 'seats'} remaining`}
                 </p>
               )}
               <div className="mt-7 space-y-3 text-sm text-ink-secondary">

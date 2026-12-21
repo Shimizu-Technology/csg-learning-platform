@@ -61,7 +61,13 @@ module Api
         retryable = open && !state.in?(%w[processing needs_help])
         can_resume = retryable && purchase.checkout_resumable?
         delayed_failure = purchase.status == "failed" && purchase.payment_attempts.any? && purchase.stripe_session_id.present?
-        can_continue = retryable && (delayed_failure || purchase.status == "expired" || (purchase.status == "pending" && purchase.stripe_session_id.present?))
+        deadline = purchase.missing_session_deadline if retryable
+        waiting = deadline&.future?
+        can_check = (deadline && !waiting) || (purchase.status == "pending" && purchase.stripe_session_id.present?)
+        can_continue = retryable && (delayed_failure || purchase.status == "expired" || can_check)
+        # Only a settled checkout needs a new seat. An unsettled one is checked first.
+        sold_out = can_continue && purchase.status.in?(%w[expired failed]) && purchase.cohort.full_for_checkout?(user: current_user)
+        can_continue &&= !sold_out
         # Past its expiry, a checkout for a course that no longer needs terms can
         # continue without them. Stripe is still checked first, and asks for them
         # if the old session turns out to be open. Accepted checkouts never ask
@@ -83,6 +89,9 @@ module Api
             **(purchase.cohort[:review_offer] ? purchase.cohort.course_review : {}) },
           enrollment_id: state == "fulfilled" ? enrollment.id : nil
         }
+        payload[:retry_at] = deadline.utc.iso8601 if waiting && !can_resume
+        payload[:checkout_expired] = true if purchase.status == "expired" && purchase.seat_deadline && can_continue
+        payload[:sold_out] = true if sold_out
         payload[:bank_failed] = true if delayed_failure && state == "failed"
         payload[:checkout_closed] = true unless open
         payload[:purchase_terms] = terms if terms
@@ -106,8 +115,10 @@ module Api
       end
 
       def accept_guidelines
-        if params[:accepted] == true && CsgCheckoutBuyer.accept!(current_user, params[:version])
-          render json: { community_policy: checkout_policy }
+        policy = CsgCheckoutBuyer.accept!(current_user, params[:version]) if params[:accepted] == true
+        if policy
+          # The status comes from the school context the acceptance used, which may be newer than this request's.
+          render json: { community_policy: policy }
         else
           render json: { error: "Reload the page and accept the latest guidelines." }, status: :unprocessable_entity
         end

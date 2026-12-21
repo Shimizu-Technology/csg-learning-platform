@@ -7,10 +7,11 @@ class CoursePaymentMatch
     @intent_id = intent_id || object[:payment_intent]
     metadata = object[:metadata].to_h.stringify_keys
     @reference = metadata["course_attempt"]
+    @reference ||= object[:client_reference_id] if !@intent && object[:client_reference_id].to_s.start_with?("csg-course-")
     @purchase_id = metadata[@intent ? "course_purchase_id" : "purchase_id"].to_s
   end
 
-  def with_attempt
+  def with_attempt(expected: nil)
     identity = @intent ? { stripe_payment_intent_id: @intent_id } : { stripe_session_id: @session_id }
     return unmatched unless identity.values.first.present?
 
@@ -25,6 +26,8 @@ class CoursePaymentMatch
       target = named if named && (!@purchase || named.course_purchase_id == @purchase.id)
       @purchase ||= target&.course_purchase
     end
+    return if expected && target != expected
+
     @purchase ||= purchase_from_metadata
     return unmatched unless @purchase
 
@@ -48,6 +51,11 @@ class CoursePaymentMatch
       if @event[:id]
         @purchase.payment_events.unmatched.find_by(event_key: "unmatched-#{@event[:id]}")&.update!(
           resolved_at: Time.current, resolution_note: "Stripe retried the update successfully.", stripe_states: { attempt.reference => attempt.outcome })
+        # This event answers an alert about not finding the checkout.
+        if attempt.outcome != "pending"
+          @purchase.payment_events.unmatched.find_by(event_key: "unmatched-#{attempt.reference}")&.update!(
+            resolved_at: Time.current, resolution_note: "Stripe confirmed how checkout ended.", stripe_states: { attempt.reference => attempt.outcome })
+        end
       end
     end
   rescue Stripe::InvalidRequestError, Stripe::PermissionError, Stripe::AuthenticationError, ActiveRecord::ActiveRecordError => error
@@ -93,8 +101,9 @@ class CoursePaymentMatch
       return unless sessions && sessions.data.one? && !sessions.has_more
 
       session = sessions.data.first
-      return unless session.client_reference_id == @purchase.id.to_s
       known = @purchase.payment_attempts.find_by(stripe_session_id: session.id)
+      reference = known ? known.reference : @purchase.checkout_attempt_identifier
+      return unless session.client_reference_id.in?([ @purchase.id.to_s, reference ])
       return known if known
       return unless @purchase.stripe_session_id == session.id || @purchase.stripe_session_id.nil?
       if @purchase.stripe_session_id.nil?
@@ -122,6 +131,7 @@ class CoursePaymentMatch
       return @object[:id] == @intent_id || (!tracked && !@object[:id])
     end
 
+    return false if attempt.request&.[]("limited_seats") && @reference.present? && @reference != attempt.reference
     return false if @purchase_id.present? && @purchase_id != @purchase.id.to_s
     return false if @object[:client_reference_id] && ![ @purchase.id.to_s, attempt.reference ].include?(@object[:client_reference_id])
     paid = @object[:payment_status] == "paid"
@@ -164,7 +174,7 @@ class CoursePaymentMatch
   def bind!(attempt)
     attempt.stripe_session_id ||= @session_id
     attempt.stripe_payment_intent_id ||= @intent_id
-    attempt.expires_at = Time.at(@object[:expires_at]) if !@intent && @object[:expires_at]
+    attempt.expires_at = Time.at(@object[:expires_at]) if !@intent && @object[:expires_at] && !attempt.request&.[]("limited_seats")
     attempt.save! if attempt.changed?
     if attempt.current? && @purchase.status == "pending" && @purchase.stripe_session_id.nil? && @session_id
       @purchase.update!(stripe_session_id: @session_id, checkout_expires_at: attempt.expires_at)

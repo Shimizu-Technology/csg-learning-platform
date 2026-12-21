@@ -17,16 +17,22 @@ class CsgCheckoutBuyer
     SchoolContext.from_membership(membership) if membership
   end
 
+  # Records the acceptance and returns the buyer's guideline status for the school context it was
+  # saved under, or nil when the version is out of date.
   def self.accept!(user, version)
-    return CommunityPolicy.accept!(user, version: version) unless SchoolContext.enabled?
+    unless SchoolContext.enabled?
+      return CommunityPolicy.accept!(user, version: version) ? CommunityPolicy.as_json(user) : nil
+    end
 
     User.transaction do
       context = context!(user, lock: true)
-      next CommunityPolicy.accept!(user, version: version, context: context) if context
-      next false unless version == CommunityPolicy.version_for(School::CSG_ID)
+      if context
+        next CommunityPolicy.accept!(user, version: version, context: context) ? CommunityPolicy.as_json(user, context: context) : nil
+      end
+      next nil unless version == CommunityPolicy.version_for(School::CSG_ID)
 
       CheckoutGuidelineReceipt.find_or_create_by!(user: user, version: version) { |row| row.accepted_at = Time.current }
-      true
+      CommunityPolicy.checkout_json(user)
     end
   end
 end

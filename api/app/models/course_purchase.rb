@@ -13,13 +13,16 @@ class CoursePurchase < ApplicationRecord
   # Admin alerts about this record (NotificationDeliveryService.admin_alert).
   has_many :notifications, as: :notifiable, dependent: :destroy
 
-  # Pending checkouts hold a seat until their Stripe session expires (or up to
-  # 24h while session creation is still in flight without a stored expiry).
-  scope :holding_seat, ->(at: Time.current) {
+  # Older in-flight checkouts kept the deadline only in the saved request.
+  # Fall back to the legacy window when neither expiry was recorded.
+  scope :holding_seat, ->(at: Time.current, use_saved_expiry: false) {
     where(status: "pending").where(
       "(course_purchases.checkout_expires_at IS NOT NULL AND course_purchases.checkout_expires_at > :now) " \
-      "OR (course_purchases.checkout_expires_at IS NULL AND course_purchases.updated_at > :cutoff)",
-      now: at, cutoff: at - PENDING_SEAT_HOLD_WINDOW
+      "OR (course_purchases.checkout_expires_at IS NULL AND CASE " \
+      "WHEN :use_saved_expiry AND jsonb_typeof(course_purchases.checkout_attempt #> '{params,expires_at}') = 'number' " \
+      "THEN (course_purchases.checkout_attempt #>> '{params,expires_at}')::numeric > :epoch " \
+      "ELSE course_purchases.updated_at > :cutoff END)",
+      use_saved_expiry: use_saved_expiry, now: at, epoch: at.to_i, cutoff: at - PENDING_SEAT_HOLD_WINDOW
     )
   }
 
@@ -139,12 +142,28 @@ class CoursePurchase < ApplicationRecord
     PurchaseTermsAcceptance.recorded?(purchase_terms_acceptance, attempt_id: attempt_id)
   end
 
+  # Use the saved policy even if staff later add or remove a seat limit.
+  def seat_deadline
+    return unless checkout_attempt&.[]("limited_seats")
+
+    Time.at(checkout_attempt.fetch("params").fetch("expires_at"))
+  end
+
+  def seat_deadline_reached?
+    seat_deadline && seat_deadline <= Time.current
+  end
+
+  def missing_session_deadline
+    seat_deadline if status == "pending" && stripe_session_id.blank?
+  end
+
   # A request with no returned session is uncertain, never proof of non-payment.
-  # Retrying within 23 hours leaves margin before Stripe can prune its key.
+  # Leave a minute above Stripe's minimum lifetime on short checkouts.
+  # For other requests keep the original margin before key pruning.
   def checkout_resumable?
     status == "pending" && stripe_session_id.blank? && checkout_attempt.present? &&
       checkout_attempt["key"].present? && checkout_attempt["params"].present? &&
-      Time.iso8601(checkout_attempt.fetch("requested_at")) > 23.hours.ago
+      (seat_deadline ? seat_deadline > 31.minutes.from_now : Time.iso8601(checkout_attempt.fetch("requested_at")) > 23.hours.ago)
   rescue ArgumentError, KeyError, TypeError
     false
   end
@@ -245,7 +264,7 @@ class CoursePurchase < ApplicationRecord
   end
 
   def checkout_state
-    return "needs_help" if status == "pending" && stripe_session_id.nil? && checkout_attempt.present? && !checkout_resumable?
+    return "needs_help" if status == "pending" && stripe_session_id.nil? && checkout_attempt.present? && !seat_deadline && !checkout_resumable?
     return "refunded" if status == "refunded"
     return "needs_help" if unmatched_payment? && status != "paid"
     if status != "paid" && payment_attempts.any?(&:processing?)

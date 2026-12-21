@@ -52,6 +52,15 @@ it('makes an unlisted slug recoverable without an enrollment action', async () =
   expect(document.title).toContain('Course unavailable')
   expect(host.querySelector('a[href*="offering_id"]')).toBeNull()
 })
+it('sends a signed-in buyer to their learning, not to sign in, when sales have closed', async () => {
+  state.auth.isSignedIn = true; state.auth.user = { id: 1 }
+  state.api.getCourseOffering.mockResolvedValue({ error: 'Not found', status: 404, data: null })
+  state.api.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [] } })
+  await render()
+  expect(host.querySelector('h1')?.textContent).toBe('This course isn’t available')
+  expect(host.querySelector('main a[href="/dashboard"]')?.textContent).toBe('My learning')
+  expect(host.textContent).not.toMatch(/sign in/i)
+})
 it('opens an enrolled course on Today and promises self-paced instructor review', async () => {
   state.auth.isSignedIn = true; state.auth.user = { id: 1 }; state.auth.enrollments = [{ cohort: { id: 13 }, status: 'active' }]
   state.api.getCourseOffering.mockResolvedValue({ data: { offering: course } }); state.api.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [] } })

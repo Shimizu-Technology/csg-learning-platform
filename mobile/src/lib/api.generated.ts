@@ -16357,6 +16357,8 @@ export interface components {
             completion_impact?: components["schemas"]["LessonCompletionImpact"];
             /** @description Included with code school_selection_required: the signed-in account's own active memberships in enabled schools. */
             schools?: components["schemas"]["SelectableSchool"][];
+            /** @description Included as true with code account_not_authorized when the email isn't on file and course sign-up is closed. */
+            signup_closed?: boolean;
             /** @description Human-readable maintenance notice when error is maintenance. */
             message?: string;
             /** @description Recommended seconds before retrying during maintenance. */
@@ -21888,6 +21890,10 @@ export interface components {
         CourseCheckoutStatusResponse: {
             /** @enum {string} */
             status: "pending" | "starting" | "setup_failed" | "fulfilled" | "failed" | "refunded" | "processing" | "needs_help";
+            checkout_expired?: boolean;
+            sold_out?: boolean;
+            /** Format: date-time */
+            retry_at?: string;
             can_resume: boolean;
             can_continue: boolean;
             purchase_id: number;

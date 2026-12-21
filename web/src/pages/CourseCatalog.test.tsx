@@ -5,14 +5,14 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CourseCatalog } from './CourseCatalog'
 
-const state = vi.hoisted(() => ({ auth: { isSignedIn: false, isLoading: false, user: null as unknown, enrollments: [], sessionError: null as string | null, sessionErrorCode: null as string | null, schoolSlug: null as string | null, schools: undefined as { slug: string }[] | undefined, syncSession: vi.fn() }, acceptCheckoutGuidelines: vi.fn(), acceptCommunityPolicy: vi.fn(), getCourseOffering: vi.fn(), getCourseOfferings: vi.fn(), getPendingCoursePurchases: vi.fn(), getCourseCheckoutStatus: vi.fn(), startCourseCheckout: vi.fn() }))
+const state = vi.hoisted(() => ({ auth: { isSignedIn: false, isLoading: false, user: null as unknown, enrollments: [], sessionError: null as string | null, sessionErrorCode: null as string | null, sessionSignupClosed: false, schoolSlug: null as string | null, schools: undefined as { slug: string }[] | undefined, syncSession: vi.fn() }, acceptCheckoutGuidelines: vi.fn(), acceptCommunityPolicy: vi.fn(), getCourseOffering: vi.fn(), getCourseOfferings: vi.fn(), getPendingCoursePurchases: vi.fn(), getCourseCheckoutStatus: vi.fn(), startCourseCheckout: vi.fn() }))
 vi.mock('../contexts/AuthContext', () => ({ useAuthContext: () => state.auth }))
 vi.mock('../lib/api', () => ({ api: state }))
 let root: Root, container: HTMLDivElement
 const offering = { id: 13, name: 'Python', slug: 'course-python', lesson_count: 1, syllabus: [{ title: 'Section', lessons: ['Public lesson'] }], curriculum_name: 'Foundations', checkout_available: true, price_cents: 14900, access_months: 12, instructor_message_weeks: 6, instructor_response_target: '2 Guam business days' }
 beforeEach(() => {
   vi.clearAllMocks()
-  state.auth.sessionErrorCode = null; state.auth.schoolSlug = null; state.auth.schools = undefined
+  state.auth.sessionErrorCode = null; state.auth.sessionSignupClosed = false; state.auth.schoolSlug = null; state.auth.schools = undefined
   state.auth.isSignedIn = false; state.auth.isLoading = false; state.auth.user = null; state.auth.sessionError = null
   state.getCourseOfferings.mockResolvedValue({ data: { offerings: [offering, { ...offering, id: 14, name: 'Ruby' }] } })
   state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [] } })
@@ -618,6 +618,24 @@ it.each([false, true])('uses CSG guidelines before terms even without a CSG sess
   expect(state.startCourseCheckout).not.toHaveBeenCalled()
 })
 
+it.each(['', '&checkout=terms'])('rechecks a brand-new buyer’s purchase when Back restores the page (%s)', async step => {
+  state.auth.isSignedIn = true
+  state.auth.sessionError = 'School access required'
+  state.auth.sessionErrorCode = 'school_access_required'
+  state.getCourseOffering.mockResolvedValue({ data: { offering: { ...offering, purchase_terms_required: true, purchase_terms_version: 'current', purchase_terms_text: 'Sample purchase terms' } } })
+  const buyer = { id: 7, email: 'example@example.test', community_policy: { accepted: true, version: 'csg-current' } }
+  state.getPendingCoursePurchases.mockResolvedValueOnce({ data: { purchases: [], buyer } })
+  await act(async () => root.render(<MemoryRouter initialEntries={[`/courses/course-python?offering_id=13${step}`]}>
+    <Routes><Route path="/courses/:slug" element={<CourseCatalog />} /></Routes>
+  </MemoryRouter>))
+  state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [{ id: 20, cohort_id: 13, can_resume: true }], buyer } })
+  await act(async () => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
+  expect(state.getPendingCoursePurchases).toHaveBeenCalledTimes(2)
+  expect(container.textContent).toContain('Check enrollment confirmation')
+  expect(container.textContent).not.toContain('Continue to secure checkout')
+  expect(state.startCourseCheckout).not.toHaveBeenCalled()
+})
+
 it('offers sign-in and help when public sign-up is closed', async () => {
   state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, signup_open: false, checkout_available: false }] } })
   await render()
@@ -652,10 +670,20 @@ it('keeps the catalog open when an account can’t buy, with help where the butt
 it('says sign-up is closed when a new account is refused', async () => {
   state.auth.isSignedIn = true
   state.auth.sessionErrorCode = 'account_not_authorized'
+  state.auth.sessionSignupClosed = true
   state.auth.sessionError = 'Ask an administrator to invite this email address.'
   await render('/courses?offering_id=13&checkout=terms')
   expect(container.querySelector('h1')?.textContent).toBe('Course sign-up is closed')
   expect(container.textContent).not.toContain('administrator')
+})
+
+it('gives account help, not closed sign-up, to an account refused for another reason', async () => {
+  state.auth.isSignedIn = true
+  state.auth.sessionErrorCode = 'account_not_authorized'
+  state.auth.sessionError = 'Ask an administrator to invite this email address.'
+  await render('/courses?offering_id=13&checkout=terms')
+  expect(container.querySelector('h1')?.textContent).toBe('We can’t start checkout with this account')
+  expect(container.textContent).toContain('administrator')
 })
 
 const Where = () => <p>{useLocation().search}</p>
@@ -679,6 +707,29 @@ it.each([true, false])('opens a course the buyer already has from another school
   expect(container.textContent).toBe('?cohort_id=13&school_slug=csg')
 })
 
+it('stays where the buyer went if they leave while the course is loading', async () => {
+  state.auth.isSignedIn = true
+  state.auth.schools = [{ slug: 'other' }]
+  state.auth.schoolSlug = 'other'
+  state.auth.user = { id: 7, is_staff: true }
+  let finish: (synced: boolean) => void = () => {}
+  state.auth.syncSession.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [offering] } })
+  state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [], enrolled_cohort_ids: [13], buyer: {
+    id: 7, email: 'example@example.test', community_policy: { accepted: true, version: 'v1' },
+  } } })
+  await act(async () => root.render(<MemoryRouter initialEntries={['/courses?offering_id=13']}>
+    <Link to="/elsewhere">Leave</Link>
+    <Routes><Route path="/courses" element={<CourseCatalog />} /><Route path="/dashboard" element={<Where />} /><Route path="/elsewhere" element={<p>Elsewhere</p>} /></Routes>
+  </MemoryRouter>))
+  const open = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Open course'))!
+  await act(async () => open.click())
+  await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/elsewhere"]')!.click())
+  await act(async () => finish(true))
+  expect(container.textContent).toContain('Elsewhere')
+  expect(container.textContent).not.toContain('cohort_id=13')
+})
+
 it('never shows the staff preview to staff of another school', async () => {
   state.auth.isSignedIn = true
   state.auth.schoolSlug = 'other'
@@ -696,4 +747,15 @@ it('offers a retry when the account couldn’t load', async () => {
   expect(container.textContent).not.toContain('Checking your purchases')
   await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Try again')!.click())
   expect(state.auth.syncSession).toHaveBeenCalledOnce()
+})
+
+it('does not tell a returning buyer the class is full when checkout may hold the last seat', async () => {
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1 }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, course_delivery: 'self_paced', sold_out: true, seat_limit: 3, seats_remaining: 0 }] } })
+  state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [{ id: 20, cohort_id: 13 }] } })
+  await render('/courses?offering_id=13')
+  expect(container.textContent).toContain('All seats are taken or held for checkout')
+  expect(container.textContent).not.toContain('Class full')
+  expect(container.textContent).toContain('Check enrollment confirmation')
 })

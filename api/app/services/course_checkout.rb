@@ -82,6 +82,7 @@ class CourseCheckout
   end
 
   REVIEW = "We need to check your last payment. Contact support before paying again."
+  CHECKING = "Your last try is still being checked. Check your checkout status before trying again."
   CONFIRMING = "Your payment is being confirmed"
 
   class Processing < Unavailable
@@ -162,13 +163,20 @@ class CourseCheckout
     # Commit the full immutable request BEFORE the external side effect. A
     # timeout, crash, or failed local save must resume this same attempt.
     session_id = purchase.stripe_session_id if purchase.status == "pending"
-    if session_id
-      session = client.v1.checkout.sessions.retrieve(session_id)
-      if session.payment_status == "paid" || session.status == "complete"
-        raise Unavailable, REVIEW unless session.id == session_id
-
+    if purchase.missing_session_deadline && purchase.seat_deadline_reached?
+      session = CourseCheckoutRecovery.call!(purchase)
+      purchase.reload
+      if session&.status == "complete"
         confirm_payment!(purchase, session)
+        raise Unavailable, CONFIRMING
       end
+    elsif session_id
+      session = client.v1.checkout.sessions.retrieve(session_id)
+      completed = session.payment_status == "paid" || session.status == "complete"
+      if completed || purchase.seat_deadline
+        raise Unavailable, REVIEW unless session.id == session_id
+      end
+      confirm_payment!(purchase, session) if completed
     end
     expire = nil
     setup_error = nil
@@ -217,6 +225,7 @@ class CourseCheckout
             verify_open_attempt_terms_match!(purchase: purchase, terms_version: purchase_terms_version)
           end
           CoursePaymentAttempt.capture!(purchase)
+          raise Unavailable, "Checkout just ended. Try again." if purchase.seat_deadline_reached?
           return session.url
         end
         raise Unavailable, "Checkout needs a status check; contact support" unless session.status == "expired" && session.payment_status == "unpaid"
@@ -225,7 +234,7 @@ class CourseCheckout
       if purchase.status == "pending" && purchase.stripe_session_id.blank?
         cohort.with_lock { check_sales!(cohort, user) }
         unless purchase.checkout_resumable?
-          raise Unavailable, "Checkout needs a status check; contact support before trying another payment"
+          raise Unavailable, purchase.seat_deadline ? CHECKING : "Checkout needs a status check; contact support before trying another payment"
         end
         if purchase.purchase_terms_required? && !purchase.purchase_terms_accepted?
           record_acceptance_for_open_purchase!(purchase: purchase, cohort: cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
@@ -356,8 +365,11 @@ class CourseCheckout
         attempt.finish!("failed") if attempt.sends.zero?
         next false
       end
+      raise Unavailable, "Checkout just ended. Try again." if purchase.seat_deadline_reached?
       return purchase.checkout_url if purchase.checkout_url.present? && !attempt.expire_required?
-      raise Unavailable, "Checkout needs a status check. Contact support." unless purchase.checkout_resumable?
+      unless purchase.checkout_resumable?
+        raise Unavailable, purchase.seat_deadline ? CHECKING : "Checkout needs a status check. Contact support."
+      end
 
       # Count even a send interrupted before its answer reached us.
       attempt.update!(sends: attempt.sends + 1)
@@ -371,7 +383,7 @@ class CourseCheckout
       unless attempt.stripe_session_id.nil? || attempt.stripe_session_id == session.id
         raise Unavailable, "Contact support before paying again."
       end
-      attempt.update!(stripe_session_id: session.id, expires_at: Time.at(session.expires_at))
+      attempt.update!(stripe_session_id: session.id, expires_at: attempt.request["limited_seats"] ? attempt.expires_at : Time.at(session.expires_at))
       begin
         CsgCheckoutBuyer.context!(user, lock: true) if SchoolContext.enabled?
       rescue SchoolContext::Denied => error
@@ -382,7 +394,7 @@ class CourseCheckout
         closed ||= !attempt.current? || purchase.status != "pending" || purchase.unmatched_payment?
         attempt.update!(expire_required: true) if closed
         if attempt.current? && purchase.status == "pending"
-          purchase.update!(stripe_session_id: session.id, checkout_url: closed ? nil : session.url, checkout_expires_at: attempt.expires_at)
+          purchase.update!(stripe_session_id: session.id, checkout_url: closed || purchase.seat_deadline_reached? ? nil : session.url, checkout_expires_at: attempt.expires_at)
         end
       end
       closed
@@ -395,6 +407,8 @@ class CourseCheckout
       explain!(attempt.reload)
     end
     explain!(attempt) unless attempt.outcome == "pending" && session.url.present?
+
+    raise Unavailable, "Checkout just ended. Try again." if purchase.seat_deadline_reached?
 
     session.url
   end
@@ -438,9 +452,10 @@ class CourseCheckout
   private_class_method :expire_session!
 
   def self.prepare_attempt!(purchase, user, cohort, terms_version:, confirmed_adult:)
-    verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
-
+    # Nobody should agree to terms for a class they cannot join.
     raise CohortFull, "This cohort is full" if cohort.full_for_checkout?(user: user)
+
+    verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
     raise Unavailable, "Course checkout is not available" unless cohort.offering_price_verification.present?
     raise ReviewTimeRequired, "Course checkout is not available" unless cohort.ready_for_new_checkout?
 
@@ -469,12 +484,15 @@ class CourseCheckout
       course_path = cohort.public_slug.present? ? "/courses/#{cohort.public_slug}" : "/courses"
       attempt_key = "csg-course-#{purchase.id}-#{SecureRandom.uuid}"
       metadata = { course_attempt: attempt_key }
+      requested_at = Time.current
+      limited = cohort.limited_csg_checkout?
+      deadline = requested_at + (limited ? 35.minutes : 24.hours - 5.minutes)
       params = {
-        expires_at: (24.hours.from_now - 5.minutes).to_i,
+        expires_at: deadline.to_i,
         mode: "payment",
         line_items: [ { price: captured_price_id, quantity: 1 } ],
         customer_email: user.email,
-        client_reference_id: purchase.id.to_s,
+        client_reference_id: limited ? attempt_key : purchase.id.to_s,
         metadata: metadata.merge(purchase_id: purchase.id.to_s),
         payment_intent_data: { metadata: metadata.merge(course_purchase_id: purchase.id.to_s) },
         success_url: "#{ENV.fetch('FRONTEND_URL').chomp('/')}#{course_path}?checkout=return&purchase_id=#{purchase.id}&offering_id=#{cohort.id}",
@@ -482,16 +500,18 @@ class CourseCheckout
         integration_identifier: identifier
       }
 
+      request = { "key" => attempt_key, "requested_at" => requested_at.iso8601, "params" => params }
+      request["limited_seats"] = true if limited
       snapshot = CoursePurchase.terms_snapshot_for(cohort)
       acceptance = cohort.purchase_terms_required? ? PurchaseTermsAcceptance.build(cohort: cohort, attempt_id: attempt_key) : nil
       purchase.update!(
         school_id: cohort.school_id,
-        status: "pending", stripe_session_id: nil, checkout_url: nil, checkout_expires_at: nil,
+        status: "pending", stripe_session_id: nil, checkout_url: nil, checkout_expires_at: limited ? Time.at(deadline.to_i) : nil,
         stripe_price_id: captured_price_id, price_cents: captured_price_cents,
         access_months: snapshot["access_months"], support_weeks: snapshot["support_weeks"],
         terms_snapshot: snapshot, purchase_terms_acceptance: acceptance, over_capacity: false,
         integration_identifier: identifier,
-        checkout_attempt: { "key" => attempt_key, "requested_at" => Time.current.iso8601, "params" => params }
+        checkout_attempt: request
       )
     end
     CoursePaymentAttempt.capture!(purchase, fresh: true)

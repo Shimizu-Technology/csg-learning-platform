@@ -81,13 +81,13 @@ class NewCourseBuyerTest < ActionDispatch::IntegrationTest
     fresh_identity do
       post "/api/v1/sessions", headers: @headers
       assert_response :forbidden
-      assert_equal "account_not_authorized", response.parsed_body["code"]
+      assert_equal [ "account_not_authorized", true ], response.parsed_body.values_at("code", "signup_closed")
       get "/api/v1/session", headers: @headers
       assert_response :forbidden
-      assert_equal "account_not_authorized", response.parsed_body["code"]
+      assert_equal [ "account_not_authorized", true ], response.parsed_body.values_at("code", "signup_closed")
       get PATH, headers: @headers
       assert_response :forbidden
-      assert_equal "account_not_authorized", response.parsed_body["code"]
+      assert_equal [ "account_not_authorized", true ], response.parsed_body.values_at("code", "signup_closed")
     end
     refute User.exists?(email: "fresh@example.test")
     get "/api/v1/course_offerings/#{@course.public_slug}"
@@ -136,6 +136,22 @@ class NewCourseBuyerTest < ActionDispatch::IntegrationTest
     assert_equal [ [], [ @course.id ] ], response.parsed_body.values_at("purchases", "enrolled_cohort_ids")
     get PATH, headers: auth_headers(stranger)
     refute response.parsed_body.key?("enrolled_cohort_ids")
+  end
+
+  test "accepting the guidelines reports them accepted when the buyer joins CSG during the request" do
+    buyer = User.create!(clerk_id: "joining", email: "joining@example.test")
+    @headers = auth_headers(buyer)
+    original = CsgCheckoutBuyer.method(:context!)
+    calls = 0
+    joining = lambda do |user, lock: false|
+      calls += 1
+      # A paid event creates the membership after this request resolved its school.
+      @csg.school_memberships.find_or_create_by!(user: user, role: :student, state: :active) if calls == 2
+      original.call(user, lock: lock)
+    end
+    CsgCheckoutBuyer.stub(:context!, joining) { accept }
+    assert_equal 2, calls
+    assert response.parsed_body.dig("community_policy", "accepted")
   end
 
   test "receipt is history and an old version never counts as the current one" do

@@ -47,6 +47,11 @@ class CoursePaymentAttempt < ApplicationRecord
     stripe_session_id.present? || (outcome == "failed" && (sends.zero? || request&.dig("params", "metadata", "course_attempt") == reference))
   end
 
+  # When a checkout for a course with limited seats stops accepting payment.
+  def seat_deadline
+    Time.at(request.fetch("params").fetch("expires_at")) if request&.[]("limited_seats")
+  end
+
   def current?
     reference == (course_purchase.checkout_attempt_identifier || course_purchase.stripe_payment_intent_id || "legacy-#{course_purchase_id}")
   end
@@ -70,7 +75,8 @@ class CoursePaymentAttempt < ApplicationRecord
 
     update!(outcome: state, expire_required: false)
     if current? && course_purchase.status.in?(%w[pending expired])
-      course_purchase.update!(status: state, checkout_url: nil, checkout_expires_at: nil)
+      course_purchase.update!(status: state, checkout_url: nil, checkout_expires_at: nil,
+        stripe_session_id: course_purchase.stripe_session_id || stripe_session_id)
     end
   end
 end

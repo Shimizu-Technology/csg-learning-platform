@@ -284,6 +284,8 @@ export interface ApiResponse<T> {
   status?: number;
   errorKind?: ApiErrorKind;
   errorCode?: string;
+  /** The account was refused only because its email isn't on file while sign-up is closed. */
+  signupClosed?: boolean;
   retryAfter?: number;
   resetsAt?: string;
   throttleScope?: string;
@@ -480,6 +482,7 @@ async function fetchApi<T>(
           ...(errorReasons && errorReasons.length > 0 ? { errorReasons } : {}),
           ...(maintenance ? { endsAt } : {}),
           ...(errorCode === 'school_selection_required' && Array.isArray(errorBody.schools) ? { schools: errorBody.schools } : {}),
+          ...(errorBody.signup_closed === true ? { signupClosed: true } : {}),
           latestSubmissionId: typeof errorBody.latest_submission_id === 'number' ? errorBody.latest_submission_id : undefined,
           errorSkipped: Array.isArray(errorBody.skipped) ? errorBody.skipped : undefined,
           errorRefusals: Array.isArray(errorBody.refusals)

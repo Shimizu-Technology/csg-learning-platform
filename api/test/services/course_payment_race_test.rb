@@ -12,7 +12,29 @@ class CoursePaymentRaceTest < ActiveSupport::TestCase
 
   test "two requests for the same checkout and an early webhook share one payment" do
     with_course do |course, buyer, _sessions, sent, resume, workers|
+      course.update!(seat_limit: 1)
       race_checkout(course, buyer, sent, resume, workers)
+    end
+  end
+
+  test "only one buyer reaches Stripe for the last seat" do
+    with_course(second_buyer: true) do |course, buyer, _sessions, sent, resume, workers, other|
+      course.update!(seat_limit: 1)
+      2.times { resume << true }
+      [ buyer, other ].each do |student|
+        workers << Thread.new do
+          ActiveRecord::Base.with_connection do
+            offer = Cohort.find(course.id)
+            offer.define_singleton_method(:purchase_ready?) { |**| true }
+            CourseCheckout.start!(user: student, cohort: offer, confirmed_adult: true, purchase_terms_version: offer.purchase_terms_version)
+          rescue CourseCheckout::CohortFull
+            :full
+          end
+        end
+      end
+      assert_equal [ :full, "https://example.test" ].sort_by(&:to_s), Timeout.timeout(10) { workers.map(&:value) }.sort_by(&:to_s)
+      assert_equal 1, sent.size
+      assert_equal 35.minutes, sent.pop.first[:expires_at] - Time.iso8601(course.course_purchases.find_by!(status: "pending").checkout_attempt["requested_at"]).to_i
     end
   end
 
@@ -127,12 +149,16 @@ class CoursePaymentRaceTest < ActiveSupport::TestCase
       client_reference_id: params[:client_reference_id], metadata: params[:metadata], livemode: false)
   end
 
-  def with_course
+  def with_course(second_buyer: false)
     frontend = ENV["FRONTEND_URL"]
     ENV["FRONTEND_URL"] = "https://example.test"
     school = School.csg || (created_school = School.create!(id: School::CSG_ID, name: School::CSG_NAME, slug: School::CSG_SLUG, time_zone: School::CSG_TIME_ZONE))
     buyer = User.create!(clerk_id: "checkout_worker", email: "checkout-worker@example.test")
     membership = school.school_memberships.find_or_create_by!(user: buyer, role: :student, state: :active)
+    if second_buyer
+      other = User.create!(clerk_id: "second_worker", email: "second-worker@example.test")
+      other_membership = school.school_memberships.find_or_create_by!(user: other, role: :student, state: :active)
+    end
     curriculum = Curriculum.create!(name: "Concurrent checkout", school_id: school.id)
     course = Cohort.create!(name: "Checkout", curriculum: curriculum, school_id: school.id, start_date: Date.current,
       course_delivery: "self_paced", public_checkout_enabled: true, purchase_terms_text: "Example terms",
@@ -157,7 +183,7 @@ class CoursePaymentRaceTest < ActiveSupport::TestCase
     workers = []
     CourseCheckout.stub(:enabled?, true) do
       CourseCheckout.stub(:client, client) do
-        yield course, buyer, sessions, sent, resume, workers
+        yield course, buyer, sessions, sent, resume, workers, other
       end
     end
   ensure
@@ -172,6 +198,8 @@ class CoursePaymentRaceTest < ActiveSupport::TestCase
       course.reload.destroy!
     end
     curriculum&.destroy!
+    other_membership&.delete
+    delete_test_users(other) if other
     membership&.delete
     delete_test_users(buyer) if buyer
     SchoolAuditEvent.where(school_id: created_school.id).delete_all if created_school

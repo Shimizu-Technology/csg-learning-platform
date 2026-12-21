@@ -66,7 +66,7 @@ class CoursePurchaseFulfillment
         if attempt.outcome.in?(%w[pending expired])
           CourseCheckout.close_other_sessions!(purchase) if attempt.outcome == "expired"
           attempt.update!(outcome: "processing", expire_required: false)
-          purchase.update!(status: "pending", checkout_url: nil) if attempt.current? && purchase.status.in?(%w[pending expired])
+          purchase.update!(status: "pending", checkout_url: nil, checkout_expires_at: purchase.seat_deadline || purchase.checkout_expires_at) if attempt.current? && purchase.status.in?(%w[pending expired])
         end
         next
       end
