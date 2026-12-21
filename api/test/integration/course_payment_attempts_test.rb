@@ -1281,6 +1281,82 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     deliver(payment(late))
     assert_equal [ "duplicate-#{late.reference}" ], CoursePaymentEvent.unresolved.pluck(:event_key)
     assert @buyer.enrollments.sole.reload.active?
+    refute CoursePaymentEvent.where("event_key LIKE ?", "transfer-#{late.reference}%").exists?, "The extra payment never takes over"
+  end
+
+  test "a payment update never copies a stale purchase status over a payment already counted" do
+    attempt = checkout("cs_stale_status")
+    deliver(payment(attempt))
+    attempt.course_purchase.update_columns(status: "refunded")
+    reverse(attempt)
+    assert_equal "refunded", attempt.reload.outcome
+    assert @buyer.enrollments.sole.reload.dropped?
+  end
+
+  test "before periods were recorded, an extra payment's dispute win still gets a refund prompt" do
+    first, second = two_attempts
+    deliver(payment(second))
+    deliver(payment(first))
+    CoursePurchase.find_each { |item| item.update_columns(terms_snapshot: item.terms_snapshot.except("access_periods")) }
+    reverse(first, "disputed")
+    reverse(first, "won")
+    assert @buyer.enrollments.sole.reload.active?
+    assert_equal [ "duplicate-#{first.reference}" ], CoursePaymentEvent.unresolved.pluck(:event_key)
+    assert_match(/Course access did not change/, first.course_purchase.payment_events.where("event_key LIKE 'dispute-won-%'").sole.message)
+  end
+
+  test "a disputed then refunded payment that never gave access leaves access staff granted" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    attempt = checkout("cs_paused_dispute")
+    @csg_buyer_membership.update_column(:state, :paused)
+    deliver(payment(attempt))
+    @csg_buyer_membership.update_column(:state, :active)
+    enrollment = @course.enrollments.create!(user: @buyer, school_id: @csg.id, curriculum_id: @course.curriculum_id, status: :active)
+    reverse(attempt, "disputed")
+    reverse(attempt)
+    assert enrollment.reload.active?
+    assert_nil attempt.reload.access_period
+  end
+
+  test "a refund prompt closes when its payment is the only one left for an ended period" do
+    first, second = two_attempts
+    deliver(payment(second))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_renewal_waiting")
+    deliver(payment(first))
+    assert first.course_purchase.payment_events.unresolved.exists?(event_key: "duplicate-#{first.reference}")
+    deliver(payment(renewal))
+    reverse(second)
+    refute CoursePaymentEvent.unresolved.exists?
+    assert_equal "paid", first.course_purchase.reload.status
+    assert renewal.course_purchase.reload.live_access?
+  end
+
+  test "recording earlier periods keeps a purchase a previous release settled as paid" do
+    attempt = checkout("cs_previous_release")
+    deliver(payment(attempt).merge(payment_status: "unpaid"))
+    assert_equal "processing", attempt.reload.outcome
+    purchase = attempt.course_purchase.reload
+    purchase.update_columns(status: "paid", stripe_payment_intent_id: payment(attempt)[:payment_intent])
+    CoursePurchaseFulfillment.send(:record_earlier_periods!, purchase)
+    CoursePurchaseFulfillment.send(:sync_family!, purchase)
+    assert_equal [ "paid", "paid" ], [ purchase.reload.status, attempt.reload.outcome ]
+  end
+
+  test "an open refund prompt names the payment that now covers the period" do
+    first, second = two_attempts
+    deliver(payment(second).merge(payment_intent: nil, payment_status: "unpaid"), "checkout.session.expired")
+    reverse(checkout("cs_third_open"))
+    newer = checkout("cs_covering_first")
+    deliver(payment(newer))
+    deliver(payment(first))
+    deliver(payment(second))
+    assert_match(/Payment #{payment(newer)[:payment_intent]} covers/, second.course_purchase.payment_events.find_by!(event_key: "duplicate-#{second.reference}").message)
+    reverse(newer)
+    prompt = CoursePaymentEvent.unresolved.where("event_key LIKE 'duplicate-%'").sole
+    assert_equal "duplicate-#{second.reference}", prompt.event_key
+    assert_match(/Payment #{payment(first)[:payment_intent]} covers this course period/, prompt.message)
+    assert @buyer.enrollments.sole.reload.active?
   end
 
   test "a dispute win never brings back a learner staff removed" do
