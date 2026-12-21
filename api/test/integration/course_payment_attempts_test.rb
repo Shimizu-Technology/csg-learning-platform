@@ -85,6 +85,36 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert CoursePaymentEvent.where("event_key LIKE 'dispute-won-%'").exists?
   end
 
+  test "a win on a payment disputed before it counted grants past the seat limit when no admin can be told" do
+    attempt = checkout("cs_dispute_first_full")
+    @course.update!(seat_limit: 1)
+    other = create_user("full_seat", :student)
+    @csg.school_memberships.find_or_create_by!(user: other, role: :student, state: :active)
+    @course.enrollments.create!(user: other, school_id: @csg.id, curriculum_id: @course.curriculum_id, status: :active)
+    NotificationDeliveryService.stub(:admin_alert, []) do
+      reverse(attempt, "disputed")
+      reverse(attempt, "won")
+    end
+    purchase = attempt.course_purchase.reload
+    assert_equal [ "paid", "paid" ], [ attempt.reload.outcome, purchase.status ]
+    assert purchase.over_capacity?
+    assert_includes CoursePaymentEvent.where("event_key LIKE 'granted-%'").sole.message, "Over capacity"
+  end
+
+  test "a win on a payment disputed before it counted waits for staff when no admin can be told" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    attempt = checkout("cs_dispute_first_paused")
+    NotificationDeliveryService.stub(:admin_alert, []) do
+      reverse(attempt, "disputed")
+      @csg_buyer_membership.update_column(:state, :paused)
+      reverse(attempt, "won")
+    end
+    purchase = attempt.course_purchase.reload
+    assert_equal "paid", attempt.reload.outcome
+    assert purchase.fulfillment_needs_attention?
+    assert purchase.payment_events.unresolved.where("event_key LIKE 'unmatched-held-%'").exists?
+  end
+
   test "a replacement payment that restores access past the seat limit alerts staff" do
     @course.update!(seat_limit: 1)
     late, original = two_attempts

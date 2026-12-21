@@ -42,7 +42,11 @@ class CoursePaymentEvent < ApplicationRecord
     ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY] = previous
   end
 
-  def self.report!(purchase, key, message, required: !ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY], **attributes)
+  def self.optional_delivery?
+    ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY] == true
+  end
+
+  def self.report!(purchase, key, message, required: !optional_delivery?, **attributes)
     transaction do
       event = create_or_find_by!(event_key: key) do |record|
         record.assign_attributes(attributes)
