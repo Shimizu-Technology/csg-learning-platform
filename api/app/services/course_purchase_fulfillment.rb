@@ -164,7 +164,7 @@ class CoursePurchaseFulfillment
   def self.dispute_won!(purchase, changed, current_term)
     intent = changed.stripe_payment_intent_id
     # A purchase waiting for staff stays waiting, paid again, so it can still be fulfilled.
-    if flagged?(purchase) && changed.outcome == "paid" && purchase.stripe_payment_intent_id == intent && purchase.status == "disputed"
+    if flagged?(purchase) && changed.outcome == "paid" && purchase.stripe_payment_intent_id == intent && purchase.status.in?(%w[disputed refunded])
       purchase.update!(status: "paid", checkout_url: nil)
     end
     ended = changed.access_period && changed.access_period != current_term
@@ -195,10 +195,13 @@ class CoursePurchaseFulfillment
   # period of its own, in purchase order, so later decisions use one set of rules.
   def self.record_earlier_periods!(purchase)
     family = purchase.related_purchases.order(:id).to_a.map { |item| item.id == purchase.id ? purchase : item }
-    return if family.any? { |item| item.access_periods.any? }
+    legacy = family.none? { |item| item.access_periods.any? }
 
     family.each do |item|
       next unless item.status.in?(%w[paid refunded disputed]) && item.stripe_payment_intent_id && !flagged?(item)
+      # Once periods are recorded, only a purchase a previous release settled during a rollback
+      # (paid, with no period of its own) still needs one.
+      next unless legacy || (item.status == "paid" && item.access_periods.empty?)
 
       # Purchases from before this release may have no payment rows yet, or rows a previous release
       # never settled.
@@ -222,7 +225,7 @@ class CoursePurchaseFulfillment
 
     # An extra payment flagged before periods were recorded duplicated the newest period.
     term = family.flat_map { |item| item.access_periods.values }.max
-    return unless term
+    return unless legacy && term
 
     family.each do |item|
       extras = item.payment_attempts.select do |attempt|

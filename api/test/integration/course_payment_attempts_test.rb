@@ -1359,6 +1359,41 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert @buyer.enrollments.reload.sole.active?
   end
 
+  test "a dispute win keeps a payment waiting for staff paid after another payment was refunded" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    first, second = two_attempts
+    @csg_buyer_membership.update_column(:state, :paused)
+    deliver(payment(second))
+    deliver(payment(first))
+    purchase = second.course_purchase.reload
+    assert purchase.fulfillment_needs_attention?
+    assert_equal payment(second)[:payment_intent], purchase.stripe_payment_intent_id
+    reverse(second, "disputed")
+    reverse(first)
+    assert_equal "refunded", purchase.reload.status
+    reverse(second, "won")
+    assert purchase.reload.fulfillment_needs_attention?
+    assert_empty @buyer.enrollments.reload
+    @csg_buyer_membership.update_column(:state, :active)
+    deliver(payment(second))
+    assert @buyer.enrollments.reload.sole.active?
+  end
+
+  test "a renewal a previous release settled loses access when it is refunded" do
+    first = checkout("cs_recorded_term")
+    deliver(payment(first))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_rollback_renewal")
+    deliver(payment(renewal))
+    purchase = renewal.course_purchase.reload
+    refute_equal first.course_purchase_id, purchase.id
+    purchase.update_columns(terms_snapshot: purchase.terms_snapshot.except("access_periods"))
+    assert first.course_purchase.reload.access_periods.any?
+    reverse(renewal)
+    assert @buyer.enrollments.sole.reload.dropped?
+    assert_equal "refunded", purchase.reload.status
+  end
+
   test "recording earlier periods finds an open checkout a previous release settled before its payment was saved" do
     first, second = two_attempts
     purchase = second.course_purchase.reload
