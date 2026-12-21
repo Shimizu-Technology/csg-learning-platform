@@ -122,6 +122,15 @@ function BlockLessonEditor({
   /** Blocks marked as the course's reviewed work. Kept out of the draft: saves on its own. */
   const [courseReviewWorkIds, setCourseReviewWorkIds] = useState<ReadonlySet<number>>(new Set())
   const [currentReviewWorkBlock, setCurrentReviewWorkBlock] = useState<LessonBlockEditorResponse['context']['course_review_work_block']>(null)
+  // One mark request at a time, so a late answer can't undo a newer move; a
+  // lesson save only refreshes the mark when no mark changed meanwhile.
+  const reviewMarkPending = useRef(0)
+  const reviewMarkVersion = useRef(0)
+  const [reviewMarkBusy, setReviewMarkBusy] = useState(false)
+  const reviewMarkPendingChange = useCallback((pending: boolean) => {
+    reviewMarkPending.current = Math.max(0, reviewMarkPending.current + (pending ? 1 : -1))
+    setReviewMarkBusy(reviewMarkPending.current > 0)
+  }, [])
   const [loadError, setLoadError] = useState<string | null>(null)
   const [draft, setDraftState] = useState<LessonDraft | null>(null)
   const [solutionRevision, setSolutionRevision] = useState(0)
@@ -230,6 +239,7 @@ function BlockLessonEditor({
   }, [])
 
   const markCourseReviewWork = useCallback((result: { id: number; marked: boolean; clearedIds: number[] }) => {
+    reviewMarkVersion.current += 1
     setCourseReviewWorkIds((current) => {
       const next = new Set([...current].filter((blockId) => blockId !== result.id && !result.clearedIds.includes(blockId)))
       if (result.marked) next.add(result.id)
@@ -384,6 +394,7 @@ function BlockLessonEditor({
     if (confirmReopenCount !== undefined) payload.confirm_reopen_completed_count = confirmReopenCount
     setStatus('saving')
     setSaveError(null)
+    const reviewMarkAtSave = reviewMarkVersion.current
     const response = await api.saveLessonBlockEditor(lessonId, payload)
     if (!response.data) {
       const message = response.error || 'The lesson didn\'t save.'
@@ -414,6 +425,11 @@ function BlockLessonEditor({
     }
     const saved = response.data
     const savedLesson = saved.lesson
+    if (reviewMarkPending.current === 0 && reviewMarkVersion.current === reviewMarkAtSave) {
+      // Deleting the marked block removes its mark on the server.
+      setCourseReviewWorkIds(new Set(savedLesson.content_blocks.filter((block) => block.course_review_work).map((block) => block.id)))
+      setCurrentReviewWorkBlock(saved.context.course_review_work_block ?? null)
+    }
     const savedBlocks = new Map(savedLesson.content_blocks.map((block) => [block.id, block]))
     // Blocks whose upload is still running were sent without the new video: record what the server holds.
     const sentWithIds = applySavedIds(sent, sent, savedLesson)
@@ -1032,7 +1048,8 @@ function BlockLessonEditor({
                     courseReviewWork={block.id !== null && courseReviewWorkIds.has(block.id)}
                     currentCourseReviewWorkBlock={currentReviewWorkBlock}
                     onCourseReviewWorkMarked={markCourseReviewWork}
-                    courseReviewWorkDisabled={writesPaused}
+                    onCourseReviewWorkPending={reviewMarkPendingChange}
+                    courseReviewWorkDisabled={writesPaused || reviewMarkBusy}
                     onSetNoAiHelp={isPlatformOwner ? () => {
                       updateBlock(block.key, { study_helper_setting: 'no_ai_help' })
                       void save()

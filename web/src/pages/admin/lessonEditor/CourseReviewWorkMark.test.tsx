@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CourseReviewWorkMark } from './CourseReviewWorkMark'
 
@@ -20,7 +21,7 @@ async function renderMark(props: Parameters<typeof CourseReviewWorkMark>[0]) {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  await act(async () => root.render(<CourseReviewWorkMark {...props} />))
+  await act(async () => root.render(<MemoryRouter><CourseReviewWorkMark {...props} /></MemoryRouter>))
 }
 
 describe('CourseReviewWorkMark', () => {
@@ -71,7 +72,7 @@ describe('CourseReviewWorkMark', () => {
 
     const moveButton = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Move mark here')!
     await act(async () => moveButton.click())
-    expect(apiMock.setCourseReviewWork).toHaveBeenLastCalledWith(10, true, { move: true })
+    expect(apiMock.setCourseReviewWork).toHaveBeenLastCalledWith(10, true, { move: true, replaceBlockId: 5 })
     expect(onMarked).toHaveBeenCalledWith({ id: 10, marked: true, clearedIds: [5] })
     expect(host.querySelector('[role="alert"]')).toBeNull()
   })

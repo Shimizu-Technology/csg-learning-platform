@@ -353,6 +353,8 @@ class LearnerProgress
       next: ref.call(target),
       next_module: target.present? && @course_index.fetch(target.id) > index && target.module_id != lesson.module_id,
       next_redo: target.present? && lesson_progress(target).status == Status::REDO,
+      # Course-wide, by what the course reviews: the completion screen can open from any lesson.
+      **(@cohort[:review_offer] ? { awaiting_review: student_waiting.any? } : {}),
       course_complete: !@cohort.alumni? && counts[:total_lessons].positive? && counts[:completed_lessons] == counts[:total_lessons],
       counts: counts,
       # Completion controls use the same evidence as the status, including

@@ -82,11 +82,25 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_equal "https://checkout.stripe.test/still-open", response.parsed_body.fetch("url")
       assert_equal [ :session_retrieve ], calls
     end
+    verified = course.settings.to_h["offering_price_verified"]
+    assert verified, "The course starts with a verified price"
+    course.update!(review_response_time: "within 3 Guam business days", public_price_cents: course.public_price_cents + 100)
     with_stripe_spy(retrieve_status: "expired") do |calls|
       post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
       assert_response :unprocessable_entity
       assert_not_includes calls, :session_create
     end
+    assert_equal "pending", CoursePurchase.find_by!(user: @buyer, cohort: course).status, "An unverified price refuses as before"
+    course.update!(review_response_time: nil, public_price_cents: course.public_price_cents - 100)
+    course.update!(settings: course.settings.to_h.merge("offering_price_verified" => verified))
+    assert course.reload.offering_price_verification
+
+    with_stripe_spy(retrieve_status: "expired") do |calls|
+      post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
+      assert_response :unprocessable_entity
+      assert_not_includes calls, :session_create
+    end
+    assert_equal "expired", CoursePurchase.find_by!(user: @buyer, cohort: course).status
   end
 
   test "a purchase keeps the standard review it was sold with" do
@@ -1069,6 +1083,22 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
     patch path, params: { test_student_email: nil, sales_revision: 0, public_checkout_enabled: true }, headers: auth_headers(second, school_slug: "csg"), as: :json
     assert_response :unprocessable_entity
     assert_equal @buyer.id, @csg_self_paced.reload.checkout_test_student_id
+
+    @csg_self_paced.update_columns(public_checkout_enabled: true)
+    patch path, params: { public_checkout_enabled: false, sales_revision: 0 }, headers: auth_headers(second, school_slug: "csg"), as: :json
+    assert_response :ok, "Closing from an old page still closes"
+    assert_not @csg_self_paced.reload.public_checkout_enabled?
+  end
+
+  test "a student who already has the course can't be its test student" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    course = @csg_self_paced
+    course.course_purchases.create!(user: @buyer, status: "paid", stripe_price_id: course.stripe_price_id,
+      price_cents: course.public_price_cents, stripe_payment_intent_id: "pi_earlier")
+    patch "/api/v1/cohorts/#{course.id}", params: { test_student_email: @buyer.email, sales_revision: 0 }, headers: auth_headers(@admin, school_slug: "csg"), as: :json
+    assert_response :unprocessable_entity
+    assert_includes response.parsed_body.fetch("errors").join, "already has this course"
+    assert_nil course.reload.checkout_test_student_id
   end
 
   test "an older paid attempt keeps sales restricted until the test payment is fully refunded" do
@@ -1299,6 +1329,37 @@ class CoursePurchaseTermsTest < ActionDispatch::IntegrationTest
       assert_response :ok
       assert_not @csg_self_paced.reload.public_checkout_enabled?, status
     end
+  end
+
+  test "moving a course's start date ahead closes sales it had open" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    @csg_self_paced.update_columns(status: Cohort.statuses.fetch("upcoming"), start_date: Date.current - 1, public_checkout_enabled: true)
+    assert @csg_self_paced.reload.checkout_open_to?(@buyer)
+    patch "/api/v1/cohorts/#{@csg_self_paced.id}", params: { start_date: (Date.current + 30).iso8601 }, headers: auth_headers(@admin, school_slug: "csg"), as: :json
+    assert_response :ok
+    assert_not @csg_self_paced.reload.public_checkout_enabled?
+  end
+
+  test "a checkout Stripe has expired is released when sales close while it restarts" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @env["ACTIVE_SCHOOL_SLUGS"]
+    headers = auth_headers(@buyer, school_slug: ("csg" if SchoolContext.enabled?))
+    course = @csg_self_paced
+    params = { cohort_id: course.id, purchase_terms_version: course.purchase_terms_version, confirmed_adult: true }
+    with_stripe_spy do
+      post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
+      assert_response :ok
+    end
+    purchase = CoursePurchase.find_by!(user: @buyer, cohort: course)
+    assert_equal "pending", purchase.status
+
+    close = -> { Cohort.where(id: course.id).update_all(public_checkout_enabled: false) }
+    with_stripe_spy(retrieve_status: "expired", on_price: close) do |calls|
+      post "/api/v1/course_checkouts", params: params, headers: headers, as: :json
+      assert_response :unprocessable_entity
+      assert_includes calls, :price_retrieve
+      assert_not_includes calls, :session_create
+    end
+    assert_equal "expired", purchase.reload.status
   end
 
   test "a checkout for an archived or finished course reports that sales are closed" do

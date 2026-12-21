@@ -36,8 +36,8 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function render(email?: SetupChecklist['email'], isAdmin = true) {
-  const cohort = { id: 17, course_delivery: 'self_paced' } as CohortDetail
+async function render(email?: SetupChecklist['email'], isAdmin = true, extra: Partial<CohortDetail> = {}) {
+  const cohort = { id: 17, course_delivery: 'self_paced', ...extra } as CohortDetail
   vi.spyOn(api, 'getCohortSetupChecklist').mockResolvedValue({ data: { ...base, email }, error: null })
   await act(async () => root.render(
     <MemoryRouter>
@@ -111,4 +111,17 @@ it('points an admin to sending settings when sender or reply-to setup is incompl
   expect(row('School email sender')?.textContent).toContain('The platform owner must confirm a reply-to address.')
   expect(row('School email sender')?.querySelector('a')?.textContent).toBe('View sending settings')
   expect(row('Email schedule review')?.querySelector('a')).toBeNull()
+})
+
+it('asks for the course review work when a reviewed course has none marked', async () => {
+  await render(undefined, true, { review_offer: 'project', course_review_work_marked: false } as Partial<CohortDetail>)
+  expect(row('Course review work marked')?.textContent).toContain('mark the one exercise or code challenge')
+  expect(row('Course review work marked')?.querySelector('a')?.getAttribute('href')).toBe('/admin/cohorts/17?tab=learning')
+})
+
+it('leaves the review work row out once work is marked, or when the course has no review', async () => {
+  await render(undefined, true, { review_offer: 'check_card', course_review_work_marked: true } as Partial<CohortDetail>)
+  expect(row('Course review work marked')).toBeUndefined()
+  await render(undefined, true, { review_offer: 'none', course_review_work_marked: false } as Partial<CohortDetail>)
+  expect(row('Course review work marked')).toBeUndefined()
 })

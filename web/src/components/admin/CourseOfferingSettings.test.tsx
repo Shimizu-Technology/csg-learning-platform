@@ -399,6 +399,16 @@ it('uses a separate confirmation to test, open or close sales', async () => {
   expect(container.textContent).toContain('Wait for payment.')
   expect(container.textContent).not.toContain('Open sales')
   expect(container.textContent).toContain('Refresh sales')
+
+  // Closed with a test purchase in progress: the same student can resume, and Close sales stays available.
+  await show({ ...testing, blocked_reason: 'Wait for payment.' }, false)
+  const buttons = () => [...container.querySelectorAll('button')].map(button => button.textContent)
+  expect(buttons()).toContain('Resume test')
+  expect(buttons()).toContain('Close sales')
+  expect(buttons()).not.toContain('Remove test student')
+  await click('Resume test')
+  await click('Confirm: Resume test')
+  expect(api.updateCohort).toHaveBeenLastCalledWith(13, expect.objectContaining({ test_student_email: 'student@example.test' }))
 })
 
 it('shows a non-blocking note in checkout readiness when no work is marked for review yet', async () => {

@@ -34,7 +34,9 @@ class CourseSales
 
   # Called after the cohort has been locked and reloaded.
   def assign!(params, students:)
-    if params.key?(:sales_revision) && params[:sales_revision] != revision
+    # Closing never needs a current page: it only stops new checkouts.
+    closing = params.key?(:public_checkout_enabled) && !@cohort.public_checkout_enabled? && !params.key?(:test_student_email)
+    if params.key?(:sales_revision) && params[:sales_revision] != revision && !closing
       raise ArgumentError, "Sales changed. Reload settings before trying again."
     end
     return unless params.key?(:test_student_email)
@@ -45,6 +47,10 @@ class CourseSales
     email = params[:test_student_email]
     student = find_student!(students, email) unless email.nil?
     return if @cohort.checkout_test_student_id == student&.id
+    if student && (student.enrollments.with_read_access.exists?(cohort: @cohort) ||
+        !@cohort.course_purchases.where(user_id: student.id).all?(&:resolved_for_test_release?))
+      raise ArgumentError, "This student already has this course or a purchase in progress. Choose another student."
+    end
 
     reason = unresolved_reason
     raise ArgumentError, reason if reason
@@ -56,7 +62,7 @@ class CourseSales
   # archived or finished, opens again from Course sales, after its terms and
   # readiness are checked.
   def close_when_no_longer_for_sale!
-    stopped = @cohort.will_save_change_to_status? && !@cohort.active?
+    stopped = (@cohort.will_save_change_to_status? || @cohort.will_save_change_to_start_date?) && !@cohort.active?
     return unless stopped || @cohort.will_save_change_to_course_delivery? || @cohort.will_save_change_to_cohort_type?
 
     @cohort.public_checkout_enabled = false if @cohort.public_checkout_enabled_in_database && @cohort.purchase_terms_required?

@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { CheckCircle, Circle } from 'lucide-react'
 import { api } from '../../lib/api'
 import { listLinkState } from '../../lib/navigationContext'
-import { offeringPath } from '../../lib/routes'
+import { cohortPath, offeringPath } from '../../lib/routes'
 import type { CohortInstructorAssignment, CourseOfferingTerms } from '../../types/api'
 import type { components } from '../../types/api.generated'
 import { CourseSales } from './CourseSales'
@@ -342,7 +342,7 @@ export function CourseOfferingSettings({ cohort, courseDelivery = 'self_paced', 
           <p className="font-semibold">Needed for lessons (does not block checkout): Mark the reviewed work</p>
           <p className="mt-1">
             This course promises a review, but no exercise or code challenge is marked yet. Until one is marked, students won’t see a review promise in lessons.{' '}
-            <Link className="app-link font-semibold" to={`/admin/cohorts/${cohort.id}?tab=learning`}>Open course curriculum</Link>
+            <Link className="app-link font-semibold" to={cohortPath(cohort.id, 'learning')}>Open course curriculum</Link>
           </p>
         </div>
       )}

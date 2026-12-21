@@ -137,14 +137,22 @@ export function CourseCatalog() {
   }, [isTermsStep, slug, selectedId])
 
   useEffect(() => {
+    let active = true
     const handlePageShow = (event: PageTransitionEvent) => {
-      if (event.persisted && isSignedIn && user && !user.is_staff) {
-        setPurchaseReloadKey((key) => key + 1)
-      }
+      if (!event.persisted) return
+      if (isSignedIn && user && !user.is_staff) setPurchaseReloadKey((key) => key + 1)
+      // Sales may have opened or closed meanwhile: refresh what's on sale too, without a loading screen.
+      const request = slug
+        ? api.getCourseOffering(slug).then(result => result.data ? [result.data.offering] : null)
+        : api.getCourseOfferings().then(result => result.data ? result.data.offerings : null)
+      request.then((fresh) => { if (active && fresh) setOfferings(fresh) }).catch(() => {})
     }
     window.addEventListener('pageshow', handlePageShow)
-    return () => window.removeEventListener('pageshow', handlePageShow)
-  }, [isSignedIn, user])
+    return () => {
+      active = false
+      window.removeEventListener('pageshow', handlePageShow)
+    }
+  }, [isSignedIn, user, slug])
 
   const requireCommunityStandardsForCheckout = (cohortId: number, version: string, resumeAfterAccept = true) => {
     setPendingCommunityCheckout({ cohortId, version, resumeAfterAccept, resumedFrom: resumePage })
