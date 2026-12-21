@@ -24301,6 +24301,10 @@
             },
             "description": "Included with code school_selection_required: the signed-in account's own active memberships in enabled schools."
           },
+          "signup_closed": {
+            "type": "boolean",
+            "description": "Included as true with code account_not_authorized when the email isn't on file and course sign-up is closed."
+          },
           "message": {
             "type": "string",
             "description": "Human-readable maintenance notice when error is maintenance."
