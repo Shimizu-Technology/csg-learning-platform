@@ -38,8 +38,9 @@ class CoursePaymentMatch
       attempt = target ? @purchase.payment_attempts.find(target.id) : legacy_attempt
       return unmatched unless attempt && valid?(attempt)
 
+      # A previous release may have settled only the purchase. Never overwrite a payment already counted.
       if attempt.current? && @purchase.status.in?(%w[paid refunded disputed]) &&
-          @purchase.stripe_payment_intent_id == @intent_id && !attempt.reversed?
+          @purchase.stripe_payment_intent_id == @intent_id && attempt.outcome.in?(%w[pending processing expired])
         attempt.update!(outcome: @purchase.status)
       end
       bind!(attempt)
