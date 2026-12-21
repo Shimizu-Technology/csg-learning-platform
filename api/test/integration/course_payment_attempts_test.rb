@@ -98,7 +98,10 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     purchase = attempt.course_purchase.reload
     assert_equal [ "paid", "paid" ], [ attempt.reload.outcome, purchase.status ]
     assert purchase.over_capacity?
-    assert_includes CoursePaymentEvent.where("event_key LIKE 'granted-%'").sole.message, "Over capacity"
+    assert @buyer.enrollments.with_read_access.exists?
+    granted = CoursePaymentEvent.where("event_key LIKE 'granted-%'").sole
+    assert_includes granted.message, "Over capacity"
+    assert granted.resolved_at
   end
 
   test "a win on a payment disputed before it counted waits for staff when no admin can be told" do
@@ -112,7 +115,29 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     purchase = attempt.course_purchase.reload
     assert_equal "paid", attempt.reload.outcome
     assert purchase.fulfillment_needs_attention?
+    assert_empty @buyer.enrollments
     assert purchase.payment_events.unresolved.where("event_key LIKE 'unmatched-held-%'").exists?
+    # The checkout's own paid event arrives later, still held for staff.
+    deliver(payment(attempt))
+    assert purchase.reload.fulfillment_needs_attention?
+    assert_equal 1, purchase.payment_events.where("event_key LIKE 'unmatched-held-%'").count
+  end
+
+  test "a second payment on a purchase held after an unheard dispute win asks staff about both" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    late, original = two_attempts
+    NotificationDeliveryService.stub(:admin_alert, []) do
+      reverse(original, "disputed")
+      @csg_buyer_membership.update_column(:state, :paused)
+      reverse(original, "won")
+    end
+    deliver(payment(late))
+    purchase = original.course_purchase.reload
+    assert_equal [ "paid", "paid" ], [ original.reload.outcome, late.reload.outcome ]
+    assert purchase.fulfillment_needs_attention?
+    assert_empty @buyer.enrollments
+    ids = [ original, late ].sort_by(&:id).map(&:stripe_payment_intent_id)
+    assert purchase.payment_events.unresolved.exists?(event_key: "unmatched-#{ids.join('-')}")
   end
 
   test "a replacement payment that restores access past the seat limit alerts staff" do

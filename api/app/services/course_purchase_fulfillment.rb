@@ -509,7 +509,8 @@ class CoursePurchaseFulfillment
     )
     Rails.logger.warn("[CoursePurchaseFulfillment] needs_attention purchase_id=#{purchase.id} reason=#{reason}")
     ids = purchase.payment_attempts.where(outcome: "paid").order(:id).pluck(:stripe_payment_intent_id)
-    if purchase.notifications.exists?
+    # A hold saved during a dispute with no admin to tell has its review but no notification.
+    if purchase.notifications.exists? || purchase.payment_events.exists?([ "event_key LIKE ?", "unmatched-held-%" ])
       return if ids.one? && purchase.payment_events.unmatched.exists?(stripe_payment_intent_id: intent_id)
 
       summary = ids.many? ? "Neither payment gives access (#{ids.join(', ')})." : "Payment #{intent_id} succeeded."
