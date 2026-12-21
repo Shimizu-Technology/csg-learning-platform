@@ -790,6 +790,9 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     attempt = checkout("cs_old")
     deliver(payment(attempt))
     attempt.delete
+    # Payments from before attempts were recorded have no access periods either.
+    purchase = attempt.course_purchase
+    purchase.update_columns(terms_snapshot: purchase.terms_snapshot.except("access_periods"))
     @buyer.enrollments.sole.update!(status: :dropped)
     with_stripe_spy { assert_raises(CourseCheckout::Unavailable) { start } }
     assert CoursePaymentEvent.unmatched.exists?
@@ -981,7 +984,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     reverse(attempt, "won")
     assert enrollment.reload.dropped?
     assert_equal "paid", attempt.course_purchase.reload.status
-    assert_match(/removed outside a refund or dispute, so it stays off/, attempt.course_purchase.payment_events.last.message)
+    assert_match(/changed after the refund or dispute, so it stays off/, attempt.course_purchase.payment_events.last.message)
   end
 
   test "a payment that took over the current period still stops another charge after staff remove access" do
