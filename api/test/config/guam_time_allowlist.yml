@@ -371,6 +371,10 @@ api/test/services/cohort_emails/window_calculator_test.rb:
   count: 1
   signature: c80221915c00d9016b7b76839221d7685a624417a919289dacd0a749de6fb00e
   reason: Uses Guam as a control zone that stays on UTC+10 across DST.
+api/test/services/course_payment_race_test.rb:
+  count: 1
+  signature: f2b91b31eda81a571fe8b6560692a5ec4ef9bf051074aacf5aa4101a79392f5b
+  reason: CSG school fixture for the payment race tests, which run outside the shared test transaction.
 api/test/services/csg_school_bootstrap_test.rb:
   count: 2
   signature: 93bfb5fcd23e037ecdcdb95eab305fe712dfd1fed44063a66fb2c6b13264bc73

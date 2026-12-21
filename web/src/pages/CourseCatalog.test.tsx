@@ -579,3 +579,12 @@ it.each([
   expect(container.textContent).toContain('Second course')
   expect(window.location.hash).toBe('')
 })
+
+it.each(['processing', 'needs_help'])('links to payment help for a %s checkout even after sales close', async (payment_state) => {
+  state.auth.isSignedIn = true; state.auth.user = { id: 1 }
+  state.getPendingCoursePurchases.mockResolvedValue({ data: { purchases: [{ id: 20, cohort_id: 13, payment_state, checkout_closed: true }] } })
+  await render('/courses?offering_id=13')
+  expect(container.textContent).toContain('Check status and get help')
+  expect(container.textContent).not.toContain('Continue to secure checkout')
+  expect(container.querySelector('a[href*="purchase_id=20"]')).toBeTruthy()
+})

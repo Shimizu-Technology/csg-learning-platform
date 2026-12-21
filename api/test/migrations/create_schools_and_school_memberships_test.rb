@@ -64,6 +64,9 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     School.find_by(id: School::CSG_ID)
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
+    connection.drop_table :course_payment_events
+    connection.drop_table :course_payment_attempts
+    connection.remove_column :cohorts, :checkout_test_student_id
     [
       ValidateStudyHelperThreadMessageSource,
       AllowStudyHelperThreadMessageSource,

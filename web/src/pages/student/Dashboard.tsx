@@ -97,7 +97,9 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
       .then((res) => {
         if (request !== dashboardRequest.current) return
         if (res.data) {
-          setData(res.data.dashboard)
+          // A saved copy can't say what opening the course now would mean.
+          const dashboard = res.data.dashboard
+          setData(res.fromCache && dashboard.capabilities ? { ...dashboard, capabilities: { ...dashboard.capabilities, support_expires_if_opened_now: undefined } } : dashboard)
           setShowingSavedData(Boolean(res.fromCache))
           setLoadError(res.fromCache ? res.error : null)
           return
@@ -278,7 +280,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
             <> · <span className="tabular-nums">{lessonsDone} of {lessonTotal} {lessonTotal === 1 ? 'lesson' : 'lessons'} {progressLabel}</span></>
           )}
         </p>
-        {weeklyPlan?.plan_kind !== 'self_paced' && (!data.start_here || previewData) && data.capabilities?.live_support === false && data.capabilities.features?.help_requests !== false && helpPeriodText(data.capabilities) && <p className="text-sm text-ink-secondary">{helpPeriodText(data.capabilities)}</p>}
+        {!(weeklyPlan?.plan_kind === 'self_paced' && !paused && weeklyPlan.enrolled && !courseNotOpen) && (!data.start_here || previewData) && data.capabilities?.live_support === false && data.capabilities.features?.help_requests !== false && helpPeriodText(data.capabilities) && <p className="text-sm text-ink-secondary">{helpPeriodText(data.capabilities)}</p>}
         {!library && !paused && !courseNotOpen && progress && (
           <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Course progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage} aria-valuetext={`${percentage}% of the course ${progressLabel}`}>
             <div className="h-full origin-left rounded-full bg-action-primary" style={{ transform: `scaleX(${Math.min(Math.max(percentage, 0), 100) / 100})` }} />

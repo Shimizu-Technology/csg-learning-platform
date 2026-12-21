@@ -169,6 +169,8 @@ class LegacyOwnershipStamp
     # #459 and #456 added these columns; a table is skipped wherever its column is absent.
     spec(:content_reports, owners: { message_id: :messages }),
     spec(:course_purchases, owners: { cohort_id: :cohorts }),
+    spec(:course_payment_attempts, owners: { course_purchase_id: :course_purchases }),
+    spec(:course_payment_events, owners: { course_purchase_id: :course_purchases }),
     spec(:feature_switch_changes, owners: { cohort_id: :cohorts }),
     spec(:school_settings),
     # Storage keys encode their owner; StorageGrant decides (storage_owner_conflict).

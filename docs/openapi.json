@@ -13330,6 +13330,140 @@
           }
         }
       }
+    },
+    "/api/v1/course_payment_events/{id}/check": {
+      "post": {
+        "operationId": "checkPayment",
+        "summary": "Check purchase payments with Stripe",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Payment review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoursePaymentCheck"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The payment alert has changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stripe could not confirm the payment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/course_payment_events/{id}/resolve": {
+      "post": {
+        "operationId": "resolvePayment",
+        "summary": "Mark a payment alert as checked",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Payment review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoursePaymentResolution"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          },
+          "409": {
+            "description": "The payment alert has changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stripe could not confirm the payment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "note"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -40784,7 +40918,9 @@
                     "expired",
                     "starting",
                     "setup_failed",
-                    "needs_attention"
+                    "needs_attention",
+                    "processing",
+                    "needs_help"
                   ]
                 },
                 "price_cents": {
@@ -40858,6 +40994,110 @@
                 },
                 "over_capacity": {
                   "type": "boolean"
+                },
+                "attempts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "reference": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "type": "string"
+                      },
+                      "session_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "intent_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "terms_version": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "created_at": {
+                        "type": "string"
+                      },
+                      "expires_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "grants_access": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "reference",
+                      "outcome",
+                      "session_id",
+                      "intent_id",
+                      "terms_version",
+                      "created_at",
+                      "expires_at",
+                      "grants_access"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "alerts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "message": {
+                        "type": "string"
+                      },
+                      "resolved_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "reviewable": {
+                        "type": "boolean"
+                      },
+                      "resolution_note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "resolved_by_id": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "intent_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "message",
+                      "resolved_at",
+                      "reviewable",
+                      "resolution_note"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -48323,7 +48563,9 @@
               "setup_failed",
               "fulfilled",
               "failed",
-              "refunded"
+              "refunded",
+              "processing",
+              "needs_help"
             ]
           },
           "can_resume": {
@@ -48348,6 +48590,9 @@
             "$ref": "#/components/schemas/CoursePurchaseTerms"
           },
           "checkout_closed": {
+            "type": "boolean"
+          },
+          "bank_failed": {
             "type": "boolean"
           }
         }
@@ -53267,6 +53512,13 @@
                 "cohort_id": {
                   "type": "integer"
                 },
+                "payment_state": {
+                  "type": "string",
+                  "enum": [
+                    "processing",
+                    "needs_help"
+                  ]
+                },
                 "checkout_closed": {
                   "type": "boolean"
                 }
@@ -53287,6 +53539,72 @@
         },
         "required": [
           "purchases"
+        ],
+        "additionalProperties": false
+      },
+      "CoursePaymentCheck": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "can_resolve": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "can_resolve",
+          "findings"
+        ],
+        "additionalProperties": false
+      },
+      "CoursePaymentResolution": {
+        "type": "object",
+        "properties": {
+          "resolved": {
+            "type": "boolean"
+          },
+          "checkout_state": {
+            "enum": [
+              "paid",
+              "pending",
+              "refunded",
+              "disputed",
+              "failed",
+              "expired",
+              "starting",
+              "setup_failed",
+              "needs_attention",
+              "processing",
+              "needs_help"
+            ]
+          },
+          "resolved_at": {
+            "type": "string"
+          },
+          "refunded_attempts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "failed_attempts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "resolved",
+          "checkout_state"
         ],
         "additionalProperties": false
       }

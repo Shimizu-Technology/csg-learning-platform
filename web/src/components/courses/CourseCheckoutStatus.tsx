@@ -48,6 +48,7 @@ export function CourseCheckoutStatus({
 
   useEffect(() => {
     setAlreadyOpenNotice(null)
+    setResumeError('')
   }, [purchaseId])
   useEffect(() => {
     if (!isSignedIn || !purchaseId) return
@@ -57,14 +58,13 @@ export function CourseCheckoutStatus({
     setStopped(false)
     setResult(null)
     setRequiredTerms(null)
-    setResumeError('')
     const poll = async () => {
       try {
         const response = await api.getCourseCheckoutStatus(purchaseId)
         if (!active) return
         if (response.data && !response.error) {
           setResult(response.data)
-          if (canceled || response.data.status !== 'pending') {
+          if (canceled || !['pending', 'processing'].includes(response.data.status)) {
             clearTimeout(timeout)
             if (response.data.status === 'fulfilled') {
               setAlreadyOpenNotice(null)
@@ -126,6 +126,7 @@ export function CourseCheckoutStatus({
         return
       }
       setResumeError(outcome.message)
+      if (outcome.status === 422) setAttempt((value) => value + 1)
     } catch { setResumeError('We couldn’t reopen checkout yet. Contact support before trying another payment.') }
     finally { setResuming(false) }
   }
@@ -161,7 +162,9 @@ export function CourseCheckoutStatus({
     )
   }
 
-  const canContinue = result?.can_continue === true
+  const processing = result?.status === 'processing'
+  const needsHelp = result?.status === 'needs_help'
+  const canContinue = !processing && !needsHelp && result?.can_continue === true
   const setupFailed = result?.status === 'setup_failed'
   const starting = result?.status === 'starting'
   const fulfilled = result?.status === 'fulfilled'
@@ -176,9 +179,13 @@ export function CourseCheckoutStatus({
   const supportHref = mailtoHref(brand.supportEmail, supportSubject)
 
   // Someone back from paying, or whose order needs checking, still hears about their payment.
-  const closed = result?.checkout_closed && (setupFailed || starting || (canceled && !fulfilled && result.status !== 'refunded'))
+  const bankFailed = result?.bank_failed
+  const closed = !bankFailed && !processing && !needsHelp && result?.checkout_closed && (setupFailed || starting || (canceled && !fulfilled && result.status !== 'refunded'))
   const heading = closed ? 'Not open yet' : !isSignedIn
     ? 'Sign in to confirm your enrollment'
+    : processing ? 'Your payment is being confirmed'
+    : needsHelp ? 'We need to check your last payment'
+    : bankFailed ? 'Your bank payment didn’t go through'
     : canContinue && canceled
       ? 'Checkout wasn’t finished'
       : setupFailed
@@ -197,6 +204,9 @@ export function CourseCheckoutStatus({
 
   const description = closed ? 'Checkout is unavailable. If you already paid, check back here for confirmation or contact support.' : !isSignedIn
     ? 'Sign in with the account you used at checkout so we can confirm your seat. Please check here before making another payment.'
+    : processing ? 'Please don’t pay again. You can come back here to check your enrollment.'
+    : needsHelp ? 'Please contact support with the reference below before trying another payment.'
+    : bankFailed ? (canContinue ? 'Nothing was charged. Try again below.' : 'Nothing was charged. Contact support to try again.')
     : canContinue
       ? 'Checkout wasn’t confirmed yet — if you already completed payment, give it a moment or contact support before trying again.'
       : setupFailed
@@ -250,7 +260,9 @@ export function CourseCheckoutStatus({
               {setupFailed && !closed && <LinkButton to={retrySlug ? `/courses/${retrySlug}` : `/courses?offering_id=${result.cohort.id}`}>Try checkout again</LinkButton>}
               {canContinue && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Opening checkout…' : 'Continue checkout'}</Button>}
               {starting && result.can_resume && <Button disabled={resuming} onClick={() => void resumeCheckout()}>{resuming ? 'Resuming…' : 'Resume checkout'}</Button>}
-              {(stopped || problem) && !canContinue && isSignedIn && purchaseId && <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>}
+              {(needsHelp || processing || ((stopped || problem) && !canContinue && isSignedIn && purchaseId)) &&
+                <Button variant="secondary" onClick={() => { setResumeError(''); setAttempt(value => value + 1) }}>Check status</Button>}
+
               <a className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={supportHref}>Contact support</a>
             </div>
             {resumeError && <p role="alert" className="mt-3 text-sm text-danger-ink">{resumeError}</p>}

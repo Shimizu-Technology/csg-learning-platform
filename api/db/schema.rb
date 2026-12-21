@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_040000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_20_050000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1118,6 +1118,52 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_040000) do
     t.index ["status", "created_at"], name: "index_content_reports_on_status_and_created_at"
   end
 
+  create_table "course_payment_attempts", force: :cascade do |t|
+    t.bigint "school_id"
+    t.bigint "course_purchase_id", null: false
+    t.string "reference", null: false
+    t.jsonb "request"
+    t.jsonb "purchase_terms_acceptance"
+    t.jsonb "terms_snapshot", null: false
+    t.string "stripe_price_id", null: false
+    t.integer "price_cents"
+    t.datetime "expires_at"
+    t.string "stripe_session_id"
+    t.string "stripe_payment_intent_id"
+    t.string "outcome", null: false
+    t.integer "sends", default: 0, null: false
+    t.boolean "expire_required", default: false, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["course_purchase_id"], name: "index_course_payment_attempts_on_course_purchase_id"
+    t.index ["reference"], name: "index_course_payment_attempts_on_reference", unique: true
+    t.index ["school_id"], name: "index_course_payment_attempts_on_school_id"
+    t.index ["stripe_payment_intent_id"], name: "index_course_payment_attempts_on_stripe_payment_intent_id", unique: true
+    t.index ["stripe_session_id"], name: "index_course_payment_attempts_on_stripe_session_id", unique: true
+    t.check_constraint "outcome::text = ANY (ARRAY['pending'::character varying, 'processing'::character varying, 'failed'::character varying, 'expired'::character varying, 'paid'::character varying, 'refunded'::character varying, 'disputed'::character varying]::text[])", name: "payment_attempt_outcome"
+    t.check_constraint "price_cents > 0 AND sends >= 0", name: "payment_attempt_values"
+  end
+
+  create_table "course_payment_events", force: :cascade do |t|
+    t.bigint "school_id"
+    t.bigint "course_purchase_id"
+    t.string "event_key", null: false
+    t.string "message", null: false
+    t.string "stripe_session_id"
+    t.string "stripe_payment_intent_id"
+    t.datetime "resolved_at"
+    t.bigint "resolved_by_id"
+    t.text "resolution_note"
+    t.jsonb "stripe_states"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["course_purchase_id"], name: "index_course_payment_events_on_course_purchase_id"
+    t.index ["event_key"], name: "index_course_payment_events_on_event_key", unique: true
+    t.index ["resolved_by_id"], name: "index_course_payment_events_on_resolved_by_id"
+    t.index ["school_id"], name: "index_course_payment_events_on_school_id"
+    t.check_constraint "resolved_at IS NULL OR NULLIF(btrim(resolution_note), ''::text) IS NOT NULL AND stripe_states IS NOT NULL", name: "payment_event_resolution"
+  end
+
   create_table "course_purchases", force: :cascade do |t|
     t.integer "access_months"
     t.jsonb "checkout_attempt"
@@ -1139,6 +1185,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_040000) do
     t.bigint "school_id"
     t.jsonb "purchase_terms_acceptance"
     t.index ["cohort_id"], name: "index_course_purchases_on_cohort_id"
+    t.index ["school_id", "id"], name: "idx_course_purchases_school_id_id", unique: true
     t.index ["school_id"], name: "index_course_purchases_on_school_id"
     t.index ["stripe_payment_intent_id"], name: "index_course_purchases_on_stripe_payment_intent_id", unique: true
     t.index ["stripe_session_id"], name: "index_course_purchases_on_stripe_session_id", unique: true
@@ -3457,6 +3504,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_040000) do
   add_foreign_key "content_reports", "users", column: "reported_user_id"
   add_foreign_key "content_reports", "users", column: "reporter_id"
   add_foreign_key "content_reports", "users", column: "reviewed_by_id"
+  add_foreign_key "course_payment_attempts", "course_purchases"
+  add_foreign_key "course_payment_attempts", "course_purchases", column: ["school_id", "course_purchase_id"], primary_key: ["school_id", "id"], name: "fk_course_payment_attempts_purchase_school"
+  add_foreign_key "course_payment_attempts", "schools"
+  add_foreign_key "course_payment_events", "course_purchases"
+  add_foreign_key "course_payment_events", "course_purchases", column: ["school_id", "course_purchase_id"], primary_key: ["school_id", "id"], name: "fk_course_payment_events_purchase_school"
+  add_foreign_key "course_payment_events", "schools"
+  add_foreign_key "course_payment_events", "users", column: "resolved_by_id"
   add_foreign_key "course_purchases", "cohorts"
   add_foreign_key "course_purchases", "schools", name: "fk_course_purchases_school", validate: false
   add_foreign_key "course_purchases", "users"
