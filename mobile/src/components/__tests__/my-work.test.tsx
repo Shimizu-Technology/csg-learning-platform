@@ -162,8 +162,8 @@ describe('MyWork screen', () => {
 
   // Side by side at the largest size, the tab labels broke mid-word and the badge left the title one letter wide.
   it.each([
-    [1, { tabs: 'row', tabStretches: false, badgeUnderTitle: false }],
-    [3, { tabs: 'column', tabStretches: true, badgeUnderTitle: true }],
+    [1, { tabs: 'row', tabStretches: false, tabFlex: undefined, badgeUnderTitle: false }],
+    [3, { tabs: 'column', tabStretches: true, tabFlex: undefined, badgeUnderTitle: true }],
   ])('at text scale %s lays out the tabs and status badge to fit', async (fontScale, expected) => {
     const { Dimensions, StyleSheet } = jest.requireActual('react-native');
     const window = Dimensions.get('window');
@@ -178,6 +178,8 @@ describe('MyWork screen', () => {
       expect({
         tabs: StyleSheet.flatten(view.getByTestId('my-work-tabs').props.style).flexDirection,
         tabStretches: StyleSheet.flatten(view.getByRole('tab', { name: 'Submitted, 1' }).props.style).alignSelf === 'stretch',
+        // flex: 1 would turn the tab's flexBasis into 0, so it shrinks instead of fitting its label.
+        tabFlex: StyleSheet.flatten(view.getByRole('tab', { name: 'Submitted, 1' }).props.style).flex,
         badgeUnderTitle: view.getAllByText('Submitted').some(label => hostView(hostView(label)) === hostView(title)),
       }).toEqual(expected);
     } finally {

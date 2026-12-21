@@ -167,7 +167,7 @@ export default function MyWork() {
                     if (!active) haptic('selection');
                     setSelectedTab(tab.key);
                   }}
-                  style={[styles.segment, !legacy && (largeText ? styles.listSegment : styles.stackedSegment), active && styles.segmentActive]}
+                  style={[styles.segment, legacy ? styles.rowSegment : largeText ? styles.listSegment : styles.stackedSegment, active && styles.segmentActive]}
                 >
                   <Text numberOfLines={legacy ? 1 : undefined} style={[styles.segmentLabel, !legacy && (largeText ? styles.listLabel : styles.centerLabel), active && styles.segmentLabelActive]}>
                     {label}
@@ -348,7 +348,6 @@ const useStyles = makeStyles(({ colors: c, radius }) => StyleSheet.create({
     gap: 4,
   },
   segment: {
-    flex: 1,
     minHeight: 44,
     borderRadius: radius.control,
     flexDirection: 'row',
@@ -357,11 +356,13 @@ const useStyles = makeStyles(({ colors: c, radius }) => StyleSheet.create({
     gap: 6,
     paddingHorizontal: 8,
   },
+  rowSegment: { flex: 1 },
   // Each tab keeps its words whole: a second row when they don't fit, and one full-width row per tab at large text sizes.
+  // These must not inherit flex: 1, which turns flexBasis auto into 0 and squeezes the labels.
   wrappedSegments: { flexWrap: 'wrap' },
   stackedSegment: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto', flexDirection: 'column', paddingVertical: 6, gap: 2 },
   listSegments: { flexDirection: 'column' },
-  listSegment: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', alignSelf: 'stretch', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 8 },
+  listSegment: { alignSelf: 'stretch', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 8 },
   listLabel: { flexShrink: 1 },
   segmentActive: {
     backgroundColor: c.surface.raised,
