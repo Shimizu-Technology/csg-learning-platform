@@ -208,3 +208,39 @@ describe('help answers (L-1.3)', () => {
     expect(button('Ask for help')).toBeTruthy()
   })
 })
+
+it.each(['none', 'check_card', 'project'])('keeps submissions separate from promised feedback and retains grades and redos (%s)', async offer => {
+  const review = { review_offer: offer, instructor_response_target: null, reviewer: null }
+  for (const read_only of [false, true]) {
+    for (const submitted of [[], [{ ...item(8, 'waiting'), status: 'submitted' }]]) {
+      const waiting = offer === 'none' ? [] : [item(3, 'waiting')]
+      const payload = { ...myWork(), ...review, read_only, waiting, submitted, counts: { needs_you: 1, waiting: waiting.length, graded: 3 } }
+      vi.mocked(api.getMyWork).mockResolvedValue({ data: { my_work: payload } as never, error: null })
+      for (const tab of ['needs_you', 'waiting', 'submitted', 'graded']) {
+        await render(<MyWorkPage />, `/my-work?cohort_id=9&tab=${tab}`, '/my-work')
+        expect(container.textContent).not.toContain('within 2 days')
+        if (offer === 'none') expect(container.textContent).not.toMatch(/review/i)
+        if (tab === 'needs_you' || tab === 'graded') expect(container.textContent).toContain('Feedback for')
+        if (tab === 'submitted' && submitted.length) expect(container.querySelector('[data-work-status="submitted"]')).not.toBeNull()
+        if (tab === 'waiting' && waiting.length) expect(container.textContent).toContain(offer === 'project' ? 'will review your project.' : 'will send one written reply to your check card.')
+        if (read_only) expect(container.textContent).not.toContain('Open and resubmit')
+      }
+    }
+  }
+})
+
+it.each(['none', 'project', 'check_card'])('opens an empty course without promising feedback on every submission (%s)', async review_offer => {
+  const work = {
+    ...myWork(0), review_offer, reviewer: null, instructor_response_target: '2 days',
+    needs_you: [], waiting: [], submitted: [], counts: { waiting: 0, graded: 0, needs_you: 0 },
+  }
+  vi.mocked(api.getMyWork).mockResolvedValue({ data: { my_work: work } as never, error: null })
+  await render(<MyWorkPage />, '/my-work?cohort_id=9&tab=waiting', '/my-work')
+  expect(container.textContent).toContain('Open Learn')
+  if (review_offer === 'none') {
+    expect(container.textContent).toContain('Nothing submitted yet')
+    expect(container.textContent).not.toMatch(/review|2 days/i)
+  } else {
+    expect(container.textContent).toContain(review_offer === 'project' ? 'review your project within 2 days.' : 'one written reply to your check card within 2 days.')
+  }
+})

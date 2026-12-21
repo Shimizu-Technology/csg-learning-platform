@@ -44,7 +44,8 @@ class WeeklyPlanProjection
     {
       enrolled: true,
       personal_plan: @personal_plan,
-      capabilities: EnrollmentCapabilities.for(@enrollment),
+      capabilities: EnrollmentCapabilities.for(@enrollment, include_question_period: true, now: @now),
+      **(@cohort[:review_offer] ? @cohort.course_review : {}),
       cohort: { id: @cohort.id, name: @cohort.name },
       week_number: cohort_week_number,
       starts_on: @week_start,
@@ -81,7 +82,8 @@ class WeeklyPlanProjection
       enrolled: true,
       personal_plan: @personal_plan,
       mode: "library",
-      capabilities: EnrollmentCapabilities.for(@enrollment),
+      capabilities: EnrollmentCapabilities.for(@enrollment, include_question_period: true, now: @now),
+      **(@cohort[:review_offer] ? @cohort.course_review : {}),
       cohort: { id: @cohort.id, name: @cohort.name },
       timezone: @zone.tzinfo.identifier,
       generated_at: @now,
@@ -150,8 +152,7 @@ class WeeklyPlanProjection
       scheduled_for: unlock_on,
       carried_forward: carried_forward,
       state: lesson_state(progress),
-      learner_status: progress.status,
-      review_status: progress.review_status,
+      **@progress.student_fields(progress),
       submission_close_at: window[:submissions_close_at],
       submissions_closed: window[:submissions_closed]
     }

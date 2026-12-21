@@ -28,7 +28,11 @@ module Api
         return render(json: { error: "No enrollment to show" }, status: :not_found) unless enrollment
 
         include_unassigned = current_school_staff? && ActiveModel::Type::Boolean.new.cast(params[:include_unassigned])
-        render json: { outline: CourseOutline.new(enrollment, include_unassigned: include_unassigned, context: current_school_context).call }
+        outline = CourseOutline.new(enrollment, include_unassigned: include_unassigned, context: current_school_context).call
+        if params[:include_question_period] == "true" && enrollment.cohort.self_paced?
+          outline.merge!(EnrollmentCapabilities.question_period(enrollment, features: FeatureSwitches.for(cohort: enrollment.cohort)))
+        end
+        render json: { outline: outline }
       end
 
       private

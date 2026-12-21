@@ -102,11 +102,12 @@ module CourseCheckoutFixtures
     cohort
   end
 
-  def with_stripe_spy(session_id: "cs_spy", session_url: "https://checkout.stripe.test/spy", retrieve_status: "expired", retrieve_payment_status: "unpaid", retrieve_url: nil)
+  def with_stripe_spy(session_id: "cs_spy", session_url: "https://checkout.stripe.test/spy", retrieve_status: "expired", retrieve_payment_status: "unpaid", retrieve_url: nil, on_price: nil)
     calls = []
     prices = Object.new
     prices.define_singleton_method(:retrieve) do |_id|
       calls << :price_retrieve
+      on_price&.call
       OpenStruct.new(active: true, currency: "usd", type: "one_time", unit_amount: 14_900)
     end
     sessions = Object.new

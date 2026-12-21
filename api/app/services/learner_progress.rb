@@ -353,6 +353,8 @@ class LearnerProgress
       next: ref.call(target),
       next_module: target.present? && @course_index.fetch(target.id) > index && target.module_id != lesson.module_id,
       next_redo: target.present? && lesson_progress(target).status == Status::REDO,
+      # Course-wide, by what the course reviews: the completion screen can open from any lesson.
+      **(@cohort[:review_offer] ? { awaiting_review: student_waiting.any? } : {}),
       course_complete: !@cohort.alumni? && counts[:total_lessons].positive? && counts[:completed_lessons] == counts[:total_lessons],
       counts: counts,
       # Completion controls use the same evidence as the status, including
@@ -505,6 +507,31 @@ class LearnerProgress
     @awaiting_review_submissions ||= @latest_submissions.values
       .select { |submission| submission.grade.nil? && submission.content_block.gradable_work_block? }
       .sort_by { |submission| [ submission.created_at, submission.id ] }
+  end
+
+  # Staff still see every ungraded attempt. Only the learner's waiting
+  # list and lesson labels depend on what the course includes.
+  def student_waiting
+    @student_waiting ||= awaiting_review_submissions.select do |submission|
+      block = submission.content_block
+      !@cohort[:review_offer] || (block.course_review_work && block.course_review_included?(@cohort, block.submission_type_for(enrollment)))
+    end
+  end
+
+  def submitted_without_review?(entry)
+    return false unless @cohort[:review_offer] && entry.review_status == LessonReviewStatus::AWAITING_REVIEW
+
+    @waiting_lesson_ids ||= student_waiting.map { |submission| submission.content_block.lesson_id }.to_set
+    !@waiting_lesson_ids.include?(entry.lesson.id)
+  end
+
+  # Keep the existing status vocabulary for installed clients.
+  def student_fields(entry, key: :learner_status)
+    submitted = submitted_without_review?(entry)
+    fields = { key => submitted && entry.completed ? Status::DONE : entry.status }
+    fields[:review_status] = submitted ? nil : entry.review_status if key == :learner_status
+    fields[:submitted_without_review] = true if submitted && entry.completed
+    fields
   end
 
   # Latest attempts with a final grade, newest first, plus Redo on work that

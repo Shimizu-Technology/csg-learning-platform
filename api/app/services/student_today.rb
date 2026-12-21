@@ -41,7 +41,7 @@ class StudentToday
 
   def call
     redos = @work.items(@progress.redo_submissions, "redo")
-    waiting = @work.items(@progress.awaiting_review_submissions, "waiting")
+    waiting = @work.items(@progress.student_waiting, "waiting")
     graded = @work.items(@progress.graded_submissions.first(RECENTLY_GRADED_LIMIT), "graded")
     requests = help_requests
     answers = help_answers(requests)
@@ -59,6 +59,7 @@ class StudentToday
       pace: pace_json,
       catch_up_plan: catch_up_plan_json,
       needs_you: { count: needs_you.size, items: needs_you },
+      **(@cohort[:review_offer] ? { submitted_count: @progress.awaiting_review_submissions.size - waiting.size } : {}),
       waiting: { count: waiting.size, items: waiting.first(LIST_LIMIT) },
       recently_graded: graded,
       reviews_count: @progress.graded_submissions.size + redos.size,
@@ -69,7 +70,7 @@ class StudentToday
       contact: @work.person_json(@work.contact),
       # "Ask for a catch-up plan" only where plans exist and someone can be asked.
       can_ask_for_plan: program_active? && !paced? && @features["learning_plans"] == true && @work.contact.present?,
-      review_response_time: @cohort.effective_review_response_time,
+      **@cohort.learner_review,
       support: support_json,
       recently_added: library? ? recently_added : [],
       **CourseCompletion.learner_summary(@enrollment, progress: @progress, features: @features)
@@ -130,7 +131,7 @@ class StudentToday
       number: @progress.lessons.index(lesson) + 1,
       position: siblings.index(lesson).to_i + 1,
       module_lesson_count: siblings.size,
-      status: @progress.lesson_progress(lesson).status
+      **@progress.student_fields(@progress.lesson_progress(lesson), key: :status)
     }.tap do |json|
       window = @progress.lesson_progress(lesson).submission_window
       json[:submission_window] = window if window[:submissions_close_at].present? && !window[:submissions_closed]
@@ -166,7 +167,7 @@ class StudentToday
       remaining_count: remaining.size,
       items: remaining.map do |lesson|
         entry = @progress.lesson_progress(lesson)
-        { lesson_id: lesson.id, title: lesson.title, kind: LessonKind.for(lesson), due_on: milestone_dates[lesson.id], available: entry.available, status: entry.status }
+        { lesson_id: lesson.id, title: lesson.title, kind: LessonKind.for(lesson), due_on: milestone_dates[lesson.id], available: entry.available, **@progress.student_fields(entry, key: :status) }
       end
     }
   end
@@ -287,11 +288,16 @@ class StudentToday
   # One support message for the course (U-5.5), from the same rules lessons use.
   def support_json
     capabilities = EnrollmentCapabilities.for(@enrollment, features: @features, context: (SchoolContext.current if SchoolContext.enabled?))
+    period = EnrollmentCapabilities.question_period(@enrollment, features: @features, now: @now)
+    # Before the first open, the period opening would start replaces any stored end.
+    expires_at = period.key?(:support_expires_if_opened_now) ? nil : capabilities[:support_expires_at]
     {
       mode: capabilities[:support_mode],
       live_support: capabilities[:live_support],
-      ends_on: capabilities[:support_expires_at]&.in_time_zone(LearningCalendar.time_zone(school_id: @cohort.school_id))&.to_date,
-      ended: (@cohort.self_paced? || @cohort.guided?) && capabilities[:support_expires_at].present? && capabilities[:support_expires_at] <= @now
+      # The exact end is for self-paced courses; other classes keep their date.
+      **period.compact,
+      ends_on: expires_at&.in_time_zone(LearningCalendar.time_zone(school_id: @cohort.school_id))&.to_date,
+      ended: (@cohort.self_paced? || @cohort.guided?) && expires_at.present? && expires_at <= @now
     }
   end
 

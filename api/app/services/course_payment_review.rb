@@ -30,7 +30,7 @@ class CoursePaymentReview
         action: "course_payment.checked", subject_type: "CoursePaymentEvent", subject_id: @event.id,
         details: @event.attributes.slice("course_purchase_id", "resolved_at", "resolved_by_id", "resolution_note", "stripe_states"))
       { resolved: true, checkout_state: @purchase.reload.checkout_state, resolved_at: @event.resolved_at.iso8601,
-        refunded_attempts: @refunds.transform_values(&:reference) }
+        refunded_attempts: @refunds.transform_values(&:reference), failed_attempts: @failed.map(&:reference) }
     end
   end
 

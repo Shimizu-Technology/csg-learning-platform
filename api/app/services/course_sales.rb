@@ -32,10 +32,21 @@ class CourseSales
     }
   end
 
+  STALE = "Sales changed. Reload settings before trying again."
+
+  # A close from an older page saves nothing else. Call once every field is assigned.
+  def check_stale_close!
+    raise ArgumentError, STALE if @stale_close && (@cohort.changed - %w[public_checkout_enabled]).any?
+  end
+
   # Called after the cohort has been locked and reloaded.
   def assign!(params, students:)
+    # Closing never needs a current page: it only stops new checkouts.
+    closing = params.key?(:public_checkout_enabled) && !@cohort.public_checkout_enabled? && !params.key?(:test_student_email)
     if params.key?(:sales_revision) && params[:sales_revision] != revision
-      raise ArgumentError, "Sales changed. Reload settings before trying again."
+      raise ArgumentError, STALE unless closing
+
+      @stale_close = true
     end
     return unless params.key?(:test_student_email)
 
@@ -45,6 +56,10 @@ class CourseSales
     email = params[:test_student_email]
     student = find_student!(students, email) unless email.nil?
     return if @cohort.checkout_test_student_id == student&.id
+    if student && (student.enrollments.with_read_access.exists?(cohort: @cohort) ||
+        !@cohort.course_purchases.where(user_id: student.id).all?(&:resolved_for_test_release?))
+      raise ArgumentError, "This student already has this course or a purchase in progress. Choose another student."
+    end
 
     reason = unresolved_reason
     raise ArgumentError, reason if reason
@@ -52,10 +67,12 @@ class CourseSales
     @cohort.checkout_test_student = student
   end
 
-  # A course that starts selling as self-paced opens again from Course sales,
-  # after its terms and readiness are checked.
-  def close_for_new_delivery!
-    return unless @cohort.will_save_change_to_course_delivery? || @cohort.will_save_change_to_cohort_type?
+  # A course that starts selling as self-paced, or that comes back after being
+  # archived or finished, opens again from Course sales, after its terms and
+  # readiness are checked.
+  def close_when_no_longer_for_sale!
+    stopped = (@cohort.will_save_change_to_status? || @cohort.will_save_change_to_start_date?) && !@cohort.active?
+    return unless stopped || @cohort.will_save_change_to_course_delivery? || @cohort.will_save_change_to_cohort_type?
 
     @cohort.public_checkout_enabled = false if @cohort.public_checkout_enabled_in_database && @cohort.purchase_terms_required?
   end

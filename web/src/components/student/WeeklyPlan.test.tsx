@@ -115,3 +115,18 @@ it('retains personal-plan recording routes, event zones, and access/support end 
   expect(html).toContain('Course access ends')
   expect(html).toContain('You can ask for help until')
 })
+
+it.each(['none', 'project', 'check_card'] as const)('celebrates handed-in work and counts covered work only (%s)', review_offer => {
+  const covered = review_offer !== 'none'
+  const row = { ...plan.required![0], state: 'completed' as const, learner_status: 'done' as const, submitted_without_review: true }
+  const week: WeeklyPlan = {
+    ...plan, review_offer, redos: [],
+    summary: { ...plan.summary!, required_completed_count: 2, open_redo_count: 0 },
+    required: [row, { ...row, id: 'lesson-3', lesson_id: 3, learner_status: covered ? 'awaiting_review' : 'done', submitted_without_review: !covered }],
+  }
+  const html = renderToStaticMarkup(<MemoryRouter><WeeklyPlanCard plan={week} /></MemoryRouter>)
+  expect(html).toContain('Everything required this week is handed in.')
+  expect(html).toContain('Submitted')
+  if (covered) expect(html).toContain('Your instructor is still reviewing one piece.')
+  else expect(html).not.toMatch(/review/i)
+})

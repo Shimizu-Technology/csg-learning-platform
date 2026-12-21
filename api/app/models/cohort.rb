@@ -204,6 +204,14 @@ class Cohort < ApplicationRecord
     { review_offer: offer, instructor_response_target: target }
   end
 
+  # Installed clients display the original string field directly.
+  def learner_review(setting: nil)
+    review = course_review(setting: setting)
+    return { review_response_time: review[:instructor_response_target] } unless review[:review_offer]
+
+    review.merge(review_response_time: review[:instructor_response_target].to_s)
+  end
+
   def effective_review_response_time(setting: nil)
     review_response_time.presence ||
       (setting || SchoolSetting.for_school_id(self[:school_id]))&.review_response_time ||
@@ -253,7 +261,7 @@ class Cohort < ApplicationRecord
   end
 
   def checkout_open_to?(user)
-    public_checkout_enabled? && !archived? && (!checkout_test_student_id || checkout_test_student_id == user&.id)
+    public_checkout_enabled? && active? && (!checkout_test_student_id || checkout_test_student_id == user&.id)
   end
 
   def setup_readiness(context: nil)
@@ -438,12 +446,19 @@ class Cohort < ApplicationRecord
     current_purchase_terms
   end
 
-  def purchase_ready?(at: Time.current, require_verified_price: true, require_purchase_terms: true)
+  # What a fresh checkout needs beyond an open offering. A checkout that is
+  # already open keeps what it was sold under.
+  def ready_for_new_checkout?
+    offering_price_verification.present? && offering_readiness[:review_response_time_set] != false
+  end
+
+  def purchase_ready?(at: Time.current, require_verified_price: true, require_purchase_terms: true, require_review_time: true)
     return false unless checkout_eligible_delivery? && public_checkout_enabled? && guided_access_window_open?(at: at)
 
     readiness = offering_readiness
     readiness.delete(:price_verified) unless require_verified_price
     readiness.delete(:purchase_terms_set) unless require_purchase_terms
+    readiness.delete(:review_response_time_set) unless require_review_time
     readiness.values.all?
   end
 
@@ -587,6 +602,34 @@ class Cohort < ApplicationRecord
         .merge(context.scope(ContentBlock).where(curriculum_id: curriculum_id))
     end
     content.exists?
+  end
+
+  # The published marked piece of work inside this cohort's selected modules,
+  # when the course's review covers one piece of work. Used to show staff a
+  # clear readiness note without blocking checkout.
+  def course_review_work_block(context: SchoolContext.current)
+    return nil unless curriculum
+
+    modules = teaching_modules(context: context)
+    selected_ids = if content_defaults.nil?
+      modules.ids
+    else
+      content_defaults.filter_map { |id, defaults| id if defaults["assigned"] }
+    end
+    blocks = ContentBlock.joins(lesson: :curriculum_module)
+      .includes(lesson: :curriculum_module)
+      .where(modules: { id: selected_ids, curriculum_id: curriculum_id }, course_review_work: true, block_type: %w[exercise code_challenge])
+      .merge(Lesson.active)
+    if context
+      blocks = blocks.merge(context.scope(Lesson).where(curriculum_id: curriculum_id))
+        .merge(context.scope(ContentBlock).where(curriculum_id: curriculum_id))
+    end
+    # Work students can't submit in this cohort has nothing to review.
+    blocks.order(:id).find do |block|
+      config = (settings || {}).dig("module_github_config", block.lesson.module_id.to_s) || {}
+      submission_type = block.effective_submission_type(requires_github: config["requires_github"] || false, feature_cohort: self)
+      ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(submission_type)
+    end
   end
 
   def valid_support_instructor?

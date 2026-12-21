@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ReviewResponseSettings } from './ReviewResponseSettings'
 const api = vi.hoisted(() => ({ getFeatureSettings: vi.fn(), saveFeatureSettings: vi.fn() }))
@@ -73,4 +74,27 @@ it('stages the promised review and its own reply time together', async () => {
   await choose('none')
   expect(host.querySelector('input')).toBeNull()
   expect(draft).toHaveBeenLastCalledWith({ review_offer: 'none' })
+})
+
+it('shows a clear note when a review is promised but no work is marked yet, and names the block once marked', async () => {
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  api.getFeatureSettings.mockResolvedValueOnce({
+    data: { review_offer: 'project', review_response_time_override: 'within 5 Guam business days', course_review_work_marked: false, course_review_work_block: null },
+  })
+  await act(async () => root.render(<ReviewResponseSettings cohortId={13} />))
+  expect(host.querySelector('[data-testid="missing-course-review-work"]')?.textContent)
+    .toContain('No work is marked for review yet')
+
+  api.getFeatureSettings.mockResolvedValueOnce({
+    data: {
+      review_offer: 'project',
+      review_response_time_override: 'within 5 Guam business days',
+      course_review_work_marked: true,
+      course_review_work_block: { id: 8, title: 'Capstone project', lesson_id: 3, lesson_title: 'Capstone' },
+    },
+  })
+  await act(async () => root.render(<MemoryRouter><ReviewResponseSettings cohortId={14} /></MemoryRouter>))
+  expect(host.querySelector('[data-testid="missing-course-review-work"]')).toBeNull()
+  expect(host.textContent).toContain('Capstone project')
+  expect(host.textContent).toContain('Capstone')
 })

@@ -389,6 +389,48 @@ describe('block lesson editor', () => {
     expect(sentLesson().blocks.map((block) => block.id)).toEqual([1, 2, 3, 4, 5, 6])
   })
 
+  it('keeps a course review mark moved while a lesson save was in flight', async () => {
+    const reviewBlocks = blocks.map((block) => (block.id === 3 ? { ...block, course_review_work: true } : block))
+    vi.mocked(api.getLessonBlockEditor).mockImplementation(async () => ({ data: response({ content_blocks: reviewBlocks }), error: null }))
+    let release: () => void = () => {}
+    save.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => { release = resolve })
+      return { data: response({ content_blocks: reviewBlocks, updated_at: '2026-11-16T00:00:01.000000Z' }), error: null }
+    })
+    vi.spyOn(api, 'setCourseReviewWork').mockResolvedValue({ data: { content_block: { id: 4, course_review_work: true }, cleared_block_ids: [3] }, error: null, status: 200 } as never)
+    await mount()
+    const mark = (index: number) => cards()[index].querySelector<HTMLInputElement>('[data-course-review-work-mark] input')!
+    expect(mark(2).checked).toBe(true)
+
+    await type(cards()[2].querySelector('input')!, 'Ticket prices, revised')
+    await click(button('Save'))
+    await click(mark(3))
+    expect(api.setCourseReviewWork).toHaveBeenCalledWith(4, true, { move: false, replaceBlockId: undefined })
+    await act(async () => release())
+    await settle()
+
+    expect(mark(3).checked).toBe(true)
+    expect(mark(2).checked).toBe(false)
+  })
+
+  it('holds the other review marks while one saves and frees them after an error', async () => {
+    let finish: (value: unknown) => void = () => {}
+    vi.spyOn(api, 'setCourseReviewWork').mockImplementation(() => new Promise((resolve) => { finish = resolve }) as never)
+    await mount()
+    const mark = (index: number) => cards()[index].querySelector<HTMLInputElement>('[data-course-review-work-mark] input')!
+
+    await click(mark(2))
+    expect(mark(2).disabled).toBe(true)
+    expect(mark(3).disabled).toBe(true)
+    await act(async () => finish({ data: null, error: 'Couldn\'t update the course review mark. Try again.', status: 500 }))
+    await settle()
+
+    expect(mark(2).disabled).toBe(false)
+    expect(mark(3).disabled).toBe(false)
+    expect(mark(2).checked).toBe(false)
+    expect(cards()[2].textContent).toContain('Couldn\'t update the course review mark')
+  })
+
   it('keeps a local backup of unsaved edits and restores it only when asked', async () => {
     await mount()
     await type(cards()[2].querySelector('input')!, 'Typed before a crash')

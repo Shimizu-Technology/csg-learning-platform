@@ -20,9 +20,11 @@ class CoursePaymentMatch
     target ||= CoursePaymentAttempt.find_by(stripe_session_id: @session_id) if @intent && @session_id
     @purchase = target&.course_purchase || CoursePurchase.find_by(identity)
     @purchase ||= CoursePurchase.find_by(stripe_session_id: @session_id) if @intent && @session_id
-    if !@purchase && @reference.present?
-      target = CoursePaymentAttempt.find_by(reference: @reference)
-      @purchase = target&.course_purchase
+    if !target && @reference.present? && (!@purchase || !@intent)
+      # A previous release may have saved the session on the purchase only.
+      named = CoursePaymentAttempt.find_by(reference: @reference)
+      target = named if named && (!@purchase || named.course_purchase_id == @purchase.id)
+      @purchase ||= target&.course_purchase
     end
     return if expected && target != expected
 
@@ -39,8 +41,9 @@ class CoursePaymentMatch
       attempt = target ? @purchase.payment_attempts.find(target.id) : legacy_attempt
       return unmatched unless attempt && valid?(attempt)
 
+      # A previous release may have settled only the purchase. Never overwrite a payment already counted.
       if attempt.current? && @purchase.status.in?(%w[paid refunded disputed]) &&
-          @purchase.stripe_payment_intent_id == @intent_id && !attempt.reversed?
+          @purchase.stripe_payment_intent_id == @intent_id && attempt.outcome.in?(%w[pending processing expired])
         attempt.update!(outcome: @purchase.status)
       end
       bind!(attempt)

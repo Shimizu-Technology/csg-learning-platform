@@ -109,7 +109,7 @@ export function shortAgo(value: string | null | undefined, now = Date.now()) {
   return `${Math.floor(hours / 24)} d`
 }
 
-const REVIEW_VALUES: Record<string, string> = { awaiting_review: 'Waiting for review', redo_requested: 'Redo requested', reviewed: 'Reviewed' }
+const REVIEW_VALUES: Record<string, string> = { awaiting_review: 'Waiting for review', redo_requested: 'Redo requested', reviewed: 'Reviewed', graded: 'Graded' }
 
 /**
  * Turns the server's related items into panel rows for one record type,

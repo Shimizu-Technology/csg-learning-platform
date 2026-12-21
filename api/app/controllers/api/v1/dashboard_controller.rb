@@ -116,8 +116,7 @@ module Api
                 total_blocks: entry.total_blocks,
                 completed_blocks: entry.completed_blocks,
                 completed: entry.completed,
-                learner_status: entry.status,
-                review_status: entry.review_status,
+                **progress.student_fields(entry),
                 submission_window: entry.submission_window
               }
             }
@@ -189,11 +188,11 @@ module Api
         dashboard = {
           enrolled: true,
           start_here: cohort.self_paced? && enrollment.active? && enrollment.start_here_dismissed_at.nil?,
-          review_response_time: cohort.effective_review_response_time,
+          **cohort.learner_review,
           enrollment_status: enrollment.status,
           support_instructor_id: EnrollmentCapabilities.for(enrollment, context: current_school_context)[:support_instructor_id] || enrollment.cohort.instructors.not_archived.order(:id).first&.id,
           paused_since: enrollment.pause_date,
-          capabilities: EnrollmentCapabilities.for(enrollment, context: current_school_context),
+          capabilities: EnrollmentCapabilities.for(enrollment, include_question_period: true, context: current_school_context),
           user: user_summary,
           cohort: {
             features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort)),

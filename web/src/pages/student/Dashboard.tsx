@@ -4,7 +4,8 @@ import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { mailtoHref } from '../../lib/mailto'
 import { TERMS } from '../../lib/glossary'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
-import { reviewTiming } from '../../lib/reviewCopy'
+import { helpPeriodText } from '../../lib/helpPeriod'
+import { homeReviewPromise, reviewTiming } from '../../lib/reviewCopy'
 import { StartHere } from '../../components/student/StartHere'
 import { brand } from '../../lib/brand'
 import { PreviewLink as Link } from '../../contexts/PreviewNavigationContext'
@@ -96,7 +97,9 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
       .then((res) => {
         if (request !== dashboardRequest.current) return
         if (res.data) {
-          setData(res.data.dashboard)
+          // A saved copy can't say what opening the course now would mean.
+          const dashboard = res.data.dashboard
+          setData(res.fromCache && dashboard.capabilities ? { ...dashboard, capabilities: { ...dashboard.capabilities, support_expires_if_opened_now: undefined } } : dashboard)
           setShowingSavedData(Boolean(res.fromCache))
           setLoadError(res.fromCache ? res.error : null)
           return
@@ -197,7 +200,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
     }
   }, [data])
 
-  if (loading) return <LoadingSpinner message="Loading Today…" />
+  if (loading || (data?.cohort && !previewData && selectedCohortId && data.cohort.id !== selectedCohortId)) return <LoadingSpinner message="Loading Today…" />
 
   if (loadError && !data) {
     return (
@@ -250,15 +253,16 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
   // Learners count lessons, never blocks (U-5.6), from the server's one count (U-0.5)
   // so Today, Learn, the student page and preview agree. Older cached payloads count here.
   const countedLessons = (data.modules || []).flatMap((mod) => mod.lessons)
+  const progressLabel = data.review_offer ? 'done or submitted' : 'done'
   const lessonsDone = progress?.completed_lessons ?? countedLessons.filter((lesson) => lesson.completed).length
   const lessonTotal = progress?.total_lessons ?? countedLessons.length
 
   return (
     <div className="app-page max-w-5xl">
       {previewBanner}
-      {!previewData && !showingSavedData && <CourseCompletionStatus completion={data.course_completion} />}
+      {!previewData && !showingSavedData && <CourseCompletionStatus legacyReview={!data.review_offer} completion={data.course_completion} />}
       {data.start_here && !previewData && <StartHere key={data.cohort?.id} data={data} onDismiss={() => setData(current => current && current.cohort?.id === data.cohort?.id ? { ...current, start_here: false } : current)} />}
-      {!paused && data.capabilities?.read_only && <p className="rounded-2xl border border-line bg-surface-sunken p-4 font-semibold text-ink">Past course · review only</p>}
+      {!paused && data.capabilities?.read_only && <p className="rounded-2xl border border-line bg-surface-sunken p-4 font-semibold text-ink">{data.review_offer ? 'Past course · read only' : 'Past course · review only'}</p>}
       {showingSavedData && (
         <div className="rounded-2xl border border-warning-line bg-warning-soft px-4 py-3 text-sm text-warning-ink">
           Showing saved data while your connection catches up.
@@ -273,11 +277,12 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
         <p className="mt-1 text-sm text-ink-muted">
           {data.cohort && <RecordLink record={{ type: 'cohort', id: data.cohort.id }} variant="plain" touchTarget linkClassName="min-w-11 sm:min-w-0" className="font-normal text-ink-muted">{data.cohort.name}</RecordLink>}
           {!library && !paused && !courseNotOpen && progress && (
-            <> · <span className="tabular-nums">{lessonsDone} of {lessonTotal} {lessonTotal === 1 ? 'lesson' : 'lessons'} done</span></>
+            <> · <span className="tabular-nums">{lessonsDone} of {lessonTotal} {lessonTotal === 1 ? 'lesson' : 'lessons'} {progressLabel}</span></>
           )}
         </p>
+        {!(weeklyPlan?.plan_kind === 'self_paced' && !paused && weeklyPlan.enrolled && !courseNotOpen) && (!data.start_here || previewData) && data.capabilities?.live_support === false && data.capabilities.features?.help_requests !== false && helpPeriodText(data.capabilities) && <p className="text-sm text-ink-secondary">{helpPeriodText(data.capabilities)}</p>}
         {!library && !paused && !courseNotOpen && progress && (
-          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Course progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage} aria-valuetext={`${percentage}% of the course done`}>
+          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Course progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage} aria-valuetext={`${percentage}% of the course ${progressLabel}`}>
             <div className="h-full origin-left rounded-full bg-action-primary" style={{ transform: `scaleX(${Math.min(Math.max(percentage, 0), 100) / 100})` }} />
           </div>
         )}
@@ -316,7 +321,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
             <NextAction
               label={<Badge tone="pending" icon={<Clock className="h-3.5 w-3.5" aria-hidden="true" />}>Waiting for review</Badge>}
               title="Everything open is submitted"
-              detail={`Your instructor will review ${derived.awaitingReviewCount === 1 ? 'one piece of work' : `${derived.awaitingReviewCount} pieces of work`} — ${reviewTiming(data.review_response_time)}. Feedback will show up on the lesson and here.`}
+              detail={homeReviewPromise(data) || `Your instructor will review ${derived.awaitingReviewCount === 1 ? 'one piece of work' : `${derived.awaitingReviewCount} pieces of work`} — ${reviewTiming(data.review_response_time)}. Feedback will show up on the lesson and here.`}
             />
           ) : derived.nextLockedLesson ? (
             <NextAction
@@ -339,12 +344,12 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
         <section aria-labelledby="feedback-title" className="app-surface p-4 sm:p-5" data-region="feedback">
           <h2 id="feedback-title" className="flex items-center gap-2 text-base font-semibold text-ink">
             <RotateCcw className="h-4 w-4 text-warning-ink" aria-hidden="true" />
-            {canHandIn ? 'Feedback to act on' : 'Feedback to review'}
+            {canHandIn ? 'Feedback to act on' : data.review_offer ? 'Feedback' : 'Feedback to review'}
           </h2>
           <ul className="mt-2 divide-y divide-line">
             {redoItems.map((item) => {
               const resubmit = canHandIn && !item.submissions_closed && !['manual_complete', 'prework_github_sync'].includes(item.submission_type || '')
-              const note = item.submissions_closed ? 'Submissions are closed for this week' : item.submission_type === 'prework_github_sync' ? 'Update your code on GitHub — your instructor will re-check it' : item.submission_type === 'manual_complete' ? 'Read the feedback — your instructor will re-check this' : null
+              const note = item.submissions_closed ? 'Submissions are closed for this week' : item.submission_type === 'prework_github_sync' ? (data.review_offer ? 'Update your code on GitHub.' : 'Update your code on GitHub — your instructor will re-check it') : item.submission_type === 'manual_complete' ? (data.review_offer ? 'Read the feedback and update your work.' : 'Read the feedback — your instructor will re-check this') : null
               return (
                 <li key={item.submission_id}>
                   <Link to={previewLessonPath ? `${previewLessonPath(item.lesson_id)}#${item.content_block_id ? `block-${item.content_block_id}` : 'redo'}` : paths.redo(item.lesson_id, item.content_block_id)} className="pressable group flex min-h-14 items-center justify-between gap-3 rounded-lg py-3">
@@ -531,7 +536,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
             <span className="block text-sm text-ink-muted">{library
               ? <><span className="tabular-nums">{libraryLessons.length}</span> lessons to browse</>
               : data.overall_progress?.total_lessons !== undefined
-                ? <><span className="tabular-nums">{data.overall_progress.completed_lessons} of {data.overall_progress.total_lessons}</span> lessons done · open Learn</>
+                ? <><span className="tabular-nums">{data.overall_progress.completed_lessons} of {data.overall_progress.total_lessons}</span> lessons {progressLabel} · open Learn</>
                 : 'Open Learn'}</span>
           </span>
           <ArrowRight className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
@@ -554,7 +559,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
                       {complete && <Badge tone="success" icon={<CheckCircle2 className="h-3 w-3" aria-hidden="true" />}>Complete</Badge>}
                     </span>
                     <span className="mt-0.5 block text-sm text-ink-muted">
-                      {library ? `${mod.lessons.length} lessons` : <><span className="tabular-nums">{mod.completed_lessons ?? mod.lessons.filter((lesson) => lesson.completed).length} of {mod.total_lessons ?? mod.lessons.length}</span> lessons done</>}
+                      {library ? `${mod.lessons.length} lessons` : <><span className="tabular-nums">{mod.completed_lessons ?? mod.lessons.filter((lesson) => lesson.completed).length} of {mod.total_lessons ?? mod.lessons.length}</span> lessons {progressLabel}</>}
                       {lockedCount > 0 && <> · <span className="tabular-nums">{lockedCount}</span> locked</>}
                       {!mod.available && mod.unlock_date ? ` · unlocks ${formatDate(mod.unlock_date)}` : ''}
                     </span>

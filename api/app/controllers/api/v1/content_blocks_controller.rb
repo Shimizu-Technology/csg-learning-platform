@@ -6,17 +6,17 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      after_action :no_store_staff_response!, only: [ :index, :show, :create, :update, :generic_video_presign, :video_presign, :study_helper_final_project ]
+      after_action :no_store_staff_response!, only: [ :index, :show, :create, :update, :generic_video_presign, :video_presign, :study_helper_final_project, :course_review_work ]
       before_action :require_staff!, except: [ :video_stream, :video_progress ]
       before_action :require_student!, only: [ :video_progress ]
       include LessonEditAuthorization
       before_action :set_lesson, only: [ :index, :create ]
-      before_action :set_content_block, only: [ :show, :update, :destroy, :video_presign, :video_stream, :video_progress, :study_helper_final_project ]
+      before_action :set_content_block, only: [ :show, :update, :destroy, :video_presign, :video_stream, :video_progress, :study_helper_final_project, :course_review_work ]
       before_action :require_study_helper_owner!, only: [ :study_helper_final_project ]
       # Admins, or instructors with editing access for every cohort using the
       # lesson's curriculum (LessonEditAccess). Writes re-check in their
       # transaction before the lesson lock.
-      before_action -> { require_lesson_edit_access!(edited_lesson.curriculum_module.curriculum) }, only: [ :create, :update, :destroy, :video_presign ]
+      before_action -> { require_lesson_edit_access!(edited_lesson.curriculum_module.curriculum) }, only: [ :create, :update, :destroy, :video_presign, :course_review_work ]
       before_action :require_lesson_media_upload_access!, only: [ :generic_video_presign ]
       before_action :authorize_video_access!, only: [ :video_stream ]
       before_action :authorize_video_progress!, only: [ :video_progress ]
@@ -165,6 +165,45 @@ module Api
           content_block: { id: @content_block.id, study_helper_final_project: @content_block.study_helper_final_project },
           cleared_block_ids: cleared
         }
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
+      end
+
+      # PATCH /api/v1/content_blocks/:id/course_review_work
+      #
+      # Staff with lesson editing access: marks, moves, or clears the one block
+      # a course's review covers. Marking a second block in the curriculum
+      # returns 409 naming the currently marked block unless move: true is sent
+      # with replace_block_id naming that block.
+      def course_review_work
+        marked = params[:marked]
+        unless [ true, false ].include?(marked)
+          return render json: { errors: [ "marked must be true or false" ] }, status: :unprocessable_entity
+        end
+        move = params.key?(:move) ? params[:move] : false
+        unless [ true, false ].include?(move)
+          return render json: { errors: [ "move must be true or false" ] }, status: :unprocessable_entity
+        end
+        replacing = params[:replace_block_id]
+        unless replacing.nil? && !params.key?(:replace_block_id) || replacing.is_a?(Integer)
+          return render json: { errors: [ "replace_block_id must be a block id" ] }, status: :unprocessable_entity
+        end
+
+        curriculum = @content_block.lesson.curriculum_module.curriculum
+        cleared = CourseReviewWorkMark.new(
+          @content_block,
+          before_lock: -> { recheck_lesson_edit_access!(curriculum) }
+        ).call(marked: marked, move: move, replacing: replacing)
+        render json: {
+          content_block: { id: @content_block.id, course_review_work: @content_block.course_review_work },
+          cleared_block_ids: cleared
+        }
+      rescue CourseReviewWorkMark::Conflict => error
+        render json: {
+          error: error.message,
+          code: "course_review_work_already_marked",
+          current_block: CourseReviewWorkMark::Conflict.block_payload(error.current_block)
+        }, status: :conflict
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
@@ -525,6 +564,7 @@ module Api
           submission_config: cb.submission_config || {},
           **(cb.exercise_like? ? { study_helper_setting: cb.study_helper_setting } : {}),
           **(cb.exercise_like? || cb.study_helper_final_project ? { study_helper_final_project: cb.study_helper_final_project } : {}),
+          **(cb.exercise_like? || cb.course_review_work ? { course_review_work: cb.course_review_work } : {}),
           metadata: cb.metadata,
           s3_video_key: cb.s3_video_key,
           s3_video_content_type: cb.s3_video_content_type,

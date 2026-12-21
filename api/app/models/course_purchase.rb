@@ -42,7 +42,9 @@ class CoursePurchase < ApplicationRecord
       "guided_access_ends_at" => cohort.guided? ? cohort.guided_access_ends_at&.iso8601 : nil,
       "guided_support_ends_at" => cohort.guided? ? cohort.guided_support_ends_at&.iso8601 : nil,
       "guided_access_months" => cohort.guided? ? cohort.guided_access_months : nil,
-      "guided_support_weeks" => cohort.guided? ? cohort.guided_support_weeks : nil
+      "guided_support_weeks" => cohort.guided? ? cohort.guided_support_weeks : nil,
+      # The review promised at sale, kept with the purchase.
+      **(cohort.has_attribute?(:review_offer) ? cohort.course_review.transform_keys(&:to_s) : {})
     }
   end
 
@@ -189,7 +191,8 @@ class CoursePurchase < ApplicationRecord
   def granting_attempt
     return unless stripe_payment_intent_id && status == "paid" && !fulfillment_needs_attention?
 
-    payment_attempts.detect { |attempt| attempt.stripe_payment_intent_id == stripe_payment_intent_id }
+    # Only a payment that still stands; a reversed one no longer counts for the purchase.
+    payment_attempts.detect { |attempt| attempt.stripe_payment_intent_id == stripe_payment_intent_id && attempt.outcome == "paid" }
   end
 
   def resolved_for_test_release?
@@ -211,13 +214,49 @@ class CoursePurchase < ApplicationRecord
     payment_events.any?(&:reviewable?)
   end
 
+  # Each payment's access period, by attempt reference: set when the payment grants access,
+  # duplicates the current period, or takes it over. Payments from before periods were recorded have none.
+  ACCESS_PERIODS = "access_periods".freeze
+
+  def access_periods
+    periods = terms_snapshot.is_a?(Hash) ? terms_snapshot[ACCESS_PERIODS] : nil
+    periods.is_a?(Hash) ? periods : {}
+  end
+
+  def assign_access_period(attempt, period)
+    self.terms_snapshot = terms_snapshot.to_h.merge(ACCESS_PERIODS => access_periods.merge(attempt.reference => period))
+  end
+
+  # The newest period granted to this buyer for this course, nil when none is recorded.
+  def current_access_term
+    related_purchases.flat_map { |item| item.access_periods.values }.max
+  end
+
+  # A paid payment whose recorded period is over: an older period, or the current one after access ended.
+  def access_period_ended?(attempt)
+    period = access_periods[attempt.reference]
+    return false unless period
+
+    period != current_access_term || user.enrollments.where(cohort_id: cohort_id).where("access_expires_at <= ?", Time.current).exists?
+  end
+
+  def covers_access_period?(period)
+    payment_attempts.any? { |attempt| attempt.outcome == "paid" && access_periods[attempt.reference] == period }
+  end
+
   def related_purchases
     CoursePurchase.where(user_id: user_id, cohort_id: cohort_id, school_id: [ nil, school_id || cohort.school_id ])
   end
 
   def term_ended?
-    related_purchases.where("id > ?", id).where.not(stripe_payment_intent_id: nil).exists? ||
-      user.enrollments.where(cohort_id: cohort_id).where("access_expires_at <= ?", Time.current).exists?
+    current = current_access_term
+    replaced = if current && access_periods.any?
+      !covers_access_period?(current)
+    else
+      # Purchases from before access periods were recorded.
+      related_purchases.where("id > ?", id).where.not(stripe_payment_intent_id: nil).exists?
+    end
+    replaced || user.enrollments.where(cohort_id: cohort_id).where("access_expires_at <= ?", Time.current).exists?
   end
 
   def live_access?

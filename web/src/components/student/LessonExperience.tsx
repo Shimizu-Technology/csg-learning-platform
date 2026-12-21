@@ -22,6 +22,7 @@ import { RecordLink } from '../shared/RecordLink'
 import { StatusIcon } from '../shared/StatusBadge'
 import { LearningObjectivesPanel } from '../shared/LearningObjectivesPanel'
 import { formatLessonTitle } from '../../lib/lessonTitle'
+import { lessonAwaitsReview } from '../../lib/reviewCopy'
 import { PreviewLink } from '../../contexts/PreviewNavigationContext'
 
 export function LessonExperience({
@@ -210,6 +211,10 @@ export function LessonExperience({
       onRequestsRefresh={refreshHelp}
     />
   )
+  // The completion screen can open from any lesson, so it asks about the whole course.
+  const reviewPending = lesson.review_offer && navigation?.awaiting_review !== undefined
+    ? navigation.awaiting_review
+    : lessonAwaitsReview(lesson, lesson.content_blocks)
   if (onCompletionScreen)
     return (
       <article data-testid="course-complete" className="app-page mx-auto max-w-3xl">
@@ -221,16 +226,15 @@ export function LessonExperience({
             {completion ? completionLabel : `Course complete: You’ve finished ${outline?.course_title || 'your course'}.`}
           </h1>
           {completion
-            ? <p className="text-ink-secondary">{completion.course_completed ? 'You’ve finished the required work. You can return to your lessons while you have access.' : completion.all_work_handed_in ? 'Your instructor will confirm completion after reviewing your work.' : 'View the certificate issued by your school.'}</p>
+            ? <p className="text-ink-secondary">{completion.course_completed ? 'You’ve finished the required work. You can return to your lessons while you have access.' : completion.all_work_handed_in ? (!reviewPending ? 'You’ve handed in all required work in this course.' : 'Your instructor will confirm completion after reviewing your work.') : 'View the certificate issued by your school.'}</p>
             : <p className="text-ink-secondary">
-              {navigation?.counts.completed_lessons} of {navigation?.counts.total_lessons} lessons finished. Any work
-              waiting for review will still receive instructor feedback.
+              {navigation?.counts.completed_lessons} of {navigation?.counts.total_lessons} lessons finished.{!reviewPending ? '' : ' Any work waiting for review will still receive instructor feedback.'}
             </p>}
           {lesson.instructor && lesson.cohort_id && lesson.capabilities?.support_mode === 'guided_help' && lesson.capabilities?.features?.help_requests === true && (
             <PersonActions person={lesson.instructor} cohortId={lesson.cohort_id} />
           )}
           <LinkButton to={`/materials?cohort_id=${lesson.cohort_id}`} variant="secondary">
-            Review your course
+            {lesson.review_offer === 'none' ? 'Back to your course' : 'Review your course'}
           </LinkButton>
           <LinkButton to={`/dashboard?cohort_id=${lesson.cohort_id}`} variant="quiet">
             Back to Today

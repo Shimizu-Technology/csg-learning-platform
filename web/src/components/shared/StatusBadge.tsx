@@ -3,6 +3,7 @@ import { LEARNER_STATUS, type LearnerStatus } from '../../lib/learningStatus'
 import { Badge, type BadgeTone } from '../ui/Badge'
 
 const ICONS: Record<LearnerStatus, typeof Clock3> = {
+  submitted: CheckCircle2,
   done: CheckCircle2,
   awaiting_review: Clock3,
   redo: RotateCcw,

@@ -12,7 +12,7 @@ Backlog items: U-5.1, U-5.2, L-1.2, S-11, U-5.5, U-6.7, L-1.3, L-1.4.
 
 Acceptance:
 
-- Only an explicit, resolved `student_experience_v2: true` shows the new Today and My work. Off, unknown or a failed lookup keeps today's views. Cohort 3 (Lance) is Off and stays byte-identical, on web and native.
+- Only an explicit, resolved `student_experience_v2: true` shows the new Today and My work. Off, unknown or a failed lookup keeps today's views. Cohort 3 is Off and stays byte-identical, on web and native.
 - Every status, count and "next" comes from `LearnerProgress`. My work's counts equal its lists. Students see no staff data beyond the names of the people who graded or answered them.
 - Switched-off features disappear: help requests, office hours, learning plans and private meetings. Paused and alumni keep their rules.
 - 390/1280, light and dark, no horizontal scroll, 44px phone targets, reduced motion respected.
@@ -75,7 +75,7 @@ The audit's 18,552px came from production's longer course and "Week 37" schedule
 
 | Case | Behavior | Status |
 | --- | --- | --- |
-| T01 | Switch Off: `/dashboard` renders `Dashboard` with markup identical to rendering it directly; a stored snapshot of Lance's shape guards it. A cohort list without the key is not "on". The API payload has no `student_today` and its keys are otherwise unchanged. Browser Off pass at 1280/390, light/dark: no `data-today="v2"` and no My work link (28/28). | passed (unit, API, browser) |
+| T01 | Switch Off: `/dashboard` renders `Dashboard` with markup identical to rendering it directly; a stored snapshot of the running-program shape guards it. A cohort list without the key is not "on". The API payload has no `student_today` and its keys are otherwise unchanged. Browser Off pass at 1280/390, light/dark: no `data-today="v2"` and no My work link (28/28). | passed (unit, API, browser) |
 | T02 | One primary action (S-11): only Continue and Join use the primary style. The hero shows module, week, "Lesson 4 of 5" and "155 of 243 lessons". | passed (unit, browser) |
 | T03 | Needs you quotes the redo feedback as Markdown with the grader and when; its link opens `#block-:id`. On the lesson, the feedback card is the first thing in the block, 153px from the top at 1280 and 200px at 390. | passed (browser journey) |
 | T04 | View response links to `?help_request=:id`, marks the notification read and opens the dialog with the reply. After a reload the answer has left Needs you. The help button reads "View response". | passed (unit, browser journey) |
@@ -134,7 +134,7 @@ CodeRabbit raised 12 findings, all valid. Where they overlapped with the review 
 
 | Finding | Fix | Test |
 | --- | --- | --- |
-| P2 1: Today waited for the cohort list before requesting `/dashboard`, even for Lance. | `TodayRoute` starts the dashboard request during render (`lib/dashboardRequest.ts`), while the switch is still resolving. Whichever view renders takes it, so there's one request and no wait. Until the switch is known only the loading state shows, so Off never flashes the new view. W8.3 (#294) can use the same pattern for the lesson request. | `Today.test.tsx`: a hanging cohort list (switch Off and On) gets exactly one request at once and no view until known. |
+| P2 1: Today waited for the cohort list before requesting `/dashboard`, even for Off cohorts. | `TodayRoute` starts the dashboard request during render (`lib/dashboardRequest.ts`), while the switch is still resolving. Whichever view renders takes it, so there's one request and no wait. Until the switch is known only the loading state shows, so Off never flashes the new view. W8.3 (#294) can use the same pattern for the lesson request. | `Today.test.tsx`: a hanging cohort list (switch Off and On) gets exactly one request at once and no view until known. |
 | P2 2, 3: Ask about this feedback offered blocked graders and former instructors, so it ended in a 403/404 and support email. | `StaffContact` applies the conversation-creation rules: the cohort workspace's people, staff, not archived, no block either way. My work rows carry `ask_to` (the grader while reachable, else the cohort's `contact`, else nothing). The grader stays named. Today's Message, Ask to change it and Ask for a plan use `contact`. | API: a former instructor's row asks a current one, and blocked means no action. The offered contact really can be messaged (201). `MyWork.test.tsx`: the server-chosen person, no button when null. |
 | P2 4 / CodeRabbit 6: a link to an older answer showed the newest, and an open lesson didn't refresh. | The dialog shows the linked request. A new `help_request` on a lesson that's already open refetches the requests. Switch On only. | `MyWork.test.tsx`: older answer shown, refresh on query-only navigation. |
 | P2 5: the plan's Continue could target a redo in a closed week. | Continue uses the server's next step (`LearnerProgress#next_lesson`, in plan order). | `Today.test.tsx`. |
@@ -162,7 +162,7 @@ On `cb0a2f73`, this branch with `origin/main` at `59c4a3a8` (unchanged). Stages 
 
 A fresh harness on `cb0a2f73` (servers `68050`/`68089`, claimed, then stopped and dropped with `run clean`):
 
-- Switch Off, Lance's shape and the "before": **28/28**.
+- Switch Off, the running-program shape and the "before": **28/28**.
 - Switch On: **32/32**. That's 7 personas × 390/1280 × light/dark, plus the journeys at both widths and Show all under reduced motion. Phone targets were checked for width as well as height.
 - Measurements match the table above. The paused learner's first link is now the cohort record link in the heading.
 
@@ -217,7 +217,7 @@ Verification:
 - Suggest a catch-up plan: generate milestones from the remaining required work and a target date, for staff to adjust (decision 4). Students keep seeing only the agreed plan.
 - Staff "View as student" still previews today's Dashboard for Today; it doesn't build `student_today` for a previewed learner.
 - Native Today and My work in the redesign (W10), reading `student_today` and `/my_work`, and opening `help_request` on the lesson.
-- Cohort home lists sessions without Join (`StudentCohortHome`). When On, cohort home redirects to Learn and Today has the Join card, so that page only exists for Off cohorts and stays unchanged for Lance.
+- Cohort home lists sessions without Join (`StudentCohortHome`). When On, cohort home redirects to Learn and Today has the Join card, so that page only exists for Off cohorts and stays unchanged for the running cohort.
 - The weekly-plan projection still lists only this week's events. Today no longer reads it when On.
 - The self-paced Start here card sits above Today's hero (W8 PR 8.4).
 

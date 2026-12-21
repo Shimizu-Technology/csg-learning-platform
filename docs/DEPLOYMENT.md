@@ -1333,8 +1333,9 @@ rollout or resume a suspended old worker after activation.
 
 ## CI: transaction-pooler compatibility
 
-CI runs the full API suite twice: the existing direct PostgreSQL 16 job and
-`API / transaction pooler`. The latter installs Ubuntu's PgBouncer and uses the
+CI runs the full API suite three times: once in the direct PostgreSQL 16 job, and
+twice in `API / transaction pooler`, with prepared statements off in one job
+and on in the other. The pooler jobs install Ubuntu's PgBouncer and use the
 checked-in `.github/pgbouncer/pgbouncer.ini`: transaction mode, round-robin
 backend selection, and a six-connection server pool (two warm backends). Database creation and schema
 load use port 5432 directly; only tests use port 16432. This keeps CI fixture preparation away from the transaction pooler. The production-task subprocess tests use their own disposable local databases. Production prefers the optional matching direct migration secret; without it, the guarded build command uses the warned single-instance fallback described above.
@@ -1345,6 +1346,12 @@ message-delivery locking tests, without excluding pooler failures. Six slots acc
 connections plus test observers; two slots starve those tests. The direct
 job retains its existing parallel execution. Each job's Actions duration and
 the pooled test command's `time` output provide timing evidence.
+
+The pooled URL also sets `statement_limit=100000`. By default Rails keeps 1,000
+prepared statements per connection, then drops the oldest with a raw `DEALLOCATE`
+on PostgreSQL 16. PgBouncer renames statements, so that command fails and aborts
+the open test transaction. With random test order, this broke unrelated tests in
+some runs. Production is not affected, because it doesn't use prepared statements.
 
 Production explicitly sets `prepared_statements: false` (R-7). Neon documents
 protocol-level support since PgBouncer 1.22 and a non-configurable tracking limit
@@ -1358,7 +1365,8 @@ that drop/recreate columns, even with client cache resets. Keeping statements
 off avoids that plan-cache hazard during schema evolution and also works with
 older transaction poolers. Rails safely interpolates quoted literals when prepared statements are disabled; PostgreSQL logs can therefore contain literal values.
 
-The CI pooler URL explicitly disables prepared statements; a runtime assertion
+Each CI pooler URL sets prepared statements explicitly: off in one job, to match
+production, and on in the other. A runtime assertion
 checks the live adapter, and production config tests check the resolved production
 policy with the migration secret present and absent. Thus changing only the
 production YAML or only the pooled test URL fails CI. The full pooled suite

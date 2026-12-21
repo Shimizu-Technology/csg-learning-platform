@@ -394,9 +394,36 @@ it('uses a separate confirmation to test, open or close sales', async () => {
   await click('Close sales')
   expect(container.textContent).toContain('Existing buyers keep access')
   await click('Confirm: Close sales')
-  expect(api.updateCohort).toHaveBeenLastCalledWith(13, { sales_revision: 1, public_checkout_enabled: false })
+  expect(api.updateCohort).toHaveBeenLastCalledWith(13, { public_checkout_enabled: false })
   await show({ ...testing, blocked_reason: 'Wait for payment.' }, true)
   expect(container.textContent).toContain('Wait for payment.')
   expect(container.textContent).not.toContain('Open sales')
   expect(container.textContent).toContain('Refresh sales')
+
+  // Closed with a test purchase in progress: the same student can resume, and Close sales stays available.
+  await show({ ...testing, blocked_reason: 'Wait for payment.' }, false)
+  const buttons = () => [...container.querySelectorAll('button')].map(button => button.textContent)
+  expect(buttons()).toContain('Resume test')
+  expect(buttons()).toContain('Close sales')
+  expect(buttons()).not.toContain('Remove test student')
+  await click('Resume test')
+  await click('Confirm: Resume test')
+  expect(api.updateCohort).toHaveBeenLastCalledWith(13, expect.objectContaining({ test_student_email: 'student@example.test' }))
+})
+
+it('shows a non-blocking note in checkout readiness when no work is marked for review yet', async () => {
+  api.getSetupReadiness.mockResolvedValue({
+    data: {
+      readiness: { ...cohort.offering_readiness, catalog_copy: true, school_checkout_enabled: true, review_response_time_set: true },
+      course_review_work_marked: false,
+      course_review_work_block: null,
+      school_checkout: schoolCheckoutEnabled,
+      errors: [],
+    },
+  })
+  await render({ ...cohort, review_offer: 'project', instructor_response_target: 'within 5 Guam business days', course_review_work_marked: false })
+  await waitForReadiness()
+  expect(container.querySelector('[data-testid="readiness-missing-review-work"]')?.textContent)
+    .toContain('Needed for lessons (does not block checkout)')
+  expect(checkoutToggle()?.disabled).toBe(false)
 })

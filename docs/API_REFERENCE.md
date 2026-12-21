@@ -37,10 +37,10 @@ Every authenticated request records activity in `users.last_seen_at`, at most on
   "user": {
     "id": 1,
     "email": "student@example.com",
-    "first_name": "Kevin",
+    "first_name": "Maya",
     "last_name": "Santos",
     "role": "student",
-    "github_username": "kevinsantos",
+    "github_username": "mayasantos",
     "avatar_url": "https://...",
     "last_sign_in_at": "2026-04-07T10:00:00Z",
     "editor_preferences": { "mode": "markdown", "enter_sends": null }
@@ -100,9 +100,9 @@ Updates the current user's profile.
 ```json
 {
   "user": {
-    "first_name": "Kevin",
+    "first_name": "Maya",
     "last_name": "Santos",
-    "github_username": "kevinsantos"
+    "github_username": "mayasantos"
   }
 }
 ```
@@ -313,6 +313,12 @@ get `404`. Query counts do not grow with any of the page's lists. Sent with
 
 Returns role-appropriate dashboard data.
 
+For courses with a review offer, the learner dashboard, Today, My work, session enrollment cohort, outline and plans include `review_offer` and `instructor_response_target`. A missing target stays null. The existing `review_response_time` string is empty when no time applies. With no offer set, existing clients keep the original school or cohort timing.
+
+Only covered submissions appear in the waiting lists. My work returns other ungraded attempts in `submitted`, and Today links to them with `submitted_count`. Work rows identify coverage with `course_review_included`. Completed lessons with ungraded work outside the offer use the existing `done` status and `submitted_without_review: true` so clients can label them Submitted. Redos and grades remain visible.
+
+For self-paced courses, `GET /api/v1/course_outline?include_question_period=true` shows the deadline without starting the clock. Before first open, `support_expires_if_opened_now` is conditional and capped by lesson access. Once opened, `support_expires_at` is the exclusive end instant. Use the school time zone for both. Today includes these fields in `support`.
+
 Staff responses additionally include `dashboard.today`: a deterministic action inbox (`items`, per-kind `counts`, and `upcoming` today). Items rank help by age, then latest ungraded submissions by age, unread conversations, and quiet enrollments; ID breaks ties. Message text and exact web/native action paths are included. Quiet qualification comes from `AttentionProjection`; school/cohort feature switches remove help and scheduled events. The explicit `cohort_id` and existing staff permissions scope the response. Legacy fields remain available for installed mobile builds.
 
 **Student response:** Current cohort, pinned/unread announcements, unread notification count, modules with progress and unlock state, next lesson, current redo items, latest passing grades, resources, and upcoming office hours.
@@ -335,7 +341,7 @@ Lesson counts, `status_label` and `last_active_at` are additive; older payloads 
     "students": [
       {
         "user_id": 2,
-        "full_name": "Kevin Santos",
+        "full_name": "Maya Santos",
         "progress_percentage": 45.5,
         "completed_blocks": 58,
         "total_blocks": 128,
@@ -441,7 +447,7 @@ Pagination on `GET /api/v1/users` is opt-in because every current web and mobile
 {
   "user": {
     "email": "student@example.com",
-    "first_name": "Kevin",
+    "first_name": "Maya",
     "last_name": "Santos",
     "role": "student"
   }
@@ -566,6 +572,7 @@ Learner rows are updated in place (progress, submissions and their criterion res
 | `PATCH` | `/api/v1/content_blocks/:id` | Admin | Update block. `block_type` can't change once the block has learner work (422). Replacing or removing a video (hosted upload or link) that students have progress on returns 422 unless `confirm_watch_reset=true`, which resets that progress; old watch credit never carries over to new media |
 | `DELETE` | `/api/v1/content_blocks/:id` | Admin | Delete block; 422 when it has learner work |
 | `PATCH` | `/api/v1/content_blocks/:id/study_helper_final_project` | Platform owner | Body `{ "marked": true \| false }`. Marks the exercise or code challenge block as its course's final project for the AI study helper checks, or clears the mark. Marking clears any other mark in the course (`cleared_block_ids`). Audited as `study_helper.final_project_marked`. The mark isn't lesson content: the lesson's version doesn't advance, and block editor saves never change it. `422` for a non-exercise block or a non-boolean `marked` |
+| `PATCH` | `/api/v1/content_blocks/:id/course_review_work` | Staff with lesson edit access | Body `{ "marked": true \| false, "move"?: true \| false }`. Marks, moves, or clears the one exercise or code challenge block a course's review covers. At most one block in a curriculum can carry the mark: marking a second returns `409 course_review_work_already_marked` with `current_block` unless `move: true` is sent, in which case the previous mark is cleared (`cleared_block_ids`). Audited as `course_review.work_marked`. The lesson's version doesn't advance, and block editor saves never change it. `422` for a block students don't submit work on, or non-boolean flags. Changing a marked block to another type clears the mark |
 | `GET` | `/api/v1/study_helper/curricula/:curriculum_id/gate_records` | Platform owner | The course's study helper gate records, the version set this server runs, whether the course is ready (`readiness`: gate record for the running version set, plus every protected block in a published lesson has a staff solution and the marked final project is No AI help), and the marked final-project block |
 | `POST` | `/api/v1/study_helper/curricula/:curriculum_id/gate_records` | Platform owner | Body `{ version_set, report: { measures: [{ key, count, denominator }] }, approved_at, fixtures: [{ content_block_id, fingerprint, fingerprint_version }] }`. Records the version set that passed the launch gate for this course, audited as `study_helper.gate_recorded`. `422 course_not_protected` names the blocks while a protected block has no staff solution or the final project isn't No AI help; `422 version_set_not_running` when the set isn't this server's; `409 fixture_changed` when a fixture's solution or Stuck? box changed since the run; `409 already_recorded` for a second record of the same set |
 | `DELETE` | `/api/v1/study_helper/curricula/:curriculum_id/gate_records/:id` | Platform owner | Removes a gate record and its fixture rows, audited as `study_helper.gate_removed`. The course closes under that version set until a new record exists |

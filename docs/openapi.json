@@ -2896,6 +2896,74 @@
         ]
       }
     },
+    "/api/v1/content_blocks/{id}/course_review_work": {
+      "patch": {
+        "summary": "Mark, move, or unmark a block as its course's reviewed work",
+        "description": "Staff with lesson editing access. At most one block in a curriculum can carry the mark. Marking a second block returns 409 naming the currently marked block unless move is true. The lesson's version doesn't advance.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CourseReviewWorkMarkInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseReviewWorkMarkResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Staff member cannot edit lessons in this curriculum",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another block in this curriculum is already marked as the course's reviewed work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseReviewWorkMarkConflict"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not an exercise or code challenge block, or marked/move isn't a boolean",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/content_blocks/{id}/video_progress": {
       "patch": {
         "responses": {
@@ -6741,7 +6809,18 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "include_question_period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Include the self-paced question deadline or its estimate if the learner opens the course now."
+          }
+        ]
       }
     },
     "/api/v1/my_work": {
@@ -17474,6 +17553,17 @@
           "content_blocks_count": {
             "type": "number"
           },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
           "archived_at": {
             "type": [
               "null",
@@ -17816,6 +17906,10 @@
               "null",
               "number"
             ]
+          },
+          "support_expires_if_opened_now": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -18069,6 +18163,14 @@
           "study_helper_final_project": {
             "type": "boolean",
             "description": "Present for staff readers on exercise and code_challenge blocks, and on any block carrying the mark. True when the block is marked as its course's final project for the AI study helper checks (set by the platform owner, or by a course package)."
+          },
+          "course_review_work": {
+            "type": "boolean",
+            "description": "Present for staff readers on exercise and code_challenge blocks, and on any block carrying the mark. True when the block is marked as the one piece of work a course's review covers."
+          },
+          "course_review_included": {
+            "type": "boolean",
+            "description": "Present for learners and student previews. True only when this block carries the course review mark and the learner's own cohort includes a project or check-card review."
           },
           "study_helper_panel": {
             "type": "string",
@@ -23143,6 +23245,17 @@
                   "string",
                   "null"
                 ]
+              },
+              "review_offer": {
+                "$ref": "#/components/schemas/ReviewOffer",
+                "description": "Present for learners and student previews from the learner's cohort."
+              },
+              "instructor_response_target": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Present for learners and student previews from the learner's cohort."
               }
             },
             "required": [
@@ -24015,6 +24128,19 @@
           },
           "review_offer": {
             "$ref": "#/components/schemas/ReviewOffer"
+          },
+          "course_review_work_marked": {
+            "type": "boolean"
+          },
+          "course_review_work_block": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CourseReviewWorkBlockSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -25357,6 +25483,16 @@
             ],
             "additionalProperties": false
           },
+          "course_review_work_block": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CourseReviewWorkBlockSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "module": {
             "type": "object",
             "properties": {
@@ -26053,6 +26189,17 @@
           },
           "content_blocks_count": {
             "type": "number"
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
           },
           "archived_at": {
             "anyOf": [
@@ -27101,6 +27248,9 @@
           },
           "learner_status": {
             "$ref": "#/components/schemas/LearnerLessonStatus"
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -27190,6 +27340,17 @@
             "items": {
               "$ref": "#/components/schemas/PersonalLearningPlanRequirementChangesItem"
             }
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
           }
         },
         "required": [
@@ -27288,6 +27449,9 @@
           },
           "learner_status": {
             "$ref": "#/components/schemas/LearnerLessonStatus"
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -27397,6 +27561,9 @@
                       "learner_status": {
                         "$ref": "#/components/schemas/LearnerLessonStatus",
                         "description": "Included when projected from a personal learning plan."
+                      },
+                      "submitted_without_review": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -27542,6 +27709,17 @@
               "$ref": "#/components/schemas/WeeklyPlanRecordingCatchUpItem"
             },
             "description": "Included when the learner has an accessible enrollment."
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
           }
         },
         "required": [
@@ -27905,6 +28083,17 @@
           "course_completion": {
             "$ref": "#/components/schemas/CourseCompletionResponse",
             "description": "Legacy dashboard completion summary for courses using certificates."
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
           }
         },
         "required": [
@@ -28348,6 +28537,9 @@
           },
           "kind": {
             "$ref": "#/components/schemas/LessonKind"
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -30030,6 +30222,19 @@
               "school_checkout_enabled"
             ],
             "additionalProperties": false
+          },
+          "course_review_work_marked": {
+            "type": "boolean"
+          },
+          "course_review_work_block": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CourseReviewWorkBlockSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "school_checkout": {
             "type": "object",
@@ -32547,6 +32752,9 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "submitted_without_review": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -32636,6 +32844,20 @@
           },
           "attendance": {
             "$ref": "#/components/schemas/AttendanceSummary"
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "review_response_time": {
+            "type": "string"
           }
         },
         "required": [
@@ -33520,6 +33742,19 @@
                   "blocked_reason"
                 ],
                 "additionalProperties": false
+              },
+              "course_review_work_marked": {
+                "type": "boolean"
+              },
+              "course_review_work_block": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CourseReviewWorkBlockSummary"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -38127,6 +38362,9 @@
           "assigned": {
             "type": "boolean",
             "description": "Present on staff course outline reads with include_unassigned=true. False when the lesson is in the cohort curriculum but not assigned to this learner."
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -38557,6 +38795,27 @@
             ],
             "additionalProperties": false,
             "description": "Included only when the cohort has learner-chosen pace on (W9.1): the learner's own start, chosen pace and firm final date."
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "support_expires_at": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "support_expires_if_opened_now": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -38678,6 +38937,10 @@
           "course_completion": {
             "$ref": "#/components/schemas/CourseCompletionResponse",
             "description": "Present when the course has certificates enabled or the enrollment has an active certificate."
+          },
+          "awaiting_review": {
+            "type": "boolean",
+            "description": "For a course with a review option: whether any of the learner's work in the course is waiting for a review the course includes."
           }
         },
         "required": [
@@ -38722,7 +38985,8 @@
             "enum": [
               "redo",
               "waiting",
-              "graded"
+              "graded",
+              "submitted"
             ]
           },
           "cohort_id": {
@@ -38845,6 +39109,9 @@
             "type": "string",
             "format": "date-time",
             "description": "End of the target business day in Guam."
+          },
+          "course_review_included": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -38955,6 +39222,23 @@
               }
             ],
             "description": "Someone the learner can message about the course now (StaffContact): the reviewer if reachable, else another current instructor. Null hides message actions."
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "submitted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MyWorkItem"
+            }
           }
         },
         "required": [
@@ -39110,6 +39394,9 @@
               }
             ],
             "description": "Who Ask about this feedback messages: the grader while reachable, else the cohort contact. Null (and always null while waiting) means no action."
+          },
+          "course_review_included": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -39257,6 +39544,9 @@
           },
           "status": {
             "$ref": "#/components/schemas/LearnerLessonStatus"
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -39630,6 +39920,16 @@
               },
               "ended": {
                 "type": "boolean"
+              },
+              "support_expires_at": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "support_expires_if_opened_now": {
+                "type": "string",
+                "format": "date-time"
               }
             },
             "required": [
@@ -39712,6 +40012,21 @@
           "course_completion": {
             "$ref": "#/components/schemas/CourseCompletionResponse",
             "description": "Present when the course has certificates enabled or the enrollment has an active certificate."
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "submitted_count": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -41847,6 +42162,105 @@
         "required": [
           "content_block",
           "cleared_block_ids"
+        ],
+        "additionalProperties": false
+      },
+      "CourseReviewWorkBlockSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "lesson_id": {
+            "type": "integer"
+          },
+          "lesson_title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "lesson_id",
+          "lesson_title"
+        ],
+        "additionalProperties": false
+      },
+      "CourseReviewWorkMarkInput": {
+        "type": "object",
+        "properties": {
+          "marked": {
+            "type": "boolean"
+          },
+          "move": {
+            "type": "boolean"
+          },
+          "replace_block_id": {
+            "type": "integer",
+            "description": "With move: the block currently marked, as staff were shown it. If the mark has moved since, the request is refused with 409 naming the block marked now."
+          }
+        },
+        "required": [
+          "marked"
+        ],
+        "additionalProperties": false
+      },
+      "CourseReviewWorkMarkResponse": {
+        "type": "object",
+        "properties": {
+          "content_block": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "course_review_work": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "course_review_work"
+            ],
+            "additionalProperties": false
+          },
+          "cleared_block_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Other blocks in the curriculum whose course review mark this request cleared."
+          }
+        },
+        "required": [
+          "content_block",
+          "cleared_block_ids"
+        ],
+        "additionalProperties": false
+      },
+      "CourseReviewWorkMarkConflict": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "course_review_work_already_marked"
+            ]
+          },
+          "current_block": {
+            "$ref": "#/components/schemas/CourseReviewWorkBlockSummary"
+          }
+        },
+        "required": [
+          "error",
+          "code",
+          "current_block"
         ],
         "additionalProperties": false
       },
@@ -45971,6 +46385,9 @@
           },
           "available": {
             "type": "boolean"
+          },
+          "submitted_without_review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -46188,6 +46605,9 @@
                   },
                   "status": {
                     "$ref": "#/components/schemas/LearnerLessonStatus"
+                  },
+                  "submitted_without_review": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -46260,6 +46680,17 @@
                 "type": "null"
               }
             ]
+          },
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer",
+            "description": "Present for learners and student previews from the learner's cohort."
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for learners and student previews from the learner's cohort."
           }
         },
         "required": [
@@ -48074,6 +48505,28 @@
           },
           "purchase_terms": {
             "$ref": "#/components/schemas/CoursePurchaseTerms"
+          },
+          "course_review": {
+            "$ref": "#/components/schemas/CourseReview"
+          }
+        }
+      },
+      "CourseReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "review_offer",
+          "instructor_response_target"
+        ],
+        "properties": {
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer"
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -53232,6 +53685,12 @@
           "refunded_attempts": {
             "type": "object",
             "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "failed_attempts": {
+            "type": "array",
+            "items": {
               "type": "string"
             }
           }

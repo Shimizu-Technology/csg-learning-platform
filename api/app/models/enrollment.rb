@@ -372,6 +372,10 @@ class Enrollment < ApplicationRecord
     starts_on || [ in_cohort.start_date, first_opened_at&.in_time_zone(LearningCalendar.time_zone(school_id: in_cohort.school_id))&.to_date ].compact.max
   end
 
+  def support_end_from(opened_at, course = cohort)
+    [ opened_at + (self_paced_support_weeks || course.self_paced_support_weeks).weeks, access_expires_at ].compact.min
+  end
+
   def record_first_course_open!
     return record_personal_first_open! if cohort.personal_release?
     return unless cohort.self_paced?
@@ -384,7 +388,7 @@ class Enrollment < ApplicationRecord
       return if first_opened_at.present?
 
       opened_at = Time.current
-      update!(first_opened_at: opened_at, support_expires_at: [ opened_at + (self_paced_support_weeks || locked_cohort.self_paced_support_weeks).weeks, access_expires_at ].compact.min)
+      update!(first_opened_at: opened_at, support_expires_at: support_end_from(opened_at, locked_cohort))
       record_first_course_open_trigger!(cohort: locked_cohort, user: locked_user, occurred_at: opened_at)
       follow_first_open!
     end
