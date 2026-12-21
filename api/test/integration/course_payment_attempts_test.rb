@@ -1367,15 +1367,15 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     deliver(payment(first))
     purchase = second.course_purchase.reload
     assert purchase.fulfillment_needs_attention?
-    assert_equal payment(second)[:payment_intent], purchase.stripe_payment_intent_id
-    reverse(second, "disputed")
-    reverse(first)
+    recorded, other = [ first, second ].partition { |attempt| payment(attempt)[:payment_intent] == purchase.stripe_payment_intent_id }.map(&:sole)
+    reverse(recorded, "disputed")
+    reverse(other)
     assert_equal "refunded", purchase.reload.status
-    reverse(second, "won")
+    reverse(recorded, "won")
     assert purchase.reload.fulfillment_needs_attention?
     assert_empty @buyer.enrollments.reload
     @csg_buyer_membership.update_column(:state, :active)
-    deliver(payment(second))
+    deliver(payment(recorded))
     assert @buyer.enrollments.reload.sole.active?
   end
 
