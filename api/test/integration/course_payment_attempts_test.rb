@@ -38,6 +38,44 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a new payment after a late fixed-window purchase expired starts a new period" do
+    first = checkout("cs_late_window")
+    deliver(payment(first))
+    purchase = first.course_purchase.reload
+    purchase.update!(terms_snapshot: purchase.terms_snapshot.merge("fulfilled_after_access_end" => true))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_after_window")
+    deliver(payment(renewal))
+    assert @buyer.enrollments.with_read_access.exists?
+    refute_equal first.reload.access_period, renewal.reload.access_period
+    refute CoursePaymentEvent.where("event_key LIKE 'duplicate-%'").exists?
+  end
+
+  test "a replacement payment that restores access past the seat limit alerts staff" do
+    @course.update!(seat_limit: 1)
+    late, original = two_attempts
+    deliver(payment(original))
+    reverse(original)
+    other = create_user("another_seat", :student)
+    @csg.school_memberships.find_or_create_by!(user: other, role: :student, state: :active)
+    @course.enrollments.create!(user: other, school_id: @csg.id, curriculum_id: @course.curriculum_id, status: :active)
+    deliver(payment(late))
+    assert @buyer.enrollments.sole.active?
+    assert late.course_purchase.reload.over_capacity?
+    assert_includes CoursePaymentEvent.where("event_key LIKE 'transfer-%'").sole.message, "Over capacity"
+  end
+
+  test "a replacement payment after the period ended never asks staff to restore access" do
+    first, second = two_attempts
+    deliver(payment(second))
+    deliver(payment(first))
+    travel 13.months do
+      reverse(second)
+      transfer = CoursePaymentEvent.where("event_key LIKE 'transfer-%'").sole
+      refute_includes transfer.message, "restore access"
+    end
+  end
+
   test "a replacement payment during a membership pause waits for staff" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
     late, original = two_attempts
@@ -120,6 +158,11 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_nil purchase.granting_attempt
     assert_equal holder, holder.course_purchase.reload.granting_attempt
     assert_equal "duplicate-#{duplicate.reference}", CoursePaymentEvent.unresolved.sole.event_key
+    with_paid_checkouts([ duplicate ]) do
+      get "/api/v1/course_checkouts/#{purchase.id}/receipt", headers: auth_headers(@buyer, school_slug: "csg")
+      assert_response :ok
+      assert_equal "https://example.test/#{payment(duplicate)[:payment_intent]}", response.parsed_body["url"]
+    end
     reverse(duplicate)
     assert_equal "refunded", purchase.reload.status
     assert holder.course_purchase.reload.live_access?

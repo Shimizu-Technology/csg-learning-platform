@@ -128,7 +128,7 @@ class CoursePurchaseFulfillment
 
     # A new payment.
     holder = current_term && takeover_payment(others, current_term)
-    if holder && (holder.course_purchase.fulfilled_after_access_end? || !holder.course_purchase.access_period_ended?(holder))
+    if holder && !holder.course_purchase.access_period_ended?(holder)
       duplicate!(purchase, changed, holder.stripe_payment_intent_id) if changed.outcome == "paid"
     else
       payment = held.first
@@ -318,24 +318,28 @@ class CoursePurchaseFulfillment
 
   # Another standing payment now counts for the purchase. Only a new payment (`reactivate`) brings
   # back access; otherwise the enrollment is left as it is and staff hear when the learner has none.
-  def self.hand_over!(purchase, payment, previous, reactivate: false)
+  def self.hand_over!(purchase, payment, previous, reactivate: false, over_capacity: false)
     term = purchase.current_access_term
     unless reactivate
       CourseCheckout.close_other_sessions!(purchase)
       payment.apply_terms!
     end
     purchase.assign_access_period(payment, term) if term
-    purchase.update!(status: "paid", stripe_payment_intent_id: payment.stripe_payment_intent_id, checkout_url: nil)
+    purchase.update!(status: "paid", stripe_payment_intent_id: payment.stripe_payment_intent_id, checkout_url: nil,
+      **(over_capacity ? { over_capacity: true } : {}))
     settle_duplicate!(purchase, payment)
     enrollments = purchase.user.enrollments.where(cohort_id: purchase.cohort_id)
     enrollments.where(status: :dropped).update_all(status: Enrollment.statuses.fetch("active"), updated_at: Time.current) if reactivate
     intent = payment.stripe_payment_intent_id
     message = if enrollments.with_read_access.exists?
       "Payment #{previous} was reversed. Payment #{intent} now gives access. Keep this payment."
+    elsif purchase.access_period_ended?(payment)
+      "Payment #{previous} was reversed. Payment #{intent} now covers this purchase's ended course period. Keep this payment."
     else
       "Payment #{previous} was reversed. Payment #{intent} now covers this purchase, but the learner doesn’t have access now. " \
         "Keep this payment, and restore access if they should have it."
     end
+    message += " Over capacity: review enrollment." if over_capacity
     CoursePaymentEvent.report!(purchase, "transfer-#{payment.reference}-#{previous}", message,
       resolved_at: Time.current, resolution_note: "Access moved", stripe_states: { previous: previous, paid: intent })
   end
@@ -394,13 +398,13 @@ class CoursePurchaseFulfillment
         CheckoutGuidelineReceipt.copy_to_membership!(membership)
         context = SchoolContext.from_membership(membership)
       end
-      if transfer_from && purchase.user.enrollments.unexpired.exists?(cohort_id: cohort.id)
-        return hand_over!(purchase, payment, transfer_from, reactivate: true)
-      end
       # Never refuse or drop a paid learner if a late/expired session or
       # concurrent enrollment fills the cap: enroll anyway and alert admins.
       over_capacity = cohort.seat_limit.present? &&
         cohort.seats_taken(excluding_user_id: purchase.user_id) >= cohort.seat_limit
+      if transfer_from && purchase.user.enrollments.unexpired.exists?(cohort_id: cohort.id)
+        return hand_over!(purchase, payment, transfer_from, reactivate: true, over_capacity: over_capacity)
+      end
       sold = purchase.sold_terms
       enrollment = Enrollment.find_or_initialize_by(user: purchase.user, cohort: cohort)
       if context
