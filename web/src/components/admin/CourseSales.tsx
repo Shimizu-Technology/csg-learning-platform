@@ -22,6 +22,8 @@ export function CourseSales({ id, sales, enabled, ready, dirty, onChange }: {
   const blocked = sales.blocked_reason
   const testEmail = email.trim() || (!enabled && tester) || ''
   const canStart = ready && !dirty && (!enabled || tester) && !blocked
+  // The same test student can always pick up their test again; a purchase in progress only stops changes.
+  const canResume = !canStart && ready && !dirty && !enabled && Boolean(tester)
   const stage = enabled && ready ? (tester ? 'Testing' : 'Open')
     : !enabled && sales.revision ? 'Closed' : ready && !dirty ? 'Ready to test' : 'Not ready'
   const labels = { test: tester ? (enabled ? 'Change student' : 'Resume test') : 'Start test', open: 'Open sales', close: 'Close sales', remove: 'Remove test student' }
@@ -68,7 +70,7 @@ export function CourseSales({ id, sales, enabled, ready, dirty, onChange }: {
     {action ? <div className="space-y-3">
       <p role="status">{explanations[action]}</p>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={busy || ((action === 'open' || action === 'test') && !canStart)} onClick={() => void update(action)}>{busy ? 'Saving…' : `Confirm: ${labels[action]}`}</Button>
+        <Button disabled={busy || (action === 'open' && !canStart) || (action === 'test' && !canStart && !canResume)} onClick={() => void update(action)}>{busy ? 'Saving…' : `Confirm: ${labels[action]}`}</Button>
         <Button disabled={busy} variant="secondary" onClick={() => setAction(null)}>Cancel</Button>
       </div>
     </div> : <>
@@ -83,7 +85,9 @@ export function CourseSales({ id, sales, enabled, ready, dirty, onChange }: {
           <Button variant="secondary" disabled={!testEmail || busy} onClick={() => setAction('test')}>{labels.test}</Button>
           <Button disabled={busy || Boolean(email.trim())} onClick={() => setAction('open')}>Open sales</Button>
         </>}
-        {enabled && <Button variant="danger" disabled={busy} onClick={() => setAction('close')}>Close sales</Button>}
+        {canResume && <Button variant="secondary" disabled={busy} onClick={() => setAction('test')}>{labels.test}</Button>}
+        {/* Shown even when this page thinks sales are closed: another admin may have opened them. */}
+        <Button variant="danger" disabled={busy} onClick={() => setAction('close')}>Close sales</Button>
         {!enabled && tester && !blocked && <Button variant="secondary" disabled={busy} onClick={() => setAction('remove')}>Remove test student</Button>}
         {(blocked || error) && <Button variant="secondary" disabled={busy} onClick={() => void update(null)}>{busy ? 'Checking…' : 'Refresh sales'}</Button>}
       </div>

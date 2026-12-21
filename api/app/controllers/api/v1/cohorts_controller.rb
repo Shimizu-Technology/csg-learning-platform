@@ -450,7 +450,7 @@ module Api
       def lock_cohort_for_update!(extra_recipient_ids: [], baseline_curriculum_id: @cohort.curriculum_id)
         @locked_signer_review_recipients = nil
         curriculum_ids = []
-        if (cohort_params.keys & %w[curriculum_id status public_checkout_enabled course_delivery]).any?
+        if (cohort_params.keys & %w[curriculum_id status public_checkout_enabled course_delivery cohort_type start_date]).any?
           requested = Integer(cohort_params[:curriculum_id].to_s, 10, exception: false)
           curriculum_ids = [ @cohort.curriculum_id, requested ].compact.uniq.sort
           curricula = current_school_context ? current_school_context.scope(Curriculum) : Curriculum.all
@@ -687,6 +687,7 @@ module Api
         continue_lesson = dashboard_modules.flat_map { |mod| mod[:lessons] }.find { |lesson| lesson[:available] }
 
         {
+          **(cohort[:review_offer] ? cohort.learner_review : {}),
           enrolled: true,
           user: { id: 0, full_name: "Student Preview", role: "student" },
           cohort: {

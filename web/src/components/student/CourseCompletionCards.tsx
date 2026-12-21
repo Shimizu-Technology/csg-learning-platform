@@ -83,13 +83,13 @@ function LearnerCertificate({ certificate, enrollmentId, editable }: { certifica
   </section>
 }
 
-export function CourseCompletionStatus({ completion, editable }: { completion?: CourseCompletion; editable?: boolean }) {
+export function CourseCompletionStatus({ completion, editable, legacyReview = true }: { completion?: CourseCompletion; editable?: boolean; legacyReview?: boolean }) {
   if (!completion || !(completion.all_work_handed_in || completion.course_completed || completion.certificate)) return null
 
   return <div className="space-y-4">
     {(completion.course_completed || completion.all_work_handed_in) && <div className="app-surface p-5">
       <h2 className="font-bold text-ink">{completion.course_completed ? 'Course completed' : 'All work handed in'}</h2>
-      {!completion.course_completed && <p className="mt-1 text-sm text-ink-secondary">Your instructor will confirm completion after reviewing your work.</p>}
+      {legacyReview && !completion.course_completed && <p className="mt-1 text-sm text-ink-secondary">Your instructor will confirm completion after reviewing your work.</p>}
     </div>}
     <CourseCompletionCards completion={completion} editable={editable} />
   </div>

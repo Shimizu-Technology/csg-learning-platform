@@ -140,11 +140,16 @@ export function CourseCatalog() {
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted && isSignedIn && user && !user.is_staff) {
         setPurchaseReloadKey((key) => key + 1)
+        // Sales may have opened to everyone meanwhile: refresh what's on sale too, without a loading screen.
+        const request = slug
+          ? api.getCourseOffering(slug).then(result => result.data ? [result.data.offering] : null)
+          : api.getCourseOfferings().then(result => result.data ? result.data.offerings : null)
+        request.then((fresh) => { if (fresh) setOfferings(fresh) }).catch(() => {})
       }
     }
     window.addEventListener('pageshow', handlePageShow)
     return () => window.removeEventListener('pageshow', handlePageShow)
-  }, [isSignedIn, user])
+  }, [isSignedIn, user, slug])
 
   const requireCommunityStandardsForCheckout = (cohortId: number, version: string, resumeAfterAccept = true) => {
     setPendingCommunityCheckout({ cohortId, version, resumeAfterAccept, resumedFrom: resumePage })

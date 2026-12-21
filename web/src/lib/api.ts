@@ -1085,6 +1085,7 @@ export const api = {
       `/api/v1/course_outline${queryString({
         cohort_id: cohortId,
         student_id: studentId,
+        include_question_period: 'true',
         include_unassigned: options?.includeUnassigned ? 'true' : undefined,
       })}`,
     ),
@@ -2297,10 +2298,10 @@ export const api = {
     fetchApi<components['schemas']['ExerciseCheckPolicyResponse']>(`/api/v1/content_blocks/${blockId}/check_policy`, { method: 'DELETE' }),
   setStudyHelperFinalProject: (blockId: number, marked: boolean) =>
     fetchApi<components['schemas']['StudyHelperFinalProjectMarkResponse']>(`/api/v1/content_blocks/${blockId}/study_helper_final_project`, { method: 'PATCH', body: JSON.stringify({ marked }) }),
-  setCourseReviewWork: (blockId: number, marked: boolean, options?: { move?: boolean }) =>
+  setCourseReviewWork: (blockId: number, marked: boolean, options?: { move?: boolean; replaceBlockId?: number }) =>
     fetchApi<components['schemas']['CourseReviewWorkMarkResponse']>(`/api/v1/content_blocks/${blockId}/course_review_work`, {
       method: 'PATCH',
-      body: JSON.stringify(options?.move ? { marked, move: true } : { marked }),
+      body: JSON.stringify(options?.move ? { marked, move: true, ...(options.replaceBlockId !== undefined ? { replace_block_id: options.replaceBlockId } : {}) } : { marked }),
     }),
   saveLessonBlockEditor: (id: number, lesson: LessonBlockEditorInput['lesson']) =>
     fetchApi<LessonBlockEditorResponse>(`/api/v1/lessons/${id}/block_editor`, {

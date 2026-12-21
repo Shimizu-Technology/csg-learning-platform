@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   blockReviewMode,
+  homeReviewPromise,
   courseReviewLine,
   lessonReviewPromise,
   lessonSubmittedConfirmation,
@@ -119,4 +120,18 @@ describe('lesson review helpers', () => {
       legacyResponseTime: 'usually reviewed within 2 days',
     })).toBe('Submitted. Your instructor will review it — usually within 2 days. Feedback will appear here.')
   })
+})
+
+it.each([
+  ['within 5 Guam business days', ' within 5 Guam business days.'],
+  ['usually reviewed within 2 days', ' usually within 2 days.'],
+  ['2 days.', ' within 2 days.'],
+  [null, '.'],
+])('reads the course time as a sentence (%s)', (instructor_response_target, ending) => {
+  for (const name of ['Taylor', undefined]) {
+    const who = name || 'Your instructor'
+    expect(homeReviewPromise({ review_offer: 'project', instructor_response_target }, name)).toBe(`${who} will review your project${ending}`)
+    expect(homeReviewPromise({ review_offer: 'check_card', instructor_response_target }, name)).toBe(`${who} will send one written reply to your check card${ending}`)
+    expect(homeReviewPromise({ review_offer: 'none', instructor_response_target }, name)).toBe('')
+  }
 })

@@ -24,10 +24,11 @@ class LearningPlanProjection
     end
     next_lesson = @progress.next_lesson
     {
+      **(@enrollment.cohort[:review_offer] ? @enrollment.cohort.course_review : {}),
       title: @plan.title, description: @plan.description, target_date: @plan.target_date,
       next_check_in_on: @plan.next_check_in_on, updated_at: @plan.updated_at.iso8601(6),
       required_count: required.size, completed_count: required.count { |lesson| completed?(lesson) },
-      awaiting_review_count: required.count { |lesson| @progress.lesson_progress(lesson).review_status == LessonReviewStatus::AWAITING_REVIEW },
+      awaiting_review_count: required.count { |lesson| @progress.student_fields(@progress.lesson_progress(lesson))[:review_status] == LessonReviewStatus::AWAITING_REVIEW },
       submission_deadlines: required.reject { |lesson| completed?(lesson) }.filter_map do |lesson|
         window = @progress.lesson_progress(lesson).submission_window
         next unless window[:submissions_close_at] || window[:submissions_closed]
@@ -57,8 +58,7 @@ class LearningPlanProjection
   def lesson_json(lesson)
     {
       lesson_id: lesson.id, module_id: lesson.module_id, title: lesson.title, required: @plan.required?(lesson),
-      available: available?(lesson), completed: completed?(lesson), learner_status: @progress.lesson_progress(lesson).status,
-      review_status: @progress.lesson_progress(lesson).review_status
+      available: available?(lesson), completed: completed?(lesson), **@progress.student_fields(@progress.lesson_progress(lesson))
     }
   end
 end

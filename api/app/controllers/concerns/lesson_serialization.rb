@@ -40,7 +40,7 @@ module LessonSerialization
       cohort = active_enrollment.cohort
       json[:required] = active_enrollment.lesson_required?(lesson)
       json[:cohort_id] = cohort.id
-      json[:capabilities] = EnrollmentCapabilities.for(active_enrollment, context: context)
+      json[:capabilities] = EnrollmentCapabilities.for(active_enrollment, include_question_period: true, context: context)
       mod_gh = (cohort.settings || {}).dig("module_github_config", lesson.module_id.to_s) || {}
       requires_github = mod_gh["requires_github"] || false
       json[:requires_github] = requires_github
@@ -135,8 +135,7 @@ module LessonSerialization
           block[:course_review_work] = cb.course_review_work if cb.exercise_like? || cb.course_review_work
           block[:study_helper_check] = study_helper_checks[cb.id] if study_helper_checks.key?(cb.id)
         elsif feature_cohort
-          block[:course_review_included] = cb.course_review_work && cb.exercise_like? &&
-            ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(submission_type) && %w[project check_card].include?(feature_cohort[:review_offer])
+          block[:course_review_included] = cb.course_review_included?(feature_cohort, submission_type)
         end
 
         block[:study_helper_panel] = study_helper_panels[cb.id] if study_helper_panels.key?(cb.id)

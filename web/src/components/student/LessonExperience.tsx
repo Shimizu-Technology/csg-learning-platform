@@ -211,7 +211,10 @@ export function LessonExperience({
       onRequestsRefresh={refreshHelp}
     />
   )
-  const reviewPending = lessonAwaitsReview(lesson, lesson.content_blocks)
+  // The completion screen can open from any lesson, so it asks about the whole course.
+  const reviewPending = lesson.review_offer && navigation?.awaiting_review !== undefined
+    ? navigation.awaiting_review
+    : lessonAwaitsReview(lesson, lesson.content_blocks)
   if (onCompletionScreen)
     return (
       <article data-testid="course-complete" className="app-page mx-auto max-w-3xl">

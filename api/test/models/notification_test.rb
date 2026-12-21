@@ -34,6 +34,13 @@ class NotificationTest < ModelCoverageTestCase
     assert_equal "/announcements/#{school_wide.id}", Notification.new(user: student, notifiable: school_wide, notification_type: :announcement, title: "Holiday", path: "/x").destination_path
   end
 
+  test "an alert only a newer release understands is left out" do
+    row = Notification.create!(user: staff, notifiable: sample_message, notification_type: :system, title: "Payment", path: "/channels/1")
+    assert_includes Notification.visible_to(staff), row
+    row.update_columns(notifiable_type: "CoursePaymentEvent")
+    assert_not Notification.visible_to(staff).exists?(row.id)
+  end
+
   test "AiSpendLedger notifications are admin-only under Notification.visible_to" do
     assert_includes Notification::ADMIN_ONLY_NOTIFIABLES, "AiSpendLedger"
 

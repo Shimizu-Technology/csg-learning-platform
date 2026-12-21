@@ -5,7 +5,9 @@
 #
 # At most one block in a curriculum can carry the mark, across published, draft,
 # and archived lessons. Marking a second block raises Conflict naming the
-# currently marked block unless `move: true` is passed explicitly; moving clears
+# currently marked block unless `move: true` is passed explicitly with
+# `replacing:` naming that block (the one staff were shown); if the mark has
+# moved since, it raises Conflict again with the block marked now. Moving clears
 # the previous mark before saving the new one. Each changed block writes
 # `course_review.work_marked` from its model callback.
 #
@@ -44,7 +46,7 @@ class CourseReviewWorkMark
   end
 
   # Returns the ids of the other blocks whose mark was cleared.
-  def call(marked:, move: false)
+  def call(marked:, move: false, replacing: nil)
     curriculum_id = @block.lesson.curriculum_module.curriculum_id
     ApplicationRecord.transaction do
       Curriculum.lock_for_content!(curriculum_id, "FOR UPDATE")
@@ -56,7 +58,7 @@ class CourseReviewWorkMark
 
       others = blocks.select { |item| item.id != @block.id && item.course_review_work }
 
-      if marked && others.any? && !move
+      if marked && others.any? && (!move || others.map(&:id) != [ replacing ])
         raise Conflict.new(others.first)
       end
 

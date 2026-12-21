@@ -313,6 +313,12 @@ get `404`. Query counts do not grow with any of the page's lists. Sent with
 
 Returns role-appropriate dashboard data.
 
+For courses with a review offer, the learner dashboard, Today, My work, session enrollment cohort, outline and plans include `review_offer` and `instructor_response_target`. A missing target stays null. The existing `review_response_time` string is empty when no time applies. With no offer set, existing clients keep the original school or cohort timing.
+
+Only covered submissions appear in the waiting lists. My work returns other ungraded attempts in `submitted`, and Today links to them with `submitted_count`. Work rows identify coverage with `course_review_included`. Completed lessons with ungraded work outside the offer use the existing `done` status and `submitted_without_review: true` so clients can label them Submitted. Redos and grades remain visible.
+
+For self-paced courses, `GET /api/v1/course_outline?include_question_period=true` shows the deadline without starting the clock. Before first open, `support_expires_if_opened_now` is conditional and capped by lesson access. Once opened, `support_expires_at` is the exclusive end instant. Use the school time zone for both. Today includes these fields in `support`.
+
 Staff responses additionally include `dashboard.today`: a deterministic action inbox (`items`, per-kind `counts`, and `upcoming` today). Items rank help by age, then latest ungraded submissions by age, unread conversations, and quiet enrollments; ID breaks ties. Message text and exact web/native action paths are included. Quiet qualification comes from `AttentionProjection`; school/cohort feature switches remove help and scheduled events. The explicit `cohort_id` and existing staff permissions scope the response. Legacy fields remain available for installed mobile builds.
 
 **Student response:** Current cohort, pinned/unread announcements, unread notification count, modules with progress and unlock state, next lesson, current redo items, latest passing grades, resources, and upcoming office hours.

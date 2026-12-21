@@ -205,6 +205,7 @@ module Api
                 required: entry ? entry.required : enrollment.lesson_required?(lesson),
                 review_status: entry ? entry.review_status : LessonReviewStatus.for(lesson, submissions_by_block),
                 learner_status: entry&.status,
+                **(entry&.completed && learner_progress.submitted_without_review?(entry) ? { submitted_without_review: true } : {}),
                 submission_window: learner_progress.submission_window(lesson),
                 assigned: assigned,
                 available: entry&.available || false,
@@ -261,6 +262,7 @@ module Api
 
         no_store_scoped_staff_response!
         render json: {
+          **(cohort[:review_offer] ? cohort.learner_review : {}),
           **CourseCompletion.staff_summary(enrollment),
           **staff_attendance(enrollment),
           personal_plan: LearningPlanProjection.new(enrollment, progress: learner_progress).call,

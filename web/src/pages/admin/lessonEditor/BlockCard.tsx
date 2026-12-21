@@ -79,6 +79,7 @@ interface BlockCardProps {
   currentCourseReviewWorkBlock?: CourseReviewWorkBlockSummary | null
   /** Course staff who can edit the block: the mark saved on its own, outside the draft. */
   onCourseReviewWorkMarked?: (result: { id: number; marked: boolean; clearedIds: number[] }) => void
+  onCourseReviewWorkPending?: (pending: boolean) => void
   courseReviewWorkDisabled?: boolean
   /** Platform owner only: set this block to No AI help and save the lesson. */
   onSetNoAiHelp?: () => void
@@ -92,7 +93,7 @@ interface BlockCardProps {
 export function BlockCard({
   block, lessonVideos = [], showUnder, solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
-  finalProject = false, onFinalProjectMarked, courseReviewWork = false, currentCourseReviewWorkBlock, onCourseReviewWorkMarked, courseReviewWorkDisabled = false, onSetNoAiHelp, setNoAiHelpDisabled, lessonDirty, studyHelperCheck,
+  finalProject = false, onFinalProjectMarked, courseReviewWork = false, currentCourseReviewWorkBlock, onCourseReviewWorkMarked, onCourseReviewWorkPending, courseReviewWorkDisabled = false, onSetNoAiHelp, setNoAiHelpDisabled, lessonDirty, studyHelperCheck,
 }: BlockCardProps) {
   const id = useId()
   const bodyEditor = useRef<MarkdownEditorHandle | null>(null)
@@ -461,6 +462,7 @@ export function BlockCard({
             currentMarkedBlock={currentCourseReviewWorkBlock}
             disabled={readOnly || courseReviewWorkDisabled}
             onMarked={onCourseReviewWorkMarked}
+            onPendingChange={onCourseReviewWorkPending}
           />
         )}
 

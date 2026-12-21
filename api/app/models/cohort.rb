@@ -204,6 +204,14 @@ class Cohort < ApplicationRecord
     { review_offer: offer, instructor_response_target: target }
   end
 
+  # Installed clients display the original string field directly.
+  def learner_review(setting: nil)
+    review = course_review(setting: setting)
+    return { review_response_time: review[:instructor_response_target] } unless review[:review_offer]
+
+    review.merge(review_response_time: review[:instructor_response_target].to_s)
+  end
+
   def effective_review_response_time(setting: nil)
     review_response_time.presence ||
       (setting || SchoolSetting.for_school_id(self[:school_id]))&.review_response_time ||

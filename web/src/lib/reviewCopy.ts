@@ -129,3 +129,24 @@ export function lessonSubmittedConfirmation(options: {
   }
   return `${prefix} Your instructor will review it — ${reviewTiming(legacyResponseTime)}. Feedback will appear here.`
 }
+
+/** The course-card promise away from the lesson where feedback is posted. */
+export function homeReviewPromise(course: CourseReviewContext, reviewer?: string | null): string {
+  if (!course.review_offer || course.review_offer === 'none') return ''
+  const name = reviewer?.trim()
+  const line = courseReviewLine(course).replace(/\.$/, '')
+  if (course.review_offer === 'check_card') {
+    return `${name || 'Your instructor'} will send ${line.replace(/^One /, 'one ')}.`
+  }
+  return `${line.replace(/^Your instructor/, () => name || 'Your instructor')}.`
+}
+
+export function waitingReviewLine(course: CourseReviewContext & {
+  reviewer?: { full_name: string } | null
+  review_response_time?: string | null
+}): string {
+  const name = course.reviewer?.full_name.split(' ')[0]
+  if (course.review_offer) return homeReviewPromise(course, name)
+  const timing = reviewTiming(course.review_response_time)
+  return name ? `${name} ${timing.replace(/^usually\s+/i, 'usually reviews ')}` : `Your instructor will review it, ${timing}`
+}

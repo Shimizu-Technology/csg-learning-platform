@@ -7201,7 +7201,10 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Include the self-paced question deadline or its estimate if the learner opens the course now. */
+                    include_question_period?: boolean;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -14947,6 +14950,8 @@ export interface components {
             support_expires_at: null | string;
             access_expires_at: null | string;
             support_instructor_id: null | number;
+            /** Format: date-time */
+            support_expires_if_opened_now?: string;
         };
         LessonObjective: {
             alignment_id: number;
@@ -16070,6 +16075,10 @@ export interface components {
                     [key: string]: boolean;
                 };
                 review_response_time?: string | null;
+                /** @description Present for learners and student previews from the learner's cohort. */
+                review_offer?: components["schemas"]["ReviewOffer"];
+                /** @description Present for learners and student previews from the learner's cohort. */
+                instructor_response_target?: string | null;
             };
             status: string;
             enrolled_at: string | null;
@@ -16990,6 +16999,7 @@ export interface components {
             completed: boolean;
             review_status: "awaiting_review" | "redo_requested" | "reviewed" | null;
             learner_status: components["schemas"]["LearnerLessonStatus"];
+            submitted_without_review?: boolean;
         };
         PersonalLearningPlan: {
             submission_deadlines: components["schemas"]["PersonalLearningPlanSubmissionDeadlinesItem"][];
@@ -17004,6 +17014,10 @@ export interface components {
             milestones: components["schemas"]["PersonalLearningPlanMilestonesItem"][];
             next_lesson: components["schemas"]["PersonalPlanLesson"] | null;
             requirement_changes: components["schemas"]["PersonalLearningPlanRequirementChangesItem"][];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            review_offer?: components["schemas"]["ReviewOffer"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            instructor_response_target?: string | null;
         };
         WeeklyPlanLessonItem: {
             id: string;
@@ -17022,6 +17036,7 @@ export interface components {
             submission_close_at: string | null;
             submissions_closed: boolean;
             learner_status: components["schemas"]["LearnerLessonStatus"];
+            submitted_without_review?: boolean;
         };
         WeeklyPlan: {
             /** @description Included when the learner has an accessible enrollment; personal_plan can be null. */
@@ -17053,6 +17068,7 @@ export interface components {
                     review_status?: "awaiting_review" | "redo_requested" | "reviewed" | null;
                     /** @description Included when projected from a personal learning plan. */
                     learner_status?: components["schemas"]["LearnerLessonStatus"];
+                    submitted_without_review?: boolean;
                 } | null;
             };
             /** @description Included when the learner has an accessible enrollment. */
@@ -17094,6 +17110,10 @@ export interface components {
             upcoming_unlocks?: components["schemas"]["WeeklyPlanUpcomingUnlocksItem"][];
             /** @description Included when the learner has an accessible enrollment. */
             recording_catch_up?: components["schemas"]["WeeklyPlanRecordingCatchUpItem"][];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            review_offer?: components["schemas"]["ReviewOffer"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            instructor_response_target?: string | null;
         };
         WeeklyPlanResponse: {
             weekly_plan: components["schemas"]["WeeklyPlan"];
@@ -17200,6 +17220,10 @@ export interface components {
             student_today?: components["schemas"]["StudentToday"];
             /** @description Legacy dashboard completion summary for courses using certificates. */
             course_completion?: components["schemas"]["CourseCompletionResponse"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            review_offer?: components["schemas"]["ReviewOffer"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            instructor_response_target?: string | null;
         };
         InviteState: "not_sent" | "queued" | "sent" | "failed" | "expired" | "accepted";
         UserEnrollment: {
@@ -17279,6 +17303,7 @@ export interface components {
             submission_window: components["schemas"]["SubmissionWindowStatus"];
             learner_status: components["schemas"]["LearnerLessonStatus"];
             kind: components["schemas"]["LessonKind"];
+            submitted_without_review?: boolean;
         };
         StudentDashboardModule: {
             id: number;
@@ -18210,6 +18235,7 @@ export interface components {
                             graded_at: string | null;
                         } | null;
                     }[];
+                    submitted_without_review?: boolean;
                 }[];
             }[];
             recent_activity: {
@@ -18221,6 +18247,11 @@ export interface components {
             can_message: boolean;
             course_certificate?: components["schemas"]["StaffCourseCertificate"];
             attendance?: components["schemas"]["AttendanceSummary"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            review_offer?: components["schemas"]["ReviewOffer"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            instructor_response_target?: string | null;
+            review_response_time?: string;
         };
         CohortModuleLearning: {
             id: number;
@@ -19411,6 +19442,7 @@ export interface components {
             submission_window?: components["schemas"]["SubmissionWindowStatus"];
             /** @description Present on staff course outline reads with include_unassigned=true. False when the lesson is in the cohort curriculum but not assigned to this learner. */
             assigned?: boolean;
+            submitted_without_review?: boolean;
         };
         CourseOutlineNextLesson: {
             id: number;
@@ -19497,6 +19529,13 @@ export interface components {
                 /** @description The plan is a chosen pace with a final project, so its end date is the final project's due date. */
                 final_project: boolean;
             };
+            /** @description Present for learners and student previews from the learner's cohort. */
+            review_offer?: components["schemas"]["ReviewOffer"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            instructor_response_target?: string | null;
+            support_expires_at?: null | string;
+            /** Format: date-time */
+            support_expires_if_opened_now?: string;
         };
         CourseOutlineResponse: {
             outline: components["schemas"]["CourseOutline"];
@@ -19525,6 +19564,8 @@ export interface components {
             next_redo: boolean;
             /** @description Present when the course has certificates enabled or the enrollment has an active certificate. */
             course_completion?: components["schemas"]["CourseCompletionResponse"];
+            /** @description For a course with a review option: whether any of the learner's work in the course is waiting for a review the course includes. */
+            awaiting_review?: boolean;
         };
         /** @description A person named on a learner page: only an id and a name. */
         PersonName: {
@@ -19535,7 +19576,7 @@ export interface components {
         MyWorkItem: {
             submission_id: number;
             /** @enum {string} */
-            status: "redo" | "waiting" | "graded";
+            status: "redo" | "waiting" | "graded" | "submitted";
             cohort_id: number;
             lesson_id: number;
             content_block_id: number;
@@ -19567,6 +19608,7 @@ export interface components {
              * @description End of the target business day in Guam.
              */
             expected_review_by?: string;
+            course_review_included?: boolean;
         };
         /** @description A learner's submitted work in one cohort (MyWork): redos, work waiting for review, and graded work. */
         MyWork: {
@@ -19588,6 +19630,11 @@ export interface components {
             graded: components["schemas"]["MyWorkItem"][];
             /** @description Someone the learner can message about the course now (StaffContact): the reviewer if reachable, else another current instructor. Null hides message actions. */
             contact: components["schemas"]["PersonName"] | null;
+            /** @description Present for learners and student previews from the learner's cohort. */
+            review_offer?: components["schemas"]["ReviewOffer"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            instructor_response_target?: string | null;
+            submitted?: components["schemas"]["MyWorkItem"][];
         };
         MyWorkResponse: {
             my_work: components["schemas"]["MyWork"];
@@ -19620,6 +19667,7 @@ export interface components {
             kind: "redo";
             /** @description Who Ask about this feedback messages: the grader while reachable, else the cohort contact. Null (and always null while waiting) means no action. */
             ask_to: components["schemas"]["PersonName"] | null;
+            course_review_included?: boolean;
         };
         /** @description A staff reply to the learner's help request whose notification is unread. */
         StudentTodayHelpAnswer: {
@@ -19652,6 +19700,7 @@ export interface components {
             due_on: string | null;
             available: boolean;
             status: components["schemas"]["LearnerLessonStatus"];
+            submitted_without_review?: boolean;
         };
         /** @description The redesigned student Today (StudentToday). Every status, count and next step comes from LearnerProgress. */
         StudentToday: {
@@ -19724,6 +19773,9 @@ export interface components {
                 live_support: boolean;
                 ends_on: string | null;
                 ended: boolean;
+                support_expires_at?: null | string;
+                /** Format: date-time */
+                support_expires_if_opened_now?: string;
             };
             recently_added: {
                 id: number;
@@ -19744,6 +19796,11 @@ export interface components {
             personal_pace?: components["schemas"]["PersonalPace"];
             /** @description Present when the course has certificates enabled or the enrollment has an active certificate. */
             course_completion?: components["schemas"]["CourseCompletionResponse"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            review_offer?: components["schemas"]["ReviewOffer"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            instructor_response_target?: string | null;
+            submitted_count?: number;
         };
         CourseReceiptResponse: {
             /** Format: uri */
@@ -20236,6 +20293,8 @@ export interface components {
         CourseReviewWorkMarkInput: {
             marked: boolean;
             move?: boolean;
+            /** @description With move: the block currently marked, as staff were shown it. If the mark has moved since, the request is refused with 409 naming the block marked now. */
+            replace_block_id?: number;
         };
         CourseReviewWorkMarkResponse: {
             content_block: {
@@ -21265,6 +21324,7 @@ export interface components {
             kind: components["schemas"]["LessonKind"];
             status: components["schemas"]["LearnerLessonStatus"];
             available: boolean;
+            submitted_without_review?: boolean;
         };
         /** @description The first milestone that isn't done, with its lessons. */
         PersonalPaceNextMilestone: {
@@ -21318,6 +21378,7 @@ export interface components {
                 title: string;
                 due_on: string;
                 status: components["schemas"]["LearnerLessonStatus"];
+                submitted_without_review?: boolean;
             } | null;
             next_milestone: components["schemas"]["PersonalPaceNextMilestone"] | null;
             milestones: components["schemas"]["PersonalPaceMilestone"][];
@@ -21331,6 +21392,10 @@ export interface components {
                 full_name: string;
             } | null;
             chosen_at: string | null;
+            /** @description Present for learners and student previews from the learner's cohort. */
+            review_offer?: components["schemas"]["ReviewOffer"];
+            /** @description Present for learners and student previews from the learner's cohort. */
+            instructor_response_target?: string | null;
         };
         PersonalPaceResponse: {
             /** @description Null when the cohort has no learner-chosen pace. */

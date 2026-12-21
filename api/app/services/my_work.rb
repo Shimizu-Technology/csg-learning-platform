@@ -24,17 +24,18 @@ class MyWork
 
   def call
     needs_you = items(@progress.redo_submissions, "redo")
-    waiting = items(@progress.awaiting_review_submissions, "waiting")
+    waiting = items(@progress.student_waiting, "waiting")
     graded = items(@progress.graded_submissions, "graded")
     {
       cohort: { id: @cohort.id, name: @cohort.name },
       read_only: !@enrollment.active?,
-      review_response_time: @cohort.effective_review_response_time,
+      **@cohort.learner_review,
       reviewer: reviewer_json,
       contact: person_json(contact),
       counts: { needs_you: needs_you.size, waiting: waiting.size, graded: graded.size },
       needs_you: needs_you,
       waiting: waiting,
+      **(@cohort[:review_offer] ? { submitted: items(@progress.awaiting_review_submissions - @progress.student_waiting, "submitted") } : {}),
       graded: graded
     }
   end
@@ -124,6 +125,7 @@ class MyWork
     grader = graders[submission.graded_by_id]
     {
       submission_id: submission.id,
+      **(@cohort[:review_offer] ? { course_review_included: block.course_review_included?(@cohort, submission_type) } : {}),
       status: status,
       cohort_id: @cohort.id,
       lesson_id: lesson.id,
@@ -134,11 +136,11 @@ class MyWork
       week: @cohort.self_paced? || @cohort.alumni? || mod.nil? ? nil : (mod.day_offset.to_i + lesson.release_day) / 7 + 1,
       attempt: submission.num_submissions,
       grade: submission.grade,
-      feedback: status == "waiting" ? nil : submission.feedback,
+      feedback: submission.grade.nil? ? nil : submission.feedback,
       submitted_at: submission.created_at,
       graded_at: submission.graded_at,
       grader: person_json(grader),
-      ask_to: status == "waiting" ? nil : person_json(grader && eligible.include?(grader.id) ? grader : contact),
+      ask_to: submission.grade.nil? ? nil : person_json(grader && eligible.include?(grader.id) ? grader : contact),
       submission_type: submission_type,
       submissions_closed: window[:submissions_closed],
       can_resubmit: status == "redo" && @enrollment.active? && entry.available && !window[:submissions_closed] && !%w[manual_complete prework_github_sync].include?(submission_type),
@@ -149,8 +151,12 @@ class MyWork
   def review_target(submission, status)
     return {} unless status == "waiting" && @cohort.review_sla_business_days.present?
 
-    setting = @scoped ? SchoolSetting.for_school_id(@cohort.school_id) : SchoolSetting.current
-    @review_sla ||= ReviewSla.new(holidays: setting&.review_sla_holidays || [], school_id: @cohort.school_id)
+    return {} if @cohort[:review_offer]
+
+    @review_sla ||= begin
+      setting = @scoped ? SchoolSetting.for_school_id(@cohort.school_id) : SchoolSetting.current
+      ReviewSla.new(holidays: setting&.review_sla_holidays || [], school_id: @cohort.school_id)
+    end
     target = @review_sla.call(submitted_at: submission.created_at, business_days: @cohort.review_sla_business_days)
     { expected_review_on: target[:expected_on], expected_review_by: target[:expected_by] }
   end
