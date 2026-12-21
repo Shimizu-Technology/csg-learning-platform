@@ -966,7 +966,8 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       interleavings(left, right.drop(1)).map { |rest| [ [ :b, right.first ], *rest ] }
   end
   { "a newer purchase and an older late payment" => :late_duplicate, "a renewal and an older late payment after an expired term" => :renewal_with_late_payment,
-    "a renewal and a late payment on the purchase that paid the expired term" => :renewal_with_late_payment_on_expired_purchase }.each do |setup, builder|
+    "a renewal and a late payment on the purchase that paid the expired term" => :renewal_with_late_payment_on_expired_purchase,
+    "a renewal and a late payment on an expired purchase whose own payment was then refunded" => :renewal_with_late_payment_after_expired_refund }.each do |setup, builder|
     SCRIPTS.product(SCRIPTS).flat_map { |left, right| interleavings(left, right) }.uniq.each do |order|
       label = order.map { |payment, step| "#{payment}:#{step}" }.join(" ")
       test "with #{setup}, access follows the standing payments (#{label.presence || "no change"})" do
@@ -984,6 +985,8 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
           enrollment = @buyer.enrollments.sole.reload
           assert_equal access, enrollment.active? && enrollment.access_expires_at.future?, "access after #{payment}:#{step}"
           assert_equal dates, enrollment.attributes.slice(*dates.keys), "the period's dates after #{payment}:#{step}" if access
+          prompts = CoursePaymentEvent.unresolved.where("event_key LIKE 'duplicate-%'").count
+          assert_equal [ outcomes.values.count("paid") - 1, 0 ].max, prompts, "refund prompts after #{payment}:#{step}"
         end
         refute CoursePaymentEvent.unresolved.where("event_key NOT LIKE 'duplicate-%'").exists?, "only extra payments wait on staff"
       end
@@ -1008,10 +1011,10 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
   end
 
   test "payments for ended periods never hold up the next renewal" do
-    renewal_with_late_payment_on_expired_purchase
-    prompts = CoursePaymentEvent.unresolved.where("event_key LIKE 'duplicate-%'")
-    assert_equal 1, prompts.count, "The extra payment for the renewed period waits on staff"
-    prompts.each { |event| event.update!(resolved_at: Time.current, resolution_note: "Refunded in Stripe", stripe_states: { refunded: true }) }
+    _renewal, late = renewal_with_late_payment_on_expired_purchase
+    assert_equal 1, CoursePaymentEvent.unresolved.where("event_key LIKE 'duplicate-%'").count, "The extra payment waits on staff"
+    reverse(late)
+    refute CoursePaymentEvent.unresolved.exists?
     @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
     assert_equal "pending", checkout("cs_second_renewal").outcome
   end
@@ -1027,6 +1030,68 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert renewal.course_purchase.reload.live_access?
     refute CoursePaymentEvent.unresolved.where("event_key LIKE 'duplicate-%'").exists?
     assert_match(/Course access did not change/, second.course_purchase.payment_events.where("event_key LIKE 'dispute-won-%'").sole.message)
+  end
+
+  test "refunding the last standing payment removes access even after staff restored it" do
+    first, second = two_attempts
+    deliver(payment(second))
+    deliver(payment(first))
+    enrollment = @buyer.enrollments.sole
+    reverse(second, "disputed")
+    reverse(first)
+    assert enrollment.reload.dropped?
+    reverse(second, "won")
+    assert_equal [ "paid", payment(second)[:payment_intent] ], second.course_purchase.reload.attributes.values_at("status", "stripe_payment_intent_id")
+    enrollment.update!(status: :active)
+    reverse(second)
+    assert enrollment.reload.dropped?
+  end
+
+  test "refunding the payment for an expired term keeps the renewal and its refund prompt" do
+    renewal, late = renewal_with_late_payment_on_expired_purchase
+    dates = @buyer.enrollments.sole.attributes.slice("access_expires_at", "support_expires_at")
+    expired = late.course_purchase.payment_attempts.where(outcome: "paid").where.not(id: late.id).sole
+    reverse(expired)
+    assert @buyer.enrollments.sole.reload.active?
+    assert_equal dates, @buyer.enrollments.sole.attributes.slice(*dates.keys)
+    assert_equal renewal, renewal.course_purchase.reload.granting_attempt
+    assert late.course_purchase.payment_events.unresolved.exists?(event_key: "duplicate-#{late.reference}")
+    assert_empty CoursePaymentEvent.where("event_key LIKE 'transfer-%'")
+  end
+
+  test "a payment disputed before it was confirmed counts once the dispute closes in the school’s favor" do
+    attempt = checkout("cs_dispute_first")
+    reverse(attempt, "disputed")
+    assert_empty @buyer.enrollments
+    reverse(attempt, "won")
+    assert_equal [ "paid", "paid" ], [ attempt.reload.outcome, attempt.course_purchase.reload.status ]
+    assert attempt.course_purchase.live_access?
+    deliver(payment(attempt))
+    assert_equal 1, @buyer.enrollments.count
+    assert attempt.course_purchase.reload.live_access?
+  end
+
+  test "an extra payment disputed before it was confirmed still gets a refund prompt" do
+    first, second = two_attempts
+    reverse(second)
+    third = checkout("cs_dispute_extra")
+    deliver(payment(third))
+    reverse(first, "disputed")
+    reverse(first, "won")
+    assert first.course_purchase.payment_events.unresolved.exists?(event_key: "duplicate-#{first.reference}")
+    deliver(payment(first))
+    assert_equal 1, CoursePaymentEvent.unresolved.where("event_key LIKE 'duplicate-%'").count
+    assert_equal third, third.course_purchase.reload.granting_attempt
+  end
+
+  test "a dispute win still asks for a refund of the extra payment after staff remove access" do
+    _first, third = late_duplicate
+    reverse(third, "disputed")
+    @buyer.enrollments.sole.update!(status: :dropped)
+    reverse(third, "won")
+    prompt = third.course_purchase.payment_events.unresolved.find_by!(event_key: "duplicate-#{third.reference}")
+    assert_match(/refund only the extra payment #{payment(third)[:payment_intent]}.*#{NO_ACCESS_NOTE}/, prompt.message)
+    assert @buyer.enrollments.sole.reload.dropped?
   end
 
   test "a dispute win never brings back a learner staff removed" do
@@ -1435,6 +1500,13 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     deliver(payment(renewal))
     deliver(payment(first))
     [ renewal, first ]
+  end
+
+  # As above, then the payment for the expired term is refunded. It changes nothing about the renewal.
+  def renewal_with_late_payment_after_expired_refund
+    renewal, late = renewal_with_late_payment_on_expired_purchase
+    reverse(late.course_purchase.payment_attempts.where(outcome: "paid").where.not(id: late.id).sole)
+    [ renewal, late ]
   end
 
   # An older purchase's late payment arrives while a newer purchase gives access.
