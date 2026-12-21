@@ -121,3 +121,13 @@ it('keeps a chosen pace visible, read-only, after staff turn pace off', async ()
   expect(host.textContent).toContain('Your pace · 4 weeks')
   expect(button('Change pace')).toBeUndefined()
 })
+
+it('keeps the redo beside submitted work without a review label', async () => {
+  const next = chosen.next_milestone!
+  await render({ ...chosen, review_offer: 'none', next_milestone: {
+    ...next, lessons: next.lessons.map(lesson => ({ ...lesson, submitted_without_review: lesson.status === 'done' })),
+  } })
+  expect(host.textContent).toContain('Submitted')
+  expect(host.textContent).toContain('Redo')
+  expect(host.innerHTML).not.toMatch(/waiting for review/i)
+})

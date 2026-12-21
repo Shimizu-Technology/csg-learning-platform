@@ -173,7 +173,6 @@ function PersonalPlanExtras({ plan, hideRedos }: { plan: WeeklyPlan; hideRedos: 
     {!!plan.recording_catch_up?.length && <PlanSection title="Recording catch-up" icon={Film}>{plan.recording_catch_up.map((recording) => <Link key={recording.id} to={paths.recording(recording.recording_id, recording.cohort_id || plan.cohort?.id)} className="app-link block min-h-11 py-3">{recording.title}</Link>)}</PlanSection>}
     {plan.plan_kind === 'self_paced' && <div className="space-y-1 p-5 text-sm text-ink-secondary">
       {plan.capabilities?.access_expires_at && <p>Course access ends {formatShortDateTime(plan.capabilities.access_expires_at)}.</p>}
-      {plan.capabilities?.support_mode !== 'none' && plan.capabilities?.support_expires_at && <p>You can ask for help until {formatShortDateTime(plan.capabilities.support_expires_at)}.</p>}
     </div>}
     {plan.plan_kind === 'self_paced' && plan.cohort && <div className="p-5"><CourseSupport capabilities={plan.capabilities} cohortId={plan.cohort.id} contextLabel={plan.personal_plan?.title || plan.cohort.name} /></div>}
   </section>
@@ -189,12 +188,11 @@ function SelfPacedPlan({ plan, hideRedos }: { plan: WeeklyPlan; hideRedos: boole
     <div>
       <p className="app-eyebrow">Self-paced course</p>
       <h2 id="self-paced-title" className="mt-1 text-xl font-bold text-ink [overflow-wrap:anywhere]">{plan.cohort ? <RecordLink record={{ type: 'cohort', id: plan.cohort.id }} variant="plain" touchTarget className="font-bold">{plan.course_overview?.course_name || plan.cohort.name}</RecordLink> : plan.course_overview?.course_name || 'Your course'}</h2>
-      <p className="mt-2 text-sm text-ink-secondary">{next ? <>Next lesson: <LessonTitle id={next.lesson_id}>{next.title}</LessonTitle></> : 'Your available lessons are ready to review in Learn.'}</p>
-      <LinkButton className="mt-3" to={nextPath}>{next ? 'Continue course' : 'Review course'}<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
+      <p className="mt-2 text-sm text-ink-secondary">{next ? <>Next lesson: <LessonTitle id={next.lesson_id}>{next.title}</LessonTitle></> : plan.review_offer ? 'Open Learn to see your lessons.' : 'Your available lessons are ready to review in Learn.'}</p>
+      <LinkButton className="mt-3" to={nextPath}>{next ? 'Continue course' : plan.review_offer ? 'Open Learn' : 'Review course'}<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
     </div>
     <div className="space-y-1 text-sm text-ink-secondary">
       {plan.capabilities?.access_expires_at && <p>Course access ends {formatShortDateTime(plan.capabilities.access_expires_at)}.</p>}
-      {plan.capabilities?.support_mode !== 'none' && plan.capabilities?.support_expires_at && <p>You can ask for help until {formatShortDateTime(plan.capabilities.support_expires_at)}.</p>}
     </div>
     {plan.cohort && <CourseSupport capabilities={plan.capabilities} cohortId={plan.cohort.id} contextLabel={next?.title || plan.course_overview?.course_name || plan.cohort.name} contextPath={`${windowOrigin()}${nextPath}`} />}
     {redos.length > 0 && <PlanSection title="Redo first" icon={RotateCcw} iconClassName="text-warning-ink">

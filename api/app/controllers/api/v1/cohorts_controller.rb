@@ -134,11 +134,20 @@ module Api
         candidate.assign_attributes(authorized_cohort_params)
         candidate.valid?
         available = candidate.checkout_provider_available?(current_school_context)
-        render json: { readiness: candidate.setup_readiness(context: current_school_context), school_checkout: {
-          enabled: available && CourseCheckout.enabled?,
-          stripe_configured: available && ENV["STRIPE_RESTRICTED_KEY"].present?,
-          webhook_configured: available && CourseCheckout.webhook_ready?
-        }, errors: candidate.errors.full_messages }
+        review_work_block = %w[project check_card].include?(candidate[:review_offer]) ? candidate.course_review_work_block(context: current_school_context) : nil
+        render json: {
+          readiness: candidate.setup_readiness(context: current_school_context),
+          **(%w[project check_card].include?(candidate[:review_offer]) ? {
+            course_review_work_marked: review_work_block.present?,
+            course_review_work_block: review_work_block && CourseReviewWorkMark::Conflict.block_payload(review_work_block)
+          } : {}),
+          school_checkout: {
+            enabled: available && CourseCheckout.enabled?,
+            stripe_configured: available && ENV["STRIPE_RESTRICTED_KEY"].present?,
+            webhook_configured: available && CourseCheckout.webhook_ready?
+          },
+          errors: candidate.errors.full_messages
+        }
       end
 
       def verify_offering_price
@@ -190,7 +199,7 @@ module Api
             lock_cohort_for_update!(extra_recipient_ids:, baseline_curriculum_id:)
             @cohort.assign_attributes(authorized_cohort_params)
             sales = CourseSales.new(@cohort)
-            sales.close_for_new_delivery!
+            sales.close_when_no_longer_for_sale!
             if params.key?(:test_student_email) || params.key?(:sales_revision)
               require_school_provider_binding! unless @cohort.checkout_provider_available?(current_school_context)
               sales.assign!(params, students: checkout_students)
@@ -199,6 +208,7 @@ module Api
             @cohort.edited_by = current_user
             # null (or an empty list) turns learner-chosen pace off.
             @cohort.learner_pace_weeks = nil if params.key?(:learner_pace_weeks) && params[:learner_pace_weeks].blank?
+            sales.check_stale_close!
             sales_changed = @cohort.will_save_change_to_public_checkout_enabled? || @cohort.will_save_change_to_checkout_test_student_id?
             if sales_changed && @cohort.public_checkout_enabled?
               missing = @cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready }
@@ -441,7 +451,7 @@ module Api
       def lock_cohort_for_update!(extra_recipient_ids: [], baseline_curriculum_id: @cohort.curriculum_id)
         @locked_signer_review_recipients = nil
         curriculum_ids = []
-        if (cohort_params.keys & %w[curriculum_id status public_checkout_enabled course_delivery]).any?
+        if (cohort_params.keys & %w[curriculum_id status public_checkout_enabled course_delivery cohort_type start_date]).any?
           requested = Integer(cohort_params[:curriculum_id].to_s, 10, exception: false)
           curriculum_ids = [ @cohort.curriculum_id, requested ].compact.uniq.sort
           curricula = current_school_context ? current_school_context.scope(Curriculum) : Curriculum.all
@@ -678,6 +688,7 @@ module Api
         continue_lesson = dashboard_modules.flat_map { |mod| mod[:lessons] }.find { |lesson| lesson[:available] }
 
         {
+          **(cohort[:review_offer] ? cohort.learner_review : {}),
           enrolled: true,
           user: { id: 0, full_name: "Student Preview", role: "student" },
           cohort: {
@@ -926,6 +937,9 @@ module Api
         active_office_hours = OfficeHourSerializer.active_for(cohort)
         office_hours_payload = OfficeHourSerializer.collection_json(active_office_hours)
         features = FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort))
+        # Only on the cohort's own page: the list would look it up once per cohort.
+        shows_review_work = include_modules && %w[project check_card].include?(cohort[:review_offer])
+        review_work_block = shows_review_work ? cohort.course_review_work_block(context: current_school_context) : nil
         json = {
           id: cohort.id,
           features: features,
@@ -936,6 +950,10 @@ module Api
           unlisted: cohort.unlisted?,
           **cohort.seat_capacity(include_breakdown: current_school_admin?, context: current_school_context),
           **(cohort[:review_offer] ? cohort.course_review : {}),
+          **(shows_review_work ? {
+            course_review_work_marked: review_work_block.present?,
+            course_review_work_block: review_work_block && CourseReviewWorkMark::Conflict.block_payload(review_work_block)
+          } : {}),
           offering_readiness: cohort.offering_readiness(context: current_school_context),
           offering_price_verified: cohort.offering_price_verification,
           instructor_assigned: current_school_context ? cohort.current_instructor_assignments(context: current_school_context).exists? : cohort.instructors.not_archived.exists?,

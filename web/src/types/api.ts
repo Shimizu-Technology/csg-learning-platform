@@ -522,6 +522,10 @@ export interface CourseOfferingTerms {
   self_paced_support_weeks: number;
   purchase_terms_text?: string | null;
   purchase_terms_version?: string | null;
+  review_offer?: components['schemas']['ReviewOffer'];
+  instructor_response_target?: string | null;
+  course_review_work_marked?: boolean;
+  course_review_work_block?: components['schemas']['CourseReviewWorkBlockSummary'] | null;
   offering_readiness: Record<'curriculum_assigned' | 'price_set' | 'price_verified' | 'support_instructor_set' | 'published_content' | 'cohort_active', boolean> & { purchase_terms_set?: boolean; review_response_time_set?: boolean };
 }
 
@@ -818,6 +822,7 @@ export interface StudentProgressBlock {
 }
 
 export interface StudentProgressLesson {
+  submitted_without_review?: boolean;
   review_status?: 'awaiting_review' | 'redo_requested' | 'reviewed' | null;
   submission_window?: SubmissionWindowStatus;
   id: number;
@@ -858,6 +863,9 @@ export type StudentCommunication = components['schemas']['StudentCommunicationRe
 
 /** Compatibility view model; the complete current wire contract is StudentWorkspaceProgressResponse. */
 export interface StudentProgressResponse {
+  review_offer?: components['schemas']['ReviewOffer'];
+  instructor_response_target?: string | null;
+  review_response_time?: string;
   course_certificate?: components['schemas']['StaffCourseCertificate'];
   can_message?: boolean
   weekly_plan?: WeeklyPlan | null;

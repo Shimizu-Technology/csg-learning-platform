@@ -505,6 +505,22 @@ it('still opens checkout after the community guidelines when the buyer stays on 
   window.location.hash = ''
 })
 
+it('shows the course’s current review with terms the server sends back', async () => {
+  state.auth.isSignedIn = true
+  state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }
+  state.getCourseOfferings.mockResolvedValue({ data: { offerings: [{ ...offering, purchase_terms_required: true, purchase_terms_version: 'pt-old', purchase_terms_text: 'Placeholder old terms.', review_offer: 'project', instructor_response_target: 'within 5 Guam business days' }] } })
+  state.startCourseCheckout.mockResolvedValueOnce({ data: null, errorCode: 'purchase_terms_required', error: 'Review the course terms.',
+    errorPurchaseTerms: { version: 'pt-new', text: 'Placeholder new terms.' }, errorCourseReview: { review_offer: 'none', instructor_response_target: null } })
+  await render('/courses?offering_id=13&checkout=terms')
+  expect(container.textContent).toContain('Your instructor will review your project within 5 Guam business days.')
+  const button = (label: string) => [...container.querySelectorAll('button')].find(el => el.textContent?.includes(label))!
+  for (const box of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
+  await act(async () => button('Continue to secure checkout').click())
+  expect(container.textContent).toContain('Placeholder new terms.')
+  expect(container.textContent).toContain('No project review')
+  expect(container.textContent).not.toContain('review your project')
+})
+
 it('shows terms the server asks for when the course changed after the page loaded', async () => {
   state.auth.isSignedIn = true
   state.auth.user = { id: 1, email: 'buyer@example.com', community_policy: { version: '2026-08-17', accepted: true } }

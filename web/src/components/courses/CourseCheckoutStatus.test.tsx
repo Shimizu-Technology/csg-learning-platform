@@ -67,7 +67,7 @@ it.each(['failed', 'refunded'])('shows a recoverable %s state and stops polling'
   await render()
   expect(container.textContent).toContain(status === 'refunded' ? 'refunded' : 'couldn’t confirm')
   expect(container.textContent).toContain('Contact support')
-  expect(container.textContent).toContain('Reference #20')
+  expect(container.textContent).toContain('Reference #20 · Python')
   expect(container.querySelector('a[href^="mailto:"]')?.getAttribute('href')).toContain('reference%20%2320')
   await act(async () => vi.advanceTimersByTimeAsync(10000))
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledOnce()
@@ -184,6 +184,7 @@ it('requires two unticked purchase terms boxes before continuing when status inc
     error: 'The course terms changed. Review the updated terms and confirm both boxes to continue.',
     errorCode: 'purchase_terms_required',
     errorPurchaseTerms: { version: 'pt-status-v2', text: 'Placeholder status terms v2.' },
+    errorCourseReview: { review_offer: 'check_card', instructor_response_target: 'within 2 Guam business days' },
   })
 
   await render()
@@ -211,6 +212,8 @@ it('requires two unticked purchase terms boxes before continuing when status inc
   await act(async () => submit.click())
   expect(state.startCourseCheckout).toHaveBeenCalledWith(13, { purchaseTermsVersion: 'pt-status-v1', confirmedAdult: true })
   expect(container.textContent).toContain('Placeholder status terms v2.')
+  expect(container.textContent).toContain('One written reply to your check card within 2 Guam business days.')
+  expect(container.textContent).not.toContain('review your project')
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('The course terms changed')
   expect(boxes[0].checked).toBe(false)
   expect(boxes[1].checked).toBe(false)

@@ -480,7 +480,7 @@ export function Profile() {
         sessionEnrollments?.some((entry) => entry.cohort.id === enrollment.cohort_id && entry.cohort.features?.attendance === true)
       ).map((enrollment) => <LearnerAttendance key={enrollment.id} enabled cohortId={enrollment.cohort_id} showCohort />)}
       {data.enrollments.map((enrollment) => (
-        <CourseCompletionStatus key={enrollment.id} completion={enrollment.course_completion} />
+        <CourseCompletionStatus key={enrollment.id} legacyReview={!sessionEnrollments?.find((entry) => entry.cohort.id === enrollment.cohort_id)?.cohort.review_offer} completion={enrollment.course_completion} />
       ))}
     </div>
   )

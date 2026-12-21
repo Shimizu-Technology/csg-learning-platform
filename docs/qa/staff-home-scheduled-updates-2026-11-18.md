@@ -177,7 +177,7 @@ Retest at `af861072`:
   was run in-process against the harness database with push on the test adapter.
 - WebKit and mobile Safari; screen readers.
 - Student redesign switch: no student-facing output changes. `scheduled_for` and `read_summary` are
-  null on everything a student can see, so On and Off cohorts (Lance's Cohort 3 is Off) are unchanged.
+  null on everything a student can see, so On and Off cohorts (Cohort 3 is Off) are unchanged.
   This rests on the API tests, not a separate Off-cohort browser pass.
 
 ## Cleanup

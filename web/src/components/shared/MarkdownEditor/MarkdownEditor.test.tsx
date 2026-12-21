@@ -3,7 +3,7 @@ import { act, createRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Editor } from '@tiptap/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { lanceNov11Markdown } from '../../../lib/markdownFixtures'
+import { gitInitReplyMarkdown } from '../../../lib/markdownFixtures'
 import { MarkdownEditor, type MarkdownEditorHandle, type MarkdownEditorProps } from './MarkdownEditor'
 import { editorPreferencesKey, readEditorPreferences, writeEditorPreferences } from './preferences'
 
@@ -313,13 +313,13 @@ describe('Enter in the composer (§9.7)', () => {
 })
 
 describe('switching modes (§9.1, §9.2)', () => {
-  it("is lossless for Lance's reply, isn't an edit, and is remembered for the next editor", async () => {
-    const { ref, onChange, textarea, button, host } = await mount({ defaultValue: lanceNov11Markdown })
-    expect(ref.current!.getMarkdown()).toBe(lanceNov11Markdown)
+  it("is lossless for the git init reply, isn't an edit, and is remembered for the next editor", async () => {
+    const { ref, onChange, textarea, button, host } = await mount({ defaultValue: gitInitReplyMarkdown })
+    expect(ref.current!.getMarkdown()).toBe(gitInitReplyMarkdown)
     act(() => button('Markdown').click())
     // Focus stays in the editor: the text box has it right after the switch, before any frame or timer.
     expect(document.activeElement).toBe(textarea())
-    expect(textarea().value).toBe(lanceNov11Markdown)
+    expect(textarea().value).toBe(gitInitReplyMarkdown)
     // Then the live region announces the switch.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
     expect(textarea().getAttribute('aria-label')).toBe('Message, Markdown')
@@ -327,7 +327,7 @@ describe('switching modes (§9.1, §9.2)', () => {
     expect(host.querySelector('[aria-live="polite"]')!.textContent).toBe('Markdown mode. Same text, shown as Markdown.')
     act(() => button('Rich').click())
     await tick()
-    expect(ref.current!.getMarkdown()).toBe(lanceNov11Markdown)
+    expect(ref.current!.getMarkdown()).toBe(gitInitReplyMarkdown)
     act(() => button('Markdown').click())
     await tick()
     expect(onChange).not.toHaveBeenCalled()

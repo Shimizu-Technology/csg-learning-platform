@@ -18,6 +18,7 @@ class SchoolAuditEvent < ApplicationRecord
     cohort_email.update_email_queued cohort_email.update_email_reconfirmed cohort_email.update_email_stopped
     study_helper.block_setting_changed study_helper.final_project_marked study_helper.gate_recorded study_helper.gate_removed
     study_helper.block_check_recorded
+    course_review.work_marked
     calendar_subscriptions.paused_links_revoked
   ].freeze
 

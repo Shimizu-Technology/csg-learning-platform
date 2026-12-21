@@ -3,6 +3,7 @@ import { PausedLearningBanner } from '../../components/student/PausedLearningBan
 import { useStudentExperience } from '../../lib/studentExperience'
 import { InstructorMessageAction } from '../../components/student/InstructorMessageAction'
 import { schoolTimeDescription } from '../../lib/schoolTime'
+import { helpPeriodText } from '../../lib/helpPeriod'
 import { PreviewLink as Link } from '../../contexts/PreviewNavigationContext'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
@@ -17,7 +18,7 @@ import { LessonTitle } from '../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { lessonMatchesSearchQuery } from '../../lib/lessonTitle'
 import { ProgressBar } from '../../components/shared/ProgressBar'
-import { formatShortDate, formatViewerDateTime } from '../../lib/format'
+import { formatShortDate, formatShortDateTime, formatViewerDateTime } from '../../lib/format'
 import { markdownExcerpt } from '../../lib/plainText'
 import { LEARNER_STATUS, STATUS_TONE_CLASSES, learnerLessonStatus, lessonStatus as serverLessonStatus } from '../../lib/learningStatus'
 import { StatusBadge, StatusIcon } from '../../components/shared/StatusBadge'
@@ -54,7 +55,7 @@ function lessonStatus(lesson: LessonItem) {
   const status = serverLessonStatus(lesson)
   if (status === 'upcoming') return 'locked'
   if (status === 'awaiting_review') return 'submitted'
-  if (status === 'done') return 'completed'
+  if (status === 'done' || status === 'submitted') return 'completed'
   return 'ready'
 }
 
@@ -101,11 +102,14 @@ export function Materials({ previewData, disableStaffRedirect = false, previewLe
     document.getElementById(`learn-module-${openModuleId}`)?.scrollIntoView?.({ block: 'start' })
   }, [data, openModuleId])
   const materialsRequest = useRef(0)
-  const courseAccess = data?.course_access || (selectedEnrollment ? {
+  const courseAccess = data?.course_access || (!previewData && selectedEnrollment ? {
     course_delivery: selectedEnrollment.cohort.course_delivery,
     access_expires_at: selectedEnrollment.access_expires_at || null,
     support_expires_at: selectedEnrollment.support_expires_at || null,
   } : null)
+
+  const selfPaced = data?.capabilities?.live_support === false || courseAccess?.course_delivery === 'self_paced'
+  const lessonAccessEnd = data?.capabilities?.access_expires_at ?? courseAccess?.access_expires_at
 
   const loadMaterials = useCallback(() => {
     const request = ++materialsRequest.current
@@ -243,7 +247,7 @@ export function Materials({ previewData, disableStaffRedirect = false, previewLe
     }
   }, [data, filter, query])
 
-  if (loading) return <LoadingSpinner message="Loading Learn…" />
+  if (loading || (data?.cohort && !previewData && selectedCohortId && data.cohort.id !== selectedCohortId)) return <LoadingSpinner message="Loading Learn…" />
 
   if (loadError && !data) {
     return (
@@ -277,7 +281,7 @@ export function Materials({ previewData, disableStaffRedirect = false, previewLe
     { key: 'all', label: 'All', count: derived.totalLessons },
     { key: 'redo', label: 'Redo', count: derived.redoCount },
     ...(derived.submittedCount > 0 ? [{ key: 'submitted' as const, label: 'In review', count: derived.submittedCount }] : []),
-    { key: 'completed', label: 'Done', count: derived.completedCount },
+    { key: 'completed', label: data.review_offer ? 'Done or submitted' : 'Done', count: derived.completedCount },
     { key: 'locked', label: 'Locked', count: derived.lockedCount },
   ]
 
@@ -290,21 +294,26 @@ export function Materials({ previewData, disableStaffRedirect = false, previewLe
         </div>
       )}
       <header className="app-surface p-5 sm:p-6">
-        {data.capabilities?.live_support !== false && (courseAccess?.access_expires_at || courseAccess?.support_expires_at) && (
+        {!selfPaced && (courseAccess?.access_expires_at || courseAccess?.support_expires_at) && (
           <p className="mb-4 rounded-xl border border-info-line bg-info-soft px-4 py-3 text-xs font-semibold text-info-ink">
             {courseAccess.access_expires_at && `Lesson access through ${formatShortDate(new Date(new Date(courseAccess.access_expires_at).getTime() - 1))} (${schoolTimeDescription()}). `}
             {data.capabilities?.features?.help_requests !== false && courseAccess.support_expires_at && (new Date(courseAccess.support_expires_at) > new Date()
               ? `You can ask for help through ${formatShortDate(new Date(new Date(courseAccess.support_expires_at).getTime() - 1))} (${schoolTimeDescription()}).`
-              : 'The help period has ended; you can still review lessons during your access period.')}
+              : data.review_offer ? 'The help period has ended. Your lessons are still available.' : 'The help period has ended; you can still review lessons during your access period.')}
           </p>
         )}
-        {data.capabilities?.live_support === false && selectedEnrollment && <p className="mb-4 rounded-xl border border-info-line bg-info-soft px-4 py-3 text-xs font-semibold text-info-ink">Self-paced lesson access through {selectedEnrollment.access_expires_at ? formatShortDate(selectedEnrollment.access_expires_at) : 'your access period'}. {data.capabilities?.features?.help_requests === false ? null : selectedEnrollment.support_expires_at ? (new Date(selectedEnrollment.support_expires_at) > new Date() ? `You can ask for help through ${formatShortDate(selectedEnrollment.support_expires_at)}.` : 'The help period has ended.') : 'Your help period starts when you first open the course.'}</p>}
+        {selfPaced && (lessonAccessEnd || data.capabilities?.features?.help_requests !== false) && (
+          <p className="mb-4 rounded-xl border border-info-line bg-info-soft px-4 py-3 text-xs font-semibold text-info-ink">
+            {lessonAccessEnd && `Self-paced lesson access ends on ${formatShortDateTime(lessonAccessEnd)}. `}
+            {data.capabilities?.features?.help_requests !== false && (helpPeriodText(data.capabilities) || helpPeriodText(courseAccess ?? undefined) || 'Your help period starts when you first open the course.')}
+          </p>
+        )}
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0">
             <p className="app-eyebrow">{data.cohort ? <RecordLink record={{ type: 'cohort', id: data.cohort.id }} variant="plain" touchTarget className="font-[inherit] text-[inherit]">{data.cohort.name || 'Your cohort'}</RecordLink> : 'Your cohort'}</p>
             <h1 className="app-title mt-2">Learn</h1>
             <p className="app-description mt-2">
-              {data.enrollment_status === 'paused' ? 'Your enrollment is paused. Review your past lessons, submissions and feedback here.' : data.cohort?.cohort_type === 'alumni' ? 'Your learning library. Browse lessons and recordings at your own pace.' : 'Your complete learning path—ready work first, with everything else easy to find.'}
+              {data.enrollment_status === 'paused' ? `Your enrollment is paused. ${data.review_offer ? 'Open' : 'Review'} your past lessons, submissions and feedback here.` : data.cohort?.cohort_type === 'alumni' ? 'Your learning library. Browse lessons and recordings at your own pace.' : 'Your complete learning path—ready work first, with everything else easy to find.'}
             </p>
           </div>
           {data.cohort?.cohort_type !== 'alumni' && <div className="grid grid-cols-3 gap-2 text-center sm:min-w-[360px]">
@@ -498,7 +507,7 @@ export function Materials({ previewData, disableStaffRedirect = false, previewLe
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
-                        {learnerStatus !== 'open' && learnerStatus !== 'upcoming' && <StatusBadge status={learnerStatus} short />}
+                        {learnerStatus !== 'open' && learnerStatus !== 'upcoming' && <StatusBadge status={lesson.submitted_without_review ? 'submitted' : learnerStatus} short />}
                         {lesson.available && <ArrowRight className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
                       </div>
                     </>

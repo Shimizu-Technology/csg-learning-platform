@@ -1574,6 +1574,16 @@ api/v1/community_policies#show:
     - test/integration/school_communications_boundary_test.rb
     - test/integration/school_communications_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/content_blocks#course_review_work:
+  observer: deny
+  scope: school_scoped
+  school_path: curriculum
+  policy: "authorize_school_request! (required) + school staff + content_block_scope + LessonEditAccess (rechecked before the curriculum FOR UPDATE)"
+  routes:
+    - "PATCH /api/v1/content_blocks/:id/course_review_work(.:format)"
+  tests:
+    - test/integration/course_review_work_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#create:
   observer: deny
   scope: school_scoped

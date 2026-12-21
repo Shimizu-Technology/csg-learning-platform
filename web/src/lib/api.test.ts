@@ -49,6 +49,62 @@ it('refreshes the session and replays editor video completion after a 401', asyn
   expect(fetchMock).toHaveBeenCalledTimes(2)
 })
 
+describe('a write stays with the account that made it', () => {
+  const token = (sub: string) => `head.${btoa(JSON.stringify({ sub }))}.sig`
+  const acceptance = { purchaseTermsVersion: 'current', confirmedAdult: true }
+  const unauthorizedOnce = () => {
+    vi.useFakeTimers()
+    const fetchMock = successfulFetch().mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it.each([
+    ['known session', 'clerk:user_a', 'clerk:user_b', token('user_a'), token('user_b')],
+    ['buyer without a session', null, null, token('user_a'), token('user_b')],
+    ['unreadable token', 'clerk:user_a', 'clerk:user_b:school:other:role:student', 'opaque', 'opaque'],
+    ['token that changes before the page does', 'clerk:user_a', 'clerk:user_a', token('user_a'), token('user_b')],
+  ])('does not resend purchase consent as the next account (%s)', async (_name, before, after, first, second) => {
+    const fetchMock = unauthorizedOnce()
+    let current = first
+    setApiCacheScope(before)
+    setAuthTokenGetter(async () => current)
+    const request = api.startCourseCheckout(13, acceptance)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(fetchMock).toHaveBeenCalledOnce()
+    current = second
+    setApiCacheScope(after)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await request).toMatchObject({ data: null, error: 'Request canceled' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('does not send a first try that waited for the next account’s token', async () => {
+    const fetchMock = successfulFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    let answer: (value: string) => void = () => {}
+    setApiCacheScope('clerk:user_a')
+    setAuthTokenGetter(() => new Promise(resolve => { answer = resolve }))
+    const request = api.startCourseCheckout(13, acceptance)
+    setApiCacheScope('clerk:user_b')
+    answer(token('user_b'))
+    expect(await request).toMatchObject({ error: 'Request canceled' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('still retries for the same account, even after its school loads', async () => {
+    const fetchMock = unauthorizedOnce()
+    setApiCacheScope('clerk:user_a')
+    setAuthTokenGetter(async () => token('user_a'))
+    const request = api.startCourseCheckout(13, acceptance)
+    await vi.advanceTimersByTimeAsync(300)
+    setApiCacheScope('clerk:user_a:school:other:role:student')
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await request).toMatchObject({ error: null, status: 200 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('course-scoped response cache', () => {
   it('does not cache error-shaped dashboard or resources payloads with cohort query strings', async () => {
     const stored = new Map<string, string>()

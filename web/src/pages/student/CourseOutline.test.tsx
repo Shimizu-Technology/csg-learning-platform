@@ -53,8 +53,8 @@ function program(): Outline {
 
 function Where() { const location = useLocation(); return <p data-testid="where">{location.pathname}{location.search}{location.hash}</p> }
 
-async function render(outline: Outline, path = '/materials?cohort_id=3') {
-  mocks.getCourseOutline.mockResolvedValue({ data: { outline } })
+async function render(outline: Outline, path = '/materials?cohort_id=3', fromCache = false) {
+  mocks.getCourseOutline.mockResolvedValue({ data: { outline }, fromCache })
   await act(async () => {
     root.render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/materials" element={<CourseOutline />} /><Route path="/lessons/:id" element={<Where />} /></Routes></MemoryRouter>)
   })
@@ -282,4 +282,22 @@ it('labels a personal-pace end date "Final project due" only for a chosen pace w
   await render(staffPlan)
   expect(container.textContent).toContain('Plan ends Sun, Dec 20')
   expect(container.textContent).not.toContain('Final project due')
+})
+
+it('shows submitted work and a conditional question deadline before the first open', async () => {
+  const outline = program()
+  outline.review_offer = 'none'
+  outline.support_expires_if_opened_now = '2031-03-03T14:00:00Z'
+  outline.modules[0].groups[1].lessons[0].submitted_without_review = true
+  await render(outline)
+  expect(container.textContent).toContain('Submitted')
+  expect(container.textContent).toContain('If you open it now, it ends on Mar 4, 2031, 12:00 AM ChST.')
+  expect(container.textContent).not.toMatch(/waiting for review/i)
+})
+
+it('leaves the open-it-now deadline out of a saved copy', async () => {
+  const outline = program()
+  outline.support_expires_if_opened_now = '2031-03-03T14:00:00Z'
+  await render(outline, undefined, true)
+  expect(container.textContent).not.toContain('If you open it now')
 })

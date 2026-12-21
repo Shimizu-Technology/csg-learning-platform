@@ -5,6 +5,8 @@ class CourseCheckout
   class PriceChanged < Unavailable; end
   class PurchaseTermsRequired < Unavailable; end
   class CheckoutAlreadyOpen < Unavailable; end
+  class ReviewTimeRequired < Unavailable; end
+  class SalesClosed < Unavailable; end
 
   def self.enabled?
     !!(ActiveModel::Type::Boolean.new.cast(ENV["COURSE_CHECKOUT_ENABLED"]) &&
@@ -76,7 +78,7 @@ class CourseCheckout
   private_class_method :usd_price
 
   def self.check_sales!(cohort, user)
-    raise Unavailable, "Not open yet" unless cohort.checkout_open_to?(user)
+    raise SalesClosed, "Not open yet" unless cohort.checkout_open_to?(user)
   end
 
   REVIEW = "We need to check your last payment. Contact support before paying again."
@@ -104,6 +106,7 @@ class CourseCheckout
         raise Processing.new(attempt) if attempt.processing?
         case attempt.outcome
         when "paid"
+          next if purchase.access_period_ended?(attempt)
           raise Unavailable, REVIEW unless attempt == purchase.granting_attempt && purchase.term_ended?
         when "disputed"
           raise Unavailable, REVIEW
@@ -125,7 +128,7 @@ class CourseCheckout
 
   def self.start!(user:, cohort:, purchase_terms_version: nil, confirmed_adult: false)
     check_sales!(cohort, user)
-    raise Unavailable, "Course checkout is not available" unless enabled? && cohort.purchase_ready?(require_verified_price: false, require_purchase_terms: false)
+    raise Unavailable, "Course checkout is not available" unless enabled? && cohort.purchase_ready?(require_verified_price: false, require_purchase_terms: false, require_review_time: false)
     raise Unavailable, "This course is already in your library" if user.enrollments.with_read_access.exists?(cohort: cohort)
 
     adult_confirmed = confirmed_adult == true
@@ -143,7 +146,7 @@ class CourseCheckout
 
         open_purchase
       else
-        raise Unavailable, "Course checkout is not available" unless cohort.offering_price_verification
+        raise Unavailable, "Course checkout is not available" unless cohort.ready_for_new_checkout?
         verify_purchase_terms_acceptance!(cohort: cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
 
         CoursePurchase.create!(
@@ -233,7 +236,7 @@ class CourseCheckout
       else
         begin
           prepare_attempt!(purchase, user, cohort, terms_version: purchase_terms_version, confirmed_adult: adult_confirmed)
-        rescue CohortFull, PriceChanged, PurchaseTermsRequired => error
+        rescue CohortFull, PriceChanged, PurchaseTermsRequired, ReviewTimeRequired, SalesClosed => error
           setup_error = error
           nil
         rescue SetupFailure => error
@@ -438,7 +441,8 @@ class CourseCheckout
     verify_purchase_terms_acceptance!(cohort: cohort, terms_version: terms_version, confirmed_adult: confirmed_adult)
 
     raise CohortFull, "This cohort is full" if cohort.full_for_checkout?(user: user)
-    raise Unavailable, "Course checkout is not available" unless cohort.offering_price_verification
+    raise Unavailable, "Course checkout is not available" unless cohort.offering_price_verification.present?
+    raise ReviewTimeRequired, "Course checkout is not available" unless cohort.ready_for_new_checkout?
 
     captured_price_id = cohort.stripe_price_id
     captured_price_cents = cohort.public_price_cents

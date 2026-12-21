@@ -51,10 +51,17 @@ class CoursePaymentAttempt < ApplicationRecord
     reference == (course_purchase.checkout_attempt_identifier || course_purchase.stripe_payment_intent_id || "legacy-#{course_purchase_id}")
   end
 
+  def access_period
+    course_purchase.access_periods[reference]
+  end
+
   def apply_terms!
+    # Payment history on the purchase stays; only the sold terms come from this attempt.
+    kept = course_purchase.terms_snapshot.to_h.slice(CoursePurchase::ACCESS_PERIODS)
+    snapshot = terms_snapshot.to_h.except(CoursePurchase::ACCESS_PERIODS).merge(kept)
     course_purchase.assign_attributes(checkout_attempt: request, stripe_price_id: stripe_price_id,
       price_cents: price_cents, stripe_session_id: stripe_session_id, checkout_url: nil,
-      checkout_expires_at: expires_at, terms_snapshot: terms_snapshot, purchase_terms_acceptance: purchase_terms_acceptance,
+      checkout_expires_at: expires_at, terms_snapshot: snapshot, purchase_terms_acceptance: purchase_terms_acceptance,
       access_months: terms_snapshot["access_months"], support_weeks: terms_snapshot["support_weeks"])
   end
 

@@ -133,13 +133,15 @@ function useMorePurchases(detail: OfferingDetail) {
   }, [detail.id, next, loading])
   function updateStatus(id: number, alertId: number, result: Resolution) {
     const refunds = Object.entries(result.refunded_attempts ?? {})
+    const failed = new Set(result.failed_attempts ?? [])
     setRows(current => current.map(row => row.id !== id ? row : {
       ...row,
       checkout_state: result.checkout_state,
       alerts: row.alerts?.map(alert => alert.id === alertId ? { ...alert, resolved_at: result.resolved_at ?? null } : alert),
       attempts: row.attempts?.map(attempt => {
         const refund = refunds.find(([, reference]) => reference === attempt.reference)
-        return refund ? { ...attempt, outcome: 'refunded', intent_id: refund[0] } : attempt
+        if (refund) return { ...attempt, outcome: 'refunded', intent_id: refund[0] }
+        return failed.has(attempt.reference) ? { ...attempt, outcome: 'failed' } : attempt
       }),
     }))
   }
