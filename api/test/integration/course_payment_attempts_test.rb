@@ -900,6 +900,72 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_match(/course access did not change/, first.course_purchase.payment_events.sole.message)
   end
 
+  test "a dispute win restores access after the payment that took over is refunded" do
+    first, third = late_duplicate
+    reverse(third, "disputed")
+    assert_equal first, first.course_purchase.reload.granting_attempt
+    reverse(first)
+    enrollment = @buyer.enrollments.sole
+    assert enrollment.reload.dropped?
+
+    reverse(third, "won")
+    assert enrollment.reload.active?
+    assert_equal third, third.course_purchase.reload.granting_attempt
+  end
+
+  test "refunding a payment after its dispute win keeps access on the one that took over" do
+    first, third = late_duplicate
+    reverse(third, "disputed")
+    reverse(third, "won")
+    assert_match(/refund only the extra payment #{payment(third)[:payment_intent]}/, third.course_purchase.payment_events.unresolved.sole.message)
+    reverse(third)
+    assert @buyer.enrollments.sole.reload.active?
+    assert_equal first, first.course_purchase.reload.granting_attempt
+  end
+
+  test "refunding every payment for the renewed period removes access an expired purchase never covered" do
+    first, second = two_attempts
+    reverse(second)
+    earlier = checkout("cs_expired_term")
+    deliver(payment(earlier))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_renewal_term")
+    deliver(payment(renewal))
+    deliver(payment(first))
+    reverse(renewal)
+    assert_equal first, first.course_purchase.reload.granting_attempt
+    assert @buyer.enrollments.sole.reload.active?
+
+    reverse(first)
+    assert @buyer.enrollments.sole.reload.dropped?
+    assert_equal "paid", earlier.course_purchase.reload.status
+  end
+
+  # Every order of refunds, disputes and wins on two payments that cover the same period:
+  # the buyer has the course exactly while one of them still stands.
+  SCRIPTS = [ [], %w[refunded], %w[disputed], %w[disputed won] ].freeze
+  def self.interleavings(left, right)
+    return [ right.map { |step| [ :b, step ] } ] if left.empty?
+    return [ left.map { |step| [ :a, step ] } ] if right.empty?
+
+    interleavings(left.drop(1), right).map { |rest| [ [ :a, left.first ], *rest ] } +
+      interleavings(left, right.drop(1)).map { |rest| [ [ :b, right.first ], *rest ] }
+  end
+  { "a newer purchase and an older late payment" => :late_duplicate, "a renewal and an older late payment after an expired term" => :renewal_with_late_payment }.each do |setup, builder|
+    SCRIPTS.product(SCRIPTS).flat_map { |left, right| interleavings(left, right) }.uniq.each do |order|
+      label = order.map { |payment, step| "#{payment}:#{step}" }.join(" ")
+      test "with #{setup}, access follows the standing payments (#{label.presence || "no change"})" do
+        a, b = send(builder)
+        order.each do |payment, step|
+          attempt = payment == :a ? a : b
+          step == "won" ? reverse(attempt, "won") : reverse(attempt, step)
+          standing = [ a, b ].any? { |item| item.reload.outcome == "paid" }
+          assert_equal standing, @buyer.enrollments.sole.reload.active? && @buyer.enrollments.sole.access_expires_at.future?, "after #{payment}:#{step}"
+        end
+      end
+    end
+  end
+
   test "winning an old dispute opened after the renewal's refund restores no access" do
     first = checkout("cs_old_first")
     deliver(payment(first))
@@ -1200,6 +1266,29 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     end
   end
 
+
+  # An older purchase's late payment arrives during a renewal that followed an expired paid term.
+  def renewal_with_late_payment
+    first, second = two_attempts
+    reverse(second)
+    earlier = checkout("cs_expired_term")
+    deliver(payment(earlier))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_renewal_term")
+    deliver(payment(renewal))
+    deliver(payment(first))
+    [ renewal, first ]
+  end
+
+  # An older purchase's late payment arrives while a newer purchase gives access.
+  def late_duplicate
+    first, second = two_attempts
+    reverse(second)
+    third = checkout("cs_newer")
+    deliver(payment(third))
+    deliver(payment(first))
+    [ first, third ]
+  end
 
   def two_attempts
     first = checkout("cs_one")

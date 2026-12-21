@@ -194,6 +194,17 @@ class CoursePurchase < ApplicationRecord
     payment_events.any?(&:reviewable?)
   end
 
+  # The access period this purchase's payment covers, set when a payment grants access or takes it over.
+  # Purchases granted before periods were recorded have none.
+  def access_term
+    terms_snapshot.is_a?(Hash) ? terms_snapshot["access_term"] : nil
+  end
+
+  # The newest period granted to this buyer for this course, nil when none is recorded.
+  def current_access_term
+    related_purchases.filter_map(&:access_term).max
+  end
+
   def related_purchases
     CoursePurchase.where(user_id: user_id, cohort_id: cohort_id, school_id: [ nil, school_id || cohort.school_id ])
   end
