@@ -167,7 +167,8 @@ class CoursePurchaseFulfillment
     if flagged?(purchase) && changed.outcome == "paid" && purchase.stripe_payment_intent_id == intent && purchase.status == "disputed"
       purchase.update!(status: "paid", checkout_url: nil)
     end
-    access = if changed.access_period != current_term || purchase.live_access?
+    ended = changed.access_period && changed.access_period != current_term
+    access = if ended || purchase.live_access?
       "Course access did not change."
     else
       "The learner doesn’t have access now. Restore it if they should."
