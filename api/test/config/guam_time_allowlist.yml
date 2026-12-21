@@ -464,8 +464,8 @@ mobile/src/components/__tests__/updates-screen.test.tsx:
   signature: 5e1776a4fb076680df04f60d025813aeb5ce41a0814040dd5c600e742b0cd03f
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 mobile/src/components/__tests__/weekly-plan.test.tsx:
-  count: 10
-  signature: 398a12f20c70a090f3a77274f61e492d400812e5ac4a6f611641dd74773bf1af
+  count: 12
+  signature: f9789e0152705ec1ffb29b62f84ec194bfc3d97d72bc2166e60adbcc4b2ecad0
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 mobile/src/lib/__tests__/assigned-content-screens.test.tsx:
   count: 3

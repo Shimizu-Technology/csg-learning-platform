@@ -151,3 +151,48 @@ it('shows a personal milestone and opens its next task in the source cohort', ()
   fireEvent.press(screen.getByText('Show all milestones'));
   expect(screen.getByText('Show current milestone')).toBeTruthy();
 });
+
+it.each([null, 'none', 'project'] as const)('counts only waiting work in a %s week', review_offer => {
+  const row = {
+    kind: 'lesson', module_id: 2, module_title: 'Practice', lesson_type: 'exercise', required: true, scheduled_for: '2030-06-03',
+    carried_forward: false, submission_close_at: null, submissions_closed: false, state: 'completed', learner_status: 'awaiting_review',
+  } as const;
+  const screen = render(<WeeklyPlanCard plan={{
+    review_offer, enrolled: true, cohort: { id: 4, name: 'Practice' }, week_number: 1, starts_on: '2030-06-03', ends_on: '2030-06-09', timezone: 'Pacific/Guam',
+    summary: { required_count: 2, required_completed_count: 2, open_redo_count: 0, optional_count: 0 },
+    required: [
+      { ...row, id: 'a', lesson_id: 1, title: 'First', learner_status: review_offer === 'project' ? 'done' : 'awaiting_review', submitted_without_review: review_offer === 'project' },
+      { ...row, id: 'b', lesson_id: 2, title: 'Second' },
+    ],
+  }} />);
+  const count = review_offer === 'none' ? 0 : review_offer ? 1 : 2;
+  expect(screen.queryAllByText('Waiting for review')).toHaveLength(count);
+  expect(screen.queryAllByText('Submitted')).toHaveLength(2 - count);
+  if (count) expect(screen.getByText(`${count} awaiting your instructor’s review`)).toBeTruthy();
+  else expect(screen.queryByText(/awaiting/)).toBeNull();
+  if (review_offer) expect(screen.getByLabelText('Open First, Submitted')).toBeTruthy();
+  if (review_offer === 'project') expect(screen.getByLabelText('Open Second, Waiting for review')).toBeTruthy();
+});
+
+it.each([null, 'none', 'project'] as const)('scopes the personal milestone and its review note for %s', review_offer => {
+  const task = { lesson_id: 1, module_id: 2, title: 'First', required: true, available: true, completed: true, review_status: 'awaiting_review' } as const;
+  const screen = render(<WeeklyPlanCard plan={{
+    enrolled: true, review_offer, timezone: 'Pacific/Guam', cohort: { id: 3, name: 'Practice' },
+    personal_plan: {
+      title: 'Practice', description: null, target_date: null, next_check_in_on: null, updated_at: '2030-06-03T00:00:00Z',
+      required_count: 2, completed_count: 1, awaiting_review_count: review_offer === 'project' ? 0 : 1,
+      milestones: [{ title: 'Part one', due_on: '2030-06-05', required_count: 2, completed_count: 1, lessons: [
+        { ...task, submitted_without_review: review_offer === 'project' },
+        { ...task, lesson_id: 2, title: 'Second', completed: false, review_status: null },
+      ] }],
+      submission_deadlines: [], next_lesson: null, requirement_changes: [],
+    },
+  }} />);
+  if (review_offer) {
+    expect(screen.getByText('Submitted')).toBeTruthy();
+    expect(screen.queryByText(/review/i)).toBeNull();
+  } else {
+    expect(screen.getByText('Waiting for review')).toBeTruthy();
+    expect(screen.getByText(/may still need instructor review/)).toBeTruthy();
+  }
+});

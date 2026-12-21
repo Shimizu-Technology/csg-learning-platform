@@ -28,6 +28,7 @@ export function StatusPill({ completed, locked, label }: { completed?: boolean; 
 
 const STATUS_ICONS: Record<LearnerStatus, LucideIcon> = {
   done: CheckCircle2,
+  submitted: CheckCircle2,
   awaiting_review: Clock3,
   redo: RotateCcw,
   in_progress: CircleDot,

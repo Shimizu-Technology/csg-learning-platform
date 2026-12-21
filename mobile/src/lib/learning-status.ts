@@ -1,3 +1,4 @@
+import { blockReviewMode, courseReviewMode, type CourseReview } from './review-copy';
 import { submissionTypeFor } from './learning';
 import type { LessonContentBlock, SubmissionBrief } from './types';
 
@@ -6,16 +7,17 @@ const COMPLETION_COUNTS_AS_DONE = ['manual_complete', 'prework_github_sync'];
 
 /**
  * One truthful learner status, shared with the web app's `learningStatus`.
- * Submitted work is not "done" until an instructor reviews it, and a redo is
+ * Only work included in the course review waits for feedback. A redo is
  * open work even though the learner already submitted once.
  */
 export type ReviewStatus = 'awaiting_review' | 'redo_requested' | 'reviewed' | null | undefined;
 
-export type LearnerStatus = 'done' | 'awaiting_review' | 'redo' | 'in_progress' | 'open' | 'upcoming' | 'closed';
+export type LearnerStatus = 'submitted' | 'done' | 'awaiting_review' | 'redo' | 'in_progress' | 'open' | 'upcoming' | 'closed';
 
 export type StatusTone = 'success' | 'pending' | 'warning' | 'neutral' | 'quiet';
 
 export const LEARNER_STATUS: Record<LearnerStatus, { label: string; shortLabel: string; tone: StatusTone }> = {
+  submitted: { label: 'Submitted', shortLabel: 'Submitted', tone: 'success' },
   done: { label: 'Done', shortLabel: 'Done', tone: 'success' },
   awaiting_review: { label: 'Submitted · waiting for review', shortLabel: 'Waiting for review', tone: 'pending' },
   redo: { label: 'Redo requested', shortLabel: 'Redo', tone: 'warning' },
@@ -50,39 +52,51 @@ export function learnerLessonStatus({ completed, available = true, submissionsCl
  * older servers omit it, so the shared local rule above stays as the fallback.
  */
 export function lessonStatus(lesson: {
+  submitted_without_review?: boolean;
   learner_status?: LearnerStatus | null;
   completed?: boolean;
   available?: boolean;
   review_status?: ReviewStatus;
   completed_blocks?: number;
   submission_window?: { submissions_closed?: boolean } | null;
-}): LearnerStatus {
-  if (lesson.learner_status) return lesson.learner_status;
-  return learnerLessonStatus({
+}, course?: CourseReview): LearnerStatus {
+  const status = lesson.learner_status || learnerLessonStatus({
     completed: lesson.completed,
     available: lesson.available,
     submissionsClosed: lesson.submission_window?.submissions_closed,
     reviewStatus: lesson.review_status,
     partial: (lesson.completed_blocks ?? 0) > 0,
   });
+  return displayStatus(status, lesson.submitted_without_review, course);
+}
+
+// Summary rows carry a server decision, not the individual blocks.
+export function displayStatus(status: LearnerStatus, submitted?: boolean, course?: CourseReview): LearnerStatus {
+  if (status === 'redo') return status;
+  if (submitted || (status === 'awaiting_review' && courseReviewMode(course) === 'unreviewed')) return 'submitted';
+  return status;
+}
+
+export function reviewStatusSuffix(status: LearnerStatus, course?: CourseReview) {
+  return status === 'submitted' || (status === 'awaiting_review' && course?.review_offer != null)
+    ? `, ${LEARNER_STATUS[status].shortLabel}` : '';
 }
 
 /** Weekly-plan items carry the server's learner status, or (older payloads) the coarse state plus the additive review status. */
-export function weeklyItemStatus(item: { state: string; review_status?: ReviewStatus; learner_status?: LearnerStatus | null }): LearnerStatus {
-  if (item.learner_status) return item.learner_status;
-  return learnerLessonStatus({
+export function weeklyItemStatus(item: { submitted_without_review?: boolean; state: string; review_status?: ReviewStatus; learner_status?: LearnerStatus | null }, course?: CourseReview): LearnerStatus {
+  return lessonStatus({
+    ...item,
     completed: item.state === 'completed',
     available: item.state !== 'upcoming',
-    submissionsClosed: item.state === 'closed',
-    reviewStatus: item.review_status,
-  });
+    submission_window: { submissions_closed: item.state === 'closed' },
+  }, course);
 }
 
 /** Status of a single graded block from its latest submission. */
-export function submissionStatus(latest: Pick<SubmissionBrief, 'grade'> | null | undefined): LearnerStatus | null {
+export function submissionStatus(latest: Pick<SubmissionBrief, 'grade'> | null | undefined, unreviewed = false): LearnerStatus | null {
   if (!latest) return null;
   if (latest.grade === 'R') return 'redo';
-  if (latest.grade === null || latest.grade === undefined) return 'awaiting_review';
+  if (latest.grade === null || latest.grade === undefined) return unreviewed ? 'submitted' : 'awaiting_review';
   return 'done';
 }
 
@@ -116,10 +130,10 @@ export function isGradableWorkBlock(block: Pick<LessonContentBlock, 'block_type'
 }
 
 /** The learner's review status for one block, or null when it is not reviewed work or nothing was submitted. */
-export function blockReviewStatus(block: LessonContentBlock, latest: SubmissionBrief | null): ReviewStatus {
+export function blockReviewStatus(block: LessonContentBlock, latest: SubmissionBrief | null, course?: CourseReview): ReviewStatus | 'submitted' {
   if (!latest || !isGradableWorkBlock(block)) return null;
   if (latest.grade === 'R') return 'redo_requested';
-  if (latest.grade === null || latest.grade === undefined) return 'awaiting_review';
+  if (latest.grade === null || latest.grade === undefined) return blockReviewMode(course, block.course_review_included) === 'unreviewed' ? 'submitted' : 'awaiting_review';
   return 'reviewed';
 }
 
@@ -142,32 +156,37 @@ function latestOf(submissions: SubmissionBrief[] | undefined) {
  * The lesson page's own count, for payloads from servers that do not send
  * `completed_blocks` and `total_blocks` yet. Prefer `lessonPageProgress`.
  */
-export function lessonLearnerProgress(blocks: LessonContentBlock[], requiresGithub = false) {
+export function lessonLearnerProgress(blocks: LessonContentBlock[], requiresGithub = false, course?: CourseReview) {
   const explicitlyRequired = blocks.filter((block) => block.completion_required);
   const steps = explicitlyRequired.length ? explicitlyRequired : blocks.filter((block) => (block.block_type !== 'text' || block.progress) && !isEmptyVideoStep(block));
   let done = 0;
+  let submitted = 0;
   let awaitingReview = 0;
   let redo = 0;
   for (const block of steps) {
     if (block.learner_state) {
       if (block.learner_state === 'redo_requested') redo += 1;
-      else if (block.learner_state === 'submitted') awaitingReview += 1;
-      else if (block.learner_state === 'complete') done += 1;
+      else if (block.learner_state === 'submitted') {
+        if (blockReviewMode(course, block.course_review_included) === 'unreviewed') submitted += 1;
+        else awaitingReview += 1;
+      } else if (block.learner_state === 'complete') done += 1;
       continue;
     }
-    const review = blockReviewStatus(block, latestOf(block.submissions));
+    const review = blockReviewStatus(block, latestOf(block.submissions), course);
     if (review === 'redo_requested') redo += 1;
     else if (review === 'awaiting_review') awaitingReview += 1;
+    else if (review === 'submitted') submitted += 1;
     else if (review === 'reviewed') done += 1;
     // Reviewed work only counts as done once an instructor reviews it, never from the stored completion flag alone.
     else if (!(isGradableWorkBlock(block) && !COMPLETION_COUNTS_AS_DONE.includes(submissionTypeFor(block, requiresGithub))) && block.progress?.status === 'completed') done += 1;
   }
   const total = steps.length;
+  done += submitted;
   const handedIn = done + awaitingReview;
   const reviewStatus: ReviewStatus = redo ? 'redo_requested' : awaitingReview ? 'awaiting_review' : null;
-  const status = total === 0 ? 'open' : learnerLessonStatus({ completed: handedIn === total, reviewStatus, partial: handedIn > 0 || redo > 0 });
-  // Handed-in steps (done or waiting for review) count toward progress, as on web and Today (AS-10).
-  return { done, awaitingReview, redo, handedIn, total, percentage: total ? Math.round((handedIn / total) * 100) : 0, status };
+  const status: LearnerStatus = total === 0 ? 'open' : learnerLessonStatus({ completed: handedIn === total, reviewStatus, partial: handedIn > 0 || redo > 0 });
+  const display: LearnerStatus = status === 'done' && submitted > 0 ? 'submitted' : status;
+  return { done, awaitingReview, redo, handedIn, total, percentage: total ? Math.round((handedIn / total) * 100) : 0, status: display };
 }
 
 /**

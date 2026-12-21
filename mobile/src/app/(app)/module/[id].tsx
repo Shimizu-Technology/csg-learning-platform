@@ -15,7 +15,7 @@ import { demoDashboard } from '@/lib/demo-learning';
 import { formatCourseDate } from '@/lib/course-time';
 import { learnerModuleTypeLabel } from '@/lib/curriculum';
 import { isStudentDashboard, learningKeys } from '@/lib/learning';
-import { lessonStatus, notYetOpen } from '@/lib/learning-status';
+import { lessonStatus, notYetOpen, reviewStatusSuffix } from '@/lib/learning-status';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 import { useCohort } from '@/providers/cohort-provider';
@@ -36,7 +36,8 @@ export default function ModuleScreen() {
   const studentV2 = studentExperienceV2(cohorts.find(cohort => cohort.id === cohortId)?.features);
   const query = useQuery({ queryKey: learningKeys.dashboard(user?.id || 0, cohortId), queryFn: ({ signal }) => auth.demo ? Promise.resolve({ dashboard: demoDashboard }) : api.dashboard(signal, cohortId), enabled: Boolean(user && !cohortLoading && validCohort) });
   const dashboard = query.data?.dashboard;
-  const module = dashboard && isStudentDashboard(dashboard) ? dashboard.modules?.find((item) => item.id === id) : undefined;
+  const student = dashboard && isStudentDashboard(dashboard) ? dashboard : undefined;
+  const module = student?.modules?.find((item) => item.id === id);
   // Not in this cohort's modules: the link may name a module from before
   // "Make a copy for this cohort". The server resolves it to the copy's id.
   const moved = useQuery({ queryKey: learningKeys.movedModule(user?.id || 0, id, cohortId), queryFn: ({ signal }) => api.learnerModule(id, signal, cohortId), enabled: Boolean(!auth.demo && dashboard && !module && validCohort && Number.isInteger(id) && id > 0), retry: false });
@@ -57,9 +58,9 @@ export default function ModuleScreen() {
     <View style={styles.hero}><Text style={styles.type}>{learnerModuleTypeLabel(module.module_type)}</Text><Text style={styles.title}>{module.name}</Text>{!alumni && <><View style={styles.progressCopy}><Text style={styles.progressText}>{module.lessons.filter((lesson) => lesson.completed).length} of {module.lessons.length} lessons</Text><Text style={styles.percent}>{Math.round(module.progress_percentage)}%</Text></View><ProgressBar value={module.progress_percentage} label={`${module.name} progress`} /></>}</View>
     <Text style={styles.sectionLabel}>LESSONS</Text><View style={styles.stack}>{module.lessons.map((lesson, index) => {
       const locked = !lesson.available;
-      const status = lessonStatus(lesson);
-      const finished = !alumni && status === 'done';
-      return <LearningCard key={lesson.id} onPress={locked ? undefined : () => router.push({ pathname: '/lesson/[id]', params: { id: String(lesson.id), cohort_id: String(cohortId) } })} label={locked ? `${lesson.title} is locked` : `Open ${lesson.title}`}><View style={styles.lessonRow}><View style={[styles.number, finished && styles.numberDone, locked && styles.numberLocked]}>{finished ? <CheckCircle2 color={c.status.success.fg} size={18} /> : locked ? <Lock color={c.text.body} size={16} /> : !alumni && (status === 'awaiting_review' || status === 'redo') ? <StatusIcon status={status} size={18} color={status === 'redo' ? c.status.warning.fg : undefined} /> : <Text style={styles.numberText}>{index + 1}</Text>}</View><View style={styles.flex}><Text style={styles.lessonType}>{lessonTypeLabel(lesson, studentV2)}{!alumni && (lesson.required === false ? ' · Optional' : ' · Required')}</Text><Text style={styles.lessonTitle}>{lesson.title}</Text>{!alumni && <Text style={styles.lessonMeta}>{lesson.unlock_date && locked ? `Opens ${formatCourseDate(lesson.unlock_date, { weekday: true })}` : `${lesson.completed_blocks} of ${lesson.total_blocks} steps handed in`}</Text>}{!alumni && status !== 'open' && <View style={styles.lessonStatus}><StatusBadge status={status} short /></View>}</View>{!locked && !finished && <ArrowRight color={c.text.body} size={18} />}</View></LearningCard>;
+      const status = lessonStatus(lesson, student);
+      const finished = !alumni && (status === 'done' || status === 'submitted');
+      return <LearningCard key={lesson.id} onPress={locked ? undefined : () => router.push({ pathname: '/lesson/[id]', params: { id: String(lesson.id), cohort_id: String(cohortId) } })} label={locked ? `${lesson.title} is locked` : `Open ${lesson.title}${alumni ? '' : reviewStatusSuffix(status, student)}`}><View style={styles.lessonRow}><View style={[styles.number, finished && styles.numberDone, locked && styles.numberLocked]}>{finished ? <CheckCircle2 color={c.status.success.fg} size={18} /> : locked ? <Lock color={c.text.body} size={16} /> : !alumni && (status === 'awaiting_review' || status === 'redo') ? <StatusIcon status={status} size={18} color={status === 'redo' ? c.status.warning.fg : undefined} /> : <Text style={styles.numberText}>{index + 1}</Text>}</View><View style={styles.flex}><Text style={styles.lessonType}>{lessonTypeLabel(lesson, studentV2)}{!alumni && (lesson.required === false ? ' · Optional' : ' · Required')}</Text><Text style={styles.lessonTitle}>{lesson.title}</Text>{!alumni && <Text style={styles.lessonMeta}>{lesson.unlock_date && locked ? `Opens ${formatCourseDate(lesson.unlock_date, { weekday: true })}` : `${lesson.completed_blocks} of ${lesson.total_blocks} steps handed in`}</Text>}{!alumni && status !== 'open' && <View style={styles.lessonStatus}><StatusBadge status={status} short /></View>}</View>{!locked && !finished && <ArrowRight color={c.text.body} size={18} />}</View></LearningCard>;
     })}</View>
     {!module.lessons.length && <View style={styles.empty}><BookOpen color={c.text.body} size={28} /><Text style={styles.emptyTitle}>Lessons are being prepared</Text></View>}
   </ScrollView></SafeAreaView>;

@@ -16,6 +16,7 @@ let mockParams: Record<string, string> = {};
 let mockStaff = true;
 let mockRole = 'instructor';
 const mockRouter = { canGoBack: () => false, push: jest.fn(), replace: jest.fn(), dismissTo: jest.fn(), back: jest.fn(), setParams: jest.fn() };
+let mockEnrollments: unknown[] = [];
 const mockApi = { helpRequests: jest.fn().mockResolvedValue({ help_requests: [] }), activityEvents: jest.fn(), cohortHome: jest.fn(), cohorts: jest.fn(), recordings: jest.fn(), dashboard: jest.fn(), publishRecording: jest.fn(), createExternalRecording: jest.fn() };
 const mockAlert = jest.fn();
 const mockHandoff = jest.fn();
@@ -24,7 +25,7 @@ const mockPick = jest.fn();
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('expo-router', () => ({ usePathname: () => '/', useLocalSearchParams: () => mockParams, useRouter: () => mockRouter, Redirect: () => null }));
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
-jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: mockApi, user: { id: 1, is_staff: mockStaff, role: mockRole }, enrollments: [] }) }));
+jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: mockApi, user: { id: 1, is_staff: mockStaff, role: mockRole }, enrollments: mockEnrollments }) }));
 jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => ({ cohorts: [{ id: 2 }], selectedCohortId: 2, selectedCohort: { id: 2, name: 'Python' } }) }));
 jest.mock('@/providers/workspace-provider', () => ({ useWorkspace: () => ({ workspaces: [] }) }));
 jest.mock('@/components/cohort-switcher', () => ({ CohortSwitcher: () => null }));
@@ -306,4 +307,15 @@ it('keeps Quick actions below the ranked Today inbox', async () => {
   expect(mockRouter.push).toHaveBeenLastCalledWith('/staff/access');
   fireEvent.press(screen.getByText('Full staff tools'));
   expect(mockHandoff).toHaveBeenCalledWith(mockApi, '/admin');
+});
+
+test.each([null, 'none'])('the cohort page mentions feedback only as before for %s', async review_offer => {
+  mockStaff = false;
+  mockParams = { id: '2' };
+  mockEnrollments = [{ cohort: { id: 2, review_offer } }];
+  const screen = render(<CohortHomeScreen />, { wrapper: Wrapper });
+  await screen.findByText('YOUR PROGRESS');
+  if (review_offer) expect(screen.queryByText(/feedback/)).toBeNull();
+  else expect(screen.getByText(/Your lessons and feedback live in this cohort/)).toBeTruthy();
+  mockEnrollments = [];
 });
