@@ -985,8 +985,19 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
           enrollment = @buyer.enrollments.sole.reload
           assert_equal access, enrollment.active? && enrollment.access_expires_at.future?, "access after #{payment}:#{step}"
           assert_equal dates, enrollment.attributes.slice(*dates.keys), "the period's dates after #{payment}:#{step}" if access
-          prompts = CoursePaymentEvent.unresolved.where("event_key LIKE 'duplicate-%'").count
-          assert_equal [ outcomes.values.count("paid") - 1, 0 ].max, prompts, "refund prompts after #{payment}:#{step}"
+          prompts = CoursePaymentEvent.unresolved.where("event_key LIKE 'duplicate-%'").pluck(:event_key)
+          assert_equal [ outcomes.values.count("paid") - 1, 0 ].max, prompts.size, "refund prompts after #{payment}:#{step}"
+          paid = [ a, b ].select { |item| item.outcome == "paid" }
+          assert_empty prompts - paid.map { |item| "duplicate-#{item.reference}" }, "prompts name standing payments after #{payment}:#{step}"
+          purchases = [ a, b ].map { |item| item.course_purchase.reload }.uniq
+          purchases.each do |purchase|
+            next if purchase.payment_attempts.any? { |item| item.outcome == "paid" }
+
+            refute_equal "paid", purchase.status, "a purchase with no standing payment after #{payment}:#{step}"
+          end
+          if paid.any?
+            assert purchases.any? { |purchase| paid.include?(purchase.granting_attempt) }, "a standing payment is recorded after #{payment}:#{step}"
+          end
         end
         refute CoursePaymentEvent.unresolved.where("event_key NOT LIKE 'duplicate-%'").exists?, "only extra payments wait on staff"
       end
@@ -1092,6 +1103,57 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     prompt = third.course_purchase.payment_events.unresolved.find_by!(event_key: "duplicate-#{third.reference}")
     assert_match(/refund only the extra payment #{payment(third)[:payment_intent]}.*#{NO_ACCESS_NOTE}/, prompt.message)
     assert @buyer.enrollments.sole.reload.dropped?
+  end
+
+  test "before periods were recorded, a dispute win never brings back access a refund removed" do
+    first, second = two_attempts
+    deliver(payment(second))
+    deliver(payment(first))
+    CoursePurchase.find_each { |item| item.update_columns(terms_snapshot: item.terms_snapshot.except("access_periods")) }
+    enrollment = @buyer.enrollments.sole
+    reverse(second, "disputed")
+    reverse(first)
+    assert enrollment.reload.dropped?
+    reverse(second, "won")
+    assert enrollment.reload.dropped?
+    assert_match(/#{NO_ACCESS_NOTE}/, second.course_purchase.payment_events.where("event_key LIKE 'dispute-won-%'").sole.message)
+  end
+
+  test "refunding every payment on an expired purchase marks it refunded" do
+    _renewal, late = renewal_with_late_payment_after_expired_refund
+    reverse(late)
+    assert_equal "refunded", late.course_purchase.reload.status
+  end
+
+  test "a dispute win keeps the refund prompt for another extra payment while a newer purchase covers the period" do
+    first, second = two_attempts
+    deliver(payment(second).merge(payment_intent: nil, payment_status: "unpaid"), "checkout.session.expired")
+    third = checkout("cs_third_try")
+    reverse(third)
+    newer = checkout("cs_covering")
+    deliver(payment(newer))
+    deliver(payment(first))
+    deliver(payment(second))
+    assert_equal 2, CoursePaymentEvent.unresolved.where("event_key LIKE 'duplicate-%'").count
+    reverse(first, "disputed")
+    reverse(first, "won")
+    reverse(first)
+    assert_equal [ "duplicate-#{second.reference}" ], CoursePaymentEvent.unresolved.where("event_key LIKE 'duplicate-%'").pluck(:event_key)
+    assert_equal newer, newer.course_purchase.reload.granting_attempt
+  end
+
+  test "a dispute win records the payment with the terms it was sold with" do
+    first, second = two_attempts
+    deliver(payment(second))
+    deliver(payment(first))
+    reverse(second, "disputed")
+    reverse(first)
+    reverse(second, "won")
+    purchase = second.course_purchase.reload
+    assert_equal [ "paid", payment(second)[:payment_intent], second.stripe_session_id ],
+      [ purchase.status, purchase.stripe_payment_intent_id, purchase.stripe_session_id ]
+    assert_equal second.purchase_terms_acceptance, purchase.purchase_terms_acceptance
+    refute_equal first.purchase_terms_acceptance, purchase.purchase_terms_acceptance
   end
 
   test "a dispute win never brings back a learner staff removed" do

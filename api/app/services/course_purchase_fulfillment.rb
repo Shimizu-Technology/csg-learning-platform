@@ -133,15 +133,16 @@ class CoursePurchaseFulfillment
   # A payment for a period that has ended never changes current access.
   def self.reversed!(purchase, changed, held, current_term, others, other, previous)
     gave_access = purchase.status == "paid" && !purchase.fulfillment_needs_attention? && previous == changed.stripe_payment_intent_id
-    if current_term && changed.access_period && changed.access_period != current_term
-      purchase.update!(status: changed.outcome, checkout_url: nil) if gave_access && held.empty?
-      return
+    # A purchase counts as paid only while one of its payments stands.
+    if purchase.payment_attempts.none? { |attempt| attempt.outcome == "paid" } &&
+        (purchase.status == "paid" || changed.current? || previous == changed.stripe_payment_intent_id)
+      purchase.update!(status: changed.outcome, checkout_url: nil)
     end
+    return if current_term && changed.access_period && changed.access_period != current_term
     if held.any?
       hand_over!(purchase, held.first, previous) if gave_access
       return
     end
-    purchase.update!(status: changed.outcome, checkout_url: nil) if changed.current? || previous == changed.stripe_payment_intent_id
 
     if current_term
       extra = takeover_payment(others, current_term, except: changed)
@@ -164,13 +165,19 @@ class CoursePurchaseFulfillment
   # A second payment for the same period still gets a refund prompt.
   def self.dispute_won!(purchase, changed, current_term)
     intent = changed.stripe_payment_intent_id
-    recorded = purchase.payment_attempts.detect { |attempt| attempt.stripe_payment_intent_id == purchase.stripe_payment_intent_id }
-    if purchase.status.in?(%w[disputed refunded]) && (recorded.nil? || recorded == changed || recorded.reversed?)
-      purchase.update!(status: "paid", stripe_payment_intent_id: intent, checkout_url: nil)
-    end
     live = purchase.user.enrollments.with_read_access.exists?(cohort_id: purchase.cohort_id)
     current = current_term ? changed.access_period == current_term : !purchase.term_ended?
-    holder = current_term ? takeover_payment(purchase.related_purchases, current_term, except: changed) : nil
+    holder = current_term ? period_holder(purchase.related_purchases, current_term, except: changed) : nil
+    recorded = purchase.payment_attempts.detect { |attempt| attempt.stripe_payment_intent_id == purchase.stripe_payment_intent_id }
+    lapsed = purchase.status.in?(%w[disputed refunded]) && (recorded.nil? || recorded == changed || recorded.reversed?)
+    # A purchase still recording a payment for an ended period takes the one for the current period, as a late payment would.
+    lapsed ||= current && current_term && purchase.status == "paid" && recorded&.access_period.present? && recorded.access_period != current_term
+    if lapsed && !(current && holder)
+      # Nothing else covers the period, so the purchase records this payment again, on the terms it was sold with.
+      CourseCheckout.close_other_sessions!(purchase)
+      changed.apply_terms! unless recorded == changed
+      purchase.update!(status: "paid", stripe_payment_intent_id: intent, checkout_url: nil)
+    end
     if current && holder
       duplicate!(purchase, changed, holder.stripe_payment_intent_id)
     else
@@ -185,9 +192,21 @@ class CoursePurchaseFulfillment
   end
 
   # Whether a payment already counted for this purchase: it gave access, carried it or was flagged as extra.
+  # Purchases that gave access before periods were recorded can't tell, so their payments all count.
   def self.counted?(purchase, attempt)
-    purchase.stripe_payment_intent_id == attempt.stripe_payment_intent_id || purchase.access_periods.key?(attempt.reference) ||
+    (purchase.current_access_term.nil? && purchase.user.enrollments.exists?(cohort_id: purchase.cohort_id)) ||
+      purchase.stripe_payment_intent_id == attempt.stripe_payment_intent_id ||
+      purchase.access_periods.key?(attempt.reference) ||
       purchase.payment_events.exists?(event_key: "duplicate-#{attempt.reference}")
+  end
+
+  # The payment covering the period: the one a purchase records for it, else any held payment for it.
+  def self.period_holder(purchases, period, except: nil)
+    purchases = purchases.to_a
+    recorded = purchases.filter_map(&:granting_attempt).find do |attempt|
+      attempt != except && attempt.outcome == "paid" && attempt.access_period == period
+    end
+    recorded || takeover_payment(purchases, period, except: except)
   end
 
   # A held payment for the current period, on any of the given purchases, that can carry it.
@@ -381,7 +400,7 @@ class CoursePurchaseFulfillment
     raise CoursePaymentEvent::DeliveryFailed if notifications.blank?
     PushNotificationJob.perform_later("CoursePurchase", purchase.id, notifications.map(&:id))
   end
-  private_class_method :flag_for_attention!, :grant!, :reconcile!, :reversed!, :dispute_won!, :counted?, :takeover_payment, :hand_over!, :transfer!, :duplicate!, :settle_duplicate!
+  private_class_method :flag_for_attention!, :grant!, :reconcile!, :reversed!, :dispute_won!, :counted?, :period_holder, :takeover_payment, :hand_over!, :transfer!, :duplicate!, :settle_duplicate!
 
   def self.payment_failed!(session, event:)
     CoursePaymentMatch.new(session, event: event).with_attempt { |_purchase, attempt| attempt.finish!("failed") }
