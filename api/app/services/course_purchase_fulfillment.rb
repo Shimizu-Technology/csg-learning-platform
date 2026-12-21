@@ -1,6 +1,6 @@
 class CoursePurchaseFulfillment
   CLEARED_DISPUTES = %w[won warning_closed].freeze
-  REPLACED = "replaced_by_later_purchase".freeze
+  REMOVED = "access_removed_by_reversal".freeze
 
   def self.revoke!(payment_intent_id:, status:, event:, intent: nil, session_id: nil)
     return if payment_intent_id.blank?
@@ -98,28 +98,32 @@ class CoursePurchaseFulfillment
         next unless changed.current? || previous == changed.stripe_payment_intent_id
 
         granted = purchase.status == "paid" && !purchase.fulfillment_needs_attention?
-        # Remember whether a later purchase held the access, so a dispute win knows what to restore.
-        replaced = granted && other.present? && other.id > purchase.id
-        snapshot = purchase.terms_snapshot.to_h.except(REPLACED)
-        snapshot[REPLACED] = true if replaced
-        purchase.update!(status: changed.outcome, checkout_url: nil, terms_snapshot: snapshot)
-        next unless granted && !replaced
-
+        removing = granted && !(other && other.id > purchase.id)
         # An extra payment may have arrived on an earlier purchase after renewal.
-        extra = CoursePaymentAttempt.where(course_purchase: others.where.not(status: "paid"), outcome: "paid").order(:id).first
+        extra = CoursePaymentAttempt.where(course_purchase: others.where.not(status: "paid"), outcome: "paid").order(:id).first if removing
+        # Remember whether this reversal is what took the access away: only then does a dispute win give it back.
+        snapshot = purchase.terms_snapshot.to_h.except(REMOVED)
+        snapshot[REMOVED] = true if removing && !extra && purchase.live_access?
+        purchase.update!(status: changed.outcome, checkout_url: nil, terms_snapshot: snapshot)
+        next unless removing
+
         if extra
           transfer!(extra.course_purchase, extra, previous)
         else
           purchase.user.enrollments.where(cohort_id: purchase.cohort_id).update_all(status: Enrollment.statuses.fetch("dropped"), updated_at: Time.current)
         end
       elsif purchase.status == "disputed" && changed.outcome == "paid" && previous == changed.stripe_payment_intent_id &&
-          purchase.terms_snapshot.to_h[REPLACED]
-        # A later purchase held the access when this payment was disputed. Winning the dispute
-        # settles this payment, but it never brings back access the later purchase gave or lost.
-        purchase.update!(status: "paid", checkout_url: nil, terms_snapshot: purchase.terms_snapshot.except(REPLACED))
-        CoursePaymentEvent.report!(purchase, "dispute-won-#{changed.reference}",
-          "The dispute on payment #{previous} closed in the school’s favor. A later purchase replaced this one, so course access did not change.",
-          resolved_at: Time.current, resolution_note: "No access change", stripe_states: { paid: previous })
+          !purchase.terms_snapshot.to_h[REMOVED]
+        # The dispute took no access away: a later purchase held it, the access had already ended,
+        # or another payment took over. Winning settles this payment and restores no access.
+        purchase.update!(status: "paid", checkout_url: nil)
+        if other && purchase.live_access? && !purchase.term_ended?
+          duplicate!(purchase, changed, other.stripe_payment_intent_id)
+        else
+          CoursePaymentEvent.report!(purchase, "dispute-won-#{changed.reference}",
+            "The dispute on payment #{previous} closed in the school’s favor. This payment was not giving access when the dispute opened, so course access did not change.",
+            resolved_at: Time.current, resolution_note: "No access change", stripe_states: { paid: previous })
+        end
       elsif other && purchase.live_access? && !(previous && other.id < purchase.id)
         duplicate!(purchase, changed, other.stripe_payment_intent_id) if changed.outcome == "paid"
       elsif previous && !purchase.terms_snapshot&.key?("fulfillment_attention") &&
@@ -238,7 +242,7 @@ class CoursePurchaseFulfillment
       enrollment.assign_cohort_content_defaults!(context: context)
     end
 
-    snapshot = purchase.terms_snapshot.to_h.except("fulfillment_attention")
+    snapshot = purchase.terms_snapshot.to_h.except("fulfillment_attention", REMOVED)
     snapshot["fulfilled_after_access_end"] = true if fixed_window_elapsed
     purchase.school_id ||= context.school_id if context
     purchase.update!(
@@ -266,7 +270,8 @@ class CoursePurchaseFulfillment
         ("The fixed access window ended before payment settled: review or extend enrollment." if fixed_window_elapsed) ].compact
       # Informational: it never holds up a later checkout.
       CoursePaymentEvent.report!(purchase, "granted-#{intent_id}", "Payment #{intent_id} now gives access. #{notes.join(' ')}",
-        stripe_payment_intent_id: intent_id, resolved_at: Time.current, resolution_note: "Access granted; review enrollment")
+        stripe_payment_intent_id: intent_id, resolved_at: Time.current, resolution_note: "Access granted; review enrollment",
+        stripe_states: { paid: intent_id })
     elsif over_capacity || fixed_window_elapsed
       # Persist durable in-app admin notifications inside the fulfillment
       # transaction so a post-commit crash or delivery error cannot lose them.

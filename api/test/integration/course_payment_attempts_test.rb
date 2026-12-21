@@ -900,6 +900,22 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_match(/course access did not change/, first.course_purchase.payment_events.sole.message)
   end
 
+  test "winning an old dispute opened after the renewal's refund restores no access" do
+    first = checkout("cs_old_first")
+    deliver(payment(first))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_refunded_first")
+    deliver(payment(renewal))
+    reverse(renewal)
+    refute renewal.course_purchase.live_access?
+
+    reverse(first, "disputed")
+    reverse(first, "won")
+    refute first.course_purchase.reload.live_access?
+    assert_equal "paid", first.course_purchase.status
+    assert_match(/course access did not change/, first.course_purchase.payment_events.sole.message)
+  end
+
   test "winning an old dispute during a renewal settles it without a refund alert" do
     first = checkout("cs_old_paid")
     deliver(payment(first))
