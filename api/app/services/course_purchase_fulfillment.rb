@@ -82,7 +82,8 @@ class CoursePurchaseFulfillment
   # Access changes on its own only in clear cases: a new payment gives access, and a refund or
   # dispute of a payment counted for the current period removes it unless another payment for
   # that period stands. A refund or dispute never adds access, and a dispute closed in the
-  # school's favor (`reinstated`) only tells staff. After every change, the purchases' records
+  # school's favor (`reinstated`) on a payment that already counted only tells staff. A payment
+  # disputed before it was confirmed has never given access, so its win counts as a new payment. After every change, the purchases' records
   # and the refund prompts follow the payments that stand.
   def self.reconcile!(purchase, changed, reinstated: false)
     school_id = purchase.school_id || purchase.cohort.school_id
