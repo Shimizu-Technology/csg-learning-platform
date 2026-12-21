@@ -29,7 +29,7 @@ class CoursePurchaseFulfillment
       next if attempt.outcome == status
 
       attempt.update!(outcome: status)
-      reconcile!(purchase, attempt)
+      reconcile!(purchase, attempt, reinstated: status == "paid")
     end
   end
 
@@ -81,7 +81,8 @@ class CoursePurchaseFulfillment
 
   # The purchase is locked by the matcher. Serialize decisions about the shared
   # enrollment across purchases, keeping membership locks before the buyer.
-  def self.reconcile!(purchase, changed)
+  # `reinstated`: the payment counts again after a dispute closed in the school's favor, not a new payment.
+  def self.reconcile!(purchase, changed, reinstated: false)
     school_id = purchase.school_id || purchase.cohort.school_id
     school = School.lock("FOR KEY SHARE").find_by(id: school_id) if school_id
     purchase.user.with_lock do
@@ -117,7 +118,7 @@ class CoursePurchaseFulfillment
           extra = CoursePaymentAttempt.where(course_purchase: others.where.not(status: "paid"), outcome: "paid").order(:id).first
         end
         if extra
-          transfer!(extra.course_purchase, extra, previous)
+          transfer!(extra.course_purchase, extra, previous, reinstated: true)
         else
           live = purchase.live_access?
           purchase.user.enrollments.where(cohort_id: purchase.cohort_id).update_all(status: Enrollment.statuses.fetch("dropped"), updated_at: Time.current)
@@ -134,7 +135,7 @@ class CoursePurchaseFulfillment
           holder = others.find { |item| item.status == "paid" && item.access_term == current_term }
           duplicate!(purchase, changed, holder&.stripe_payment_intent_id || "on another purchase")
         else
-          transfer!(purchase, changed, previous)
+          transfer!(purchase, changed, previous, reinstated: true)
         end
       elsif other && purchase.live_access? && !(previous && other.id < purchase.id)
         duplicate!(purchase, changed, other.stripe_payment_intent_id) if changed.outcome == "paid"
@@ -142,7 +143,7 @@ class CoursePurchaseFulfillment
           !purchase.terms_snapshot&.key?("fulfillment_attention") && purchase.user.enrollments.exists?(cohort_id: purchase.cohort_id)
         # A payment already counted for this period (for example an extra one whose dispute closed in
         # the school's favor) keeps the period's dates; it never starts a new one.
-        transfer!(purchase, held.first, previous || held.first.stripe_payment_intent_id)
+        transfer!(purchase, held.first, previous || held.first.stripe_payment_intent_id, reinstated:)
       else
         payment = held.first
         CourseCheckout.close_other_sessions!(purchase)
@@ -165,7 +166,10 @@ class CoursePurchaseFulfillment
     CoursePaymentAttempt.where(course_purchase: candidates, outcome: "paid").order(:id).first
   end
 
-  def self.transfer!(purchase, payment, previous)
+  # A new payment always gives access. A payment that only counts again (a dispute win, or an
+  # existing payment taking over after a refund) turns access back on only where a refund or
+  # dispute removed it; a removal by staff stays.
+  def self.transfer!(purchase, payment, previous, reinstated: false)
     term = purchase.current_access_term
     removed = purchase.related_purchases.where.not(id: purchase.id).select do |item|
       item.terms_snapshot.to_h[REMOVED] && (term.nil? || item.access_term == term)
@@ -177,7 +181,7 @@ class CoursePurchaseFulfillment
     purchase.terms_snapshot = purchase.terms_snapshot.merge("access_term" => term) if term
     purchase.update!(status: "paid", stripe_payment_intent_id: payment.stripe_payment_intent_id, checkout_url: nil)
     dropped = purchase.user.enrollments.where(cohort_id: purchase.cohort_id, status: :dropped)
-    kept_off = dropped.exists? && !(removed_here || removed.any?)
+    kept_off = reinstated && dropped.exists? && !(removed_here || removed.any?)
     unless kept_off
       dropped.update_all(status: Enrollment.statuses.fetch("active"), updated_at: Time.current)
       removed.each { |item| item.update!(terms_snapshot: item.terms_snapshot.except(REMOVED)) }
