@@ -951,7 +951,8 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     interleavings(left.drop(1), right).map { |rest| [ [ :a, left.first ], *rest ] } +
       interleavings(left, right.drop(1)).map { |rest| [ [ :b, right.first ], *rest ] }
   end
-  { "a newer purchase and an older late payment" => :late_duplicate, "a renewal and an older late payment after an expired term" => :renewal_with_late_payment }.each do |setup, builder|
+  { "a newer purchase and an older late payment" => :late_duplicate, "a renewal and an older late payment after an expired term" => :renewal_with_late_payment,
+    "a renewal and a late payment on the purchase that paid the expired term" => :renewal_with_late_payment_on_expired_purchase }.each do |setup, builder|
     SCRIPTS.product(SCRIPTS).flat_map { |left, right| interleavings(left, right) }.uniq.each do |order|
       label = order.map { |payment, step| "#{payment}:#{step}" }.join(" ")
       test "with #{setup}, access follows the standing payments (#{label.presence || "no change"})" do
@@ -991,6 +992,64 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     refute first.course_purchase.term_ended?
     with_stripe_spy { assert_raises(CourseCheckout::Unavailable) { start } }
     assert CoursePaymentEvent.unmatched.exists?(course_purchase: first.course_purchase)
+  end
+
+  test "a late payment on the purchase that paid an expired term can carry the renewal" do
+    renewal, first = renewal_with_late_payment_on_expired_purchase
+    reverse(renewal)
+    assert @buyer.enrollments.sole.reload.active?
+    assert_equal first, first.course_purchase.reload.granting_attempt
+  end
+
+  test "a payment for an expired term never carries a refunded renewal after its dispute win" do
+    first, second = two_attempts
+    deliver(payment(second))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_mixed_renewal")
+    deliver(payment(renewal))
+    reverse(renewal)
+    reverse(second, "disputed")
+    deliver(payment(first))
+    reverse(second, "won")
+    reverse(first)
+    refute @buyer.enrollments.sole.reload.active?
+  end
+
+  test "another payment on the same purchase never undoes a removal by staff" do
+    first, second = two_attempts
+    deliver(payment(second))
+    deliver(payment(first))
+    enrollment = @buyer.enrollments.sole
+    enrollment.update!(status: :dropped)
+    reverse(second)
+    assert enrollment.reload.dropped?
+    assert_match(/stays off/, first.course_purchase.payment_events.where("event_key LIKE 'transfer-%'").sole.message)
+  end
+
+  test "before periods were recorded, a dispute win never restores a refunded renewal" do
+    first = checkout("cs_legacy_first")
+    deliver(payment(first))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_legacy_renewal")
+    deliver(payment(renewal))
+    CoursePurchase.find_each { |item| item.update_columns(terms_snapshot: item.terms_snapshot.except("access_periods")) }
+    reverse(renewal)
+    reverse(first, "disputed")
+    reverse(first, "won")
+    refute @buyer.enrollments.sole.reload.active?
+  end
+
+  test "a dispute win never undoes a later decision by staff" do
+    attempt = checkout("cs_staff_later")
+    deliver(payment(attempt))
+    enrollment = @buyer.enrollments.sole
+    reverse(attempt, "disputed")
+    travel 1.minute
+    enrollment.reload.update!(status: :active)
+    travel 1.minute
+    enrollment.reload.update!(status: :dropped)
+    reverse(attempt, "won")
+    assert enrollment.reload.dropped?
   end
 
   test "winning an old dispute opened after the renewal's refund restores no access" do
@@ -1302,6 +1361,17 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     deliver(payment(earlier))
     @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
     renewal = checkout("cs_renewal_term")
+    deliver(payment(renewal))
+    deliver(payment(first))
+    [ renewal, first ]
+  end
+
+  # The purchase that paid an expired term gets a late second payment during the renewal.
+  def renewal_with_late_payment_on_expired_purchase
+    first, second = two_attempts
+    deliver(payment(second))
+    @buyer.enrollments.sole.update!(access_expires_at: 1.day.ago)
+    renewal = checkout("cs_renewal_mixed")
     deliver(payment(renewal))
     deliver(payment(first))
     [ renewal, first ]

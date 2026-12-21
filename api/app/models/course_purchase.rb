@@ -194,15 +194,28 @@ class CoursePurchase < ApplicationRecord
     payment_events.any?(&:reviewable?)
   end
 
-  # The access period this purchase's payment covers, set when a payment grants access or takes it over.
-  # Purchases granted before periods were recorded have none.
-  def access_term
-    terms_snapshot.is_a?(Hash) ? terms_snapshot["access_term"] : nil
+  # Each payment's access period, by attempt reference: set when the payment grants access,
+  # duplicates the current period, or takes it over. Payments from before periods were recorded have none.
+  ACCESS_PERIODS = "access_periods".freeze
+  # Set when a refund or dispute removed live access: the period and the moment of removal.
+  ACCESS_REMOVED = "access_removed".freeze
+
+  def access_periods
+    periods = terms_snapshot.is_a?(Hash) ? terms_snapshot[ACCESS_PERIODS] : nil
+    periods.is_a?(Hash) ? periods : {}
+  end
+
+  def assign_access_period(attempt, period)
+    self.terms_snapshot = terms_snapshot.to_h.merge(ACCESS_PERIODS => access_periods.merge(attempt.reference => period))
   end
 
   # The newest period granted to this buyer for this course, nil when none is recorded.
   def current_access_term
-    related_purchases.filter_map(&:access_term).max
+    related_purchases.flat_map { |item| item.access_periods.values }.max
+  end
+
+  def covers_access_period?(period)
+    payment_attempts.any? { |attempt| attempt.outcome == "paid" && access_periods[attempt.reference] == period }
   end
 
   def related_purchases
@@ -211,8 +224,8 @@ class CoursePurchase < ApplicationRecord
 
   def term_ended?
     current = current_access_term
-    replaced = if current && access_term
-      access_term != current
+    replaced = if current && access_periods.any?
+      !covers_access_period?(current)
     else
       # Purchases from before access periods were recorded.
       related_purchases.where("id > ?", id).where.not(stripe_payment_intent_id: nil).exists?
