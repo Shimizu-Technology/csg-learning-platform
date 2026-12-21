@@ -44,7 +44,7 @@ class CoursePurchaseFulfillment
     message = lost ? "The school lost the dispute on payment #{intent}." : "A dispute opened on payment #{intent}. Check Stripe for the response deadline."
     CoursePaymentEvent.report!(purchase, "dispute-#{state}-#{intent}-#{dispute.id}", message,
       stripe_payment_intent_id: intent, resolved_at: Time.current, resolution_note: "Dispute #{state}",
-      stripe_states: { dispute: dispute.id, status: dispute.status })
+      stripe_states: { dispute: dispute.id, status: dispute.status }, required: false)
   end
   private_class_method :report_dispute!
 

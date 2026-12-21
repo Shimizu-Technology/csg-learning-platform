@@ -51,6 +51,18 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     refute CoursePaymentEvent.where("event_key LIKE 'duplicate-%'").exists?
   end
 
+  test "a dispute still ends access and blocks a new checkout when no admin can be told" do
+    attempt = checkout("cs_dispute_unheard")
+    deliver(payment(attempt))
+    NotificationDeliveryService.stub(:admin_alert, []) { reverse(attempt, "disputed") }
+    assert_equal "disputed", attempt.reload.outcome
+    assert_equal "disputed", attempt.course_purchase.reload.status
+    refute @buyer.enrollments.with_read_access.exists?
+    assert attempt.course_purchase.payment_events.where("event_key LIKE 'dispute-opened-%'").exists?
+    @buyer.enrollments.sole.update!(access_expires_at: 1.minute.ago)
+    assert_raises(CourseCheckout::Unavailable) { start_again }
+  end
+
   test "a replacement payment that restores access past the seat limit alerts staff" do
     @course.update!(seat_limit: 1)
     late, original = two_attempts

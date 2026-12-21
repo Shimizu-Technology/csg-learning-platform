@@ -30,7 +30,9 @@ class CoursePaymentEvent < ApplicationRecord
       stripe_session_id: session_id, stripe_payment_intent_id: intent_id)
   end
 
-  def self.report!(purchase, key, message, **attributes)
+  # With required: false the notice is kept in Purchases even when no admin can receive it, so
+  # the change it reports (such as a dispute ending access) is never held up waiting for staff.
+  def self.report!(purchase, key, message, required: true, **attributes)
     transaction do
       event = create_or_find_by!(event_key: key) do |record|
         record.assign_attributes(attributes)
@@ -38,8 +40,10 @@ class CoursePaymentEvent < ApplicationRecord
         record.school_id = purchase ? purchase.school_id : (School.csg&.id unless SchoolContext.enabled?)
         record.message = message
       end
-      if event.previously_new_record?
-        raise DeliveryFailed if NotificationDeliveryService.admin_alert(event).blank?
+      if event.previously_new_record? && NotificationDeliveryService.admin_alert(event).blank?
+        raise DeliveryFailed if required
+
+        Rails.logger.error("[CoursePaymentEvent] undelivered event_id=#{event.id} event_key=#{key}")
       end
       event
     end
