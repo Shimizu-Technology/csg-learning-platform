@@ -66,7 +66,7 @@ With `"initialize": true`, each field is set only if the account has no value fo
 }
 ```
 
-Archived users receive the same status with `code: "account_archived"`. Missing, invalid, and expired Clerk JWTs remain `401` responses.
+An email that isn't on file while course sign-up is closed also gets `"signup_closed": true`, so the app can say sign-up is closed instead of asking for an invitation. Archived users receive the same status with `code: "account_archived"`. Missing, invalid, and expired Clerk JWTs remain `401` responses.
 
 A new verified Clerk session with a `sid` creates one sign-in history event and updates `last_sign_in_at`. Refreshing the same session does neither. Tokens without `sid` do not create a sign-in event.
 

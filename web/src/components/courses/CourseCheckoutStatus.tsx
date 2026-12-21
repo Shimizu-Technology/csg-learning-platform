@@ -273,12 +273,16 @@ export function CourseCheckoutStatus({
               : 'Please wait for confirmation before making another payment.'
 
   const openCheckoutMessage = alreadyOpenNotice || notice || null
+  // A buyer signed in to another school switches to CSG to open the course.
+  const switchToCsg = !!selectSchool && (!!schoolSelectionRequired || (!!schoolSlug && schoolSlug !== 'csg'))
 
   return <section className="mt-8 rounded-2xl border border-line bg-surface-raised p-6" aria-live="polite">
     <h2 className="text-xl font-bold">{heading}</h2>
     {fulfilled ? <>
-      <LinkButton className="mt-4" to={`/dashboard?cohort_id=${result.cohort.id}`} onClick={async event => {
-        if (!selectSchool || (!schoolSelectionRequired && (!schoolSlug || schoolSlug === 'csg'))) return
+      <LinkButton className="mt-4" to={`/dashboard?cohort_id=${result.cohort.id}${switchToCsg ? '&school_slug=csg' : ''}`} onClick={async event => {
+        if (!switchToCsg) return
+        // A new tab or window follows the link, and the course page selects CSG there.
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
         try {
           if (await selectSchool('csg')) {

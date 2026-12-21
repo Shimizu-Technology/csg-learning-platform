@@ -115,8 +115,10 @@ module Api
       end
 
       def accept_guidelines
-        if params[:accepted] == true && CsgCheckoutBuyer.accept!(current_user, params[:version])
-          render json: { community_policy: checkout_policy }
+        policy = CsgCheckoutBuyer.accept!(current_user, params[:version]) if params[:accepted] == true
+        if policy
+          # The status comes from the school context the acceptance used, which may be newer than this request's.
+          render json: { community_policy: policy }
         else
           render json: { error: "Reload the page and accept the latest guidelines." }, status: :unprocessable_entity
         end

@@ -125,6 +125,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     post "/api/v1/sessions", headers: headers.except(SchoolContext::SELECTOR_HEADER)
     assert_response :forbidden
     assert_equal "account_not_authorized", body.fetch("code")
+    refute body.key?("signup_closed"), "An account on file is never told sign-up is closed"
     assert_predicate invitee.reload, :invite_pending?
 
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize,#{slug}"

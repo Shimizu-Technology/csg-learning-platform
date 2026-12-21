@@ -87,7 +87,7 @@ module ClerkAuthenticatable
     end
 
     if @authentication_denial_reason.present?
-      render_forbidden(access_denial_message(@authentication_denial_reason), code: @authentication_denial_reason)
+      render_forbidden(access_denial_message(@authentication_denial_reason), code: @authentication_denial_reason, signup_closed: @signup_closed)
     else
       render_unauthorized("Unable to authenticate user")
     end
@@ -253,7 +253,9 @@ module ClerkAuthenticatable
 
     return create_local_user(issuer: issuer, clerk_id: clerk_id, profile: profile) if allow_open_signup? || (User.count.zero? && allow_auth_bootstrap?)
 
+    # Only an email not on file is refused because sign-up is closed.
     @authentication_denial_reason = "account_not_authorized"
+    @signup_closed = true
     nil
   end
 
@@ -455,9 +457,10 @@ module ClerkAuthenticatable
     render json: { error: message }, status: :unauthorized
   end
 
-  def render_forbidden(message = "Forbidden", code: nil, schools: nil)
+  def render_forbidden(message = "Forbidden", code: nil, schools: nil, signup_closed: false)
     payload = { error: message }
     payload[:code] = code if code.present?
+    payload[:signup_closed] = true if signup_closed
     payload[:schools] = schools unless schools.nil?
     render json: payload, status: :forbidden
   end

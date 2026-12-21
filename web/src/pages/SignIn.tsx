@@ -84,14 +84,14 @@ function RedirectIfSignedIn({ children }: { children: ReactNode }) {
 function AccessDeniedCard() {
   const { signOut } = useClerk()
   const { user } = useUser()
-  const { sessionError, sessionErrorCode, syncSession, signOut: signOutSession } = useAuthContext()
+  const { sessionError, sessionErrorCode, sessionSignupClosed, syncSession, signOut: signOutSession } = useAuthContext()
   const { search } = useLocation()
   const [signingOut, setSigningOut] = useState(false)
   const [checking, setChecking] = useState(false)
   const email = user?.primaryEmailAddress?.emailAddress
 
-  // An account that isn't on file is only refused while sign-up is closed.
-  const signupClosed = sessionErrorCode === 'account_not_authorized' && hasCourseIntent(search)
+  // The server says when an email is refused only because sign-up is closed.
+  const signupClosed = sessionErrorCode === 'account_not_authorized' && sessionSignupClosed === true && hasCourseIntent(search)
   const heading = signupClosed
     ? 'Course sign-up is closed'
     : sessionErrorCode === 'identity_unverified'

@@ -12,9 +12,11 @@ const state = vi.hoisted(() => ({
   startCourseCheckout: vi.fn(),
   acceptCommunityPolicy: vi.fn(),
   syncSession: vi.fn(),
+  schoolSlug: null as string | null,
+  selectSchool: vi.fn(),
 }))
 vi.mock('../../lib/api', () => ({ api: state }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ isSignedIn: state.isSignedIn, isLoading: state.isLoading, user: state.user, syncSession: state.syncSession }) }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ isSignedIn: state.isSignedIn, isLoading: state.isLoading, user: state.user, syncSession: state.syncSession, schoolSlug: state.schoolSlug, selectSchool: state.selectSchool }) }))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root, container: HTMLDivElement
 const response = (status: string) => ({ data: { status, purchase_id: 20, cohort: { id: 13, name: 'Python' }, enrollment_id: status === 'fulfilled' ? 2 : null } })
@@ -23,6 +25,7 @@ beforeEach(() => {
   state.isLoading = false
   state.isSignedIn = true
   state.user = null
+  state.schoolSlug = null
   state.getCourseCheckoutStatus.mockResolvedValue(response('pending'))
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
 })
@@ -39,6 +42,19 @@ it('polls pending until fulfilled, then stops and offers the exact course', asyn
   expect(state.syncSession).toHaveBeenCalledOnce()
   await act(async () => vi.advanceTimersByTimeAsync(120000))
   expect(state.getCourseCheckoutStatus).toHaveBeenCalledTimes(2)
+})
+it('keeps new-tab clicks on the course link for a buyer signed in to another school', async () => {
+  state.schoolSlug = 'other-school'
+  state.getCourseCheckoutStatus.mockResolvedValue(response('fulfilled'))
+  await render()
+  const link = container.querySelector<HTMLAnchorElement>('a[href="/dashboard?cohort_id=13&school_slug=csg"]')
+  expect(link?.textContent).toBe('Open Python')
+  const modified = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
+  await act(async () => { link?.dispatchEvent(modified) })
+  expect(state.selectSchool).not.toHaveBeenCalled()
+  state.selectSchool.mockResolvedValue(true)
+  await act(async () => { link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })) })
+  expect(state.selectSchool).toHaveBeenCalledWith('csg')
 })
 it('loads the new course before offering to open it', async () => {
   let finish: (synced: boolean) => void = () => {}
