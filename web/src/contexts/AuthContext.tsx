@@ -321,8 +321,11 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         cacheScopeRef.current = null
         setApiCacheScope(null)
       }
-      setSessionErrorCode((prevCode) => (denied || res.errorCode === 'school_access_required' ? (res.errorCode ?? null) : prevCode))
-      setSessionSignupClosed((prev) => (denied || res.errorCode === 'school_access_required' ? res.signupClosed === true : prev))
+      // A definitive answer replaces an earlier denial; a transient failure keeps it. An account asked to
+      // choose a school is on file, so it is no longer refused.
+      const definitive = denied || res.errorCode === 'school_access_required'
+      setSessionErrorCode((prevCode) => (definitive ? (res.errorCode ?? null) : needsSchool ? null : prevCode))
+      setSessionSignupClosed((prev) => (definitive ? res.signupClosed === true : needsSchool ? false : prev))
       setSessionError(res.error || `Could not connect to your ${brand.schoolAbbreviation} account. Check your connection and try again.`)
       return false
     } catch (err) {
