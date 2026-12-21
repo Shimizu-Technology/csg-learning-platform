@@ -53594,6 +53594,12 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "failed_attempts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [

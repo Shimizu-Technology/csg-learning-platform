@@ -23078,6 +23078,7 @@ export interface components {
             refunded_attempts?: {
                 [key: string]: string;
             };
+            failed_attempts?: string[];
         };
     };
     responses: {

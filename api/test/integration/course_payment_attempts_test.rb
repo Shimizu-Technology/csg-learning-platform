@@ -956,14 +956,41 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       label = order.map { |payment, step| "#{payment}:#{step}" }.join(" ")
       test "with #{setup}, access follows the standing payments (#{label.presence || "no change"})" do
         a, b = send(builder)
+        dates = @buyer.enrollments.sole.reload.attributes.slice("access_expires_at", "support_expires_at")
         order.each do |payment, step|
+          # Time passes between events, so a new period would show in the dates.
+          travel 1.day
           attempt = payment == :a ? a : b
-          step == "won" ? reverse(attempt, "won") : reverse(attempt, step)
+          reverse(attempt, step)
           standing = [ a, b ].any? { |item| item.reload.outcome == "paid" }
-          assert_equal standing, @buyer.enrollments.sole.reload.active? && @buyer.enrollments.sole.access_expires_at.future?, "after #{payment}:#{step}"
+          enrollment = @buyer.enrollments.sole.reload
+          assert_equal standing, enrollment.active? && enrollment.access_expires_at.future?, "after #{payment}:#{step}"
+          assert_equal dates, enrollment.attributes.slice(*dates.keys), "the period's dates after #{payment}:#{step}" if standing
         end
       end
     end
+  end
+
+  test "a dispute win never brings back a learner staff removed" do
+    attempt = checkout("cs_staff_drop")
+    deliver(payment(attempt))
+    enrollment = @buyer.enrollments.sole
+    enrollment.update!(status: :dropped)
+    reverse(attempt, "disputed")
+    reverse(attempt, "won")
+    assert enrollment.reload.dropped?
+    assert_equal "paid", attempt.course_purchase.reload.status
+    assert_match(/removed outside a refund or dispute, so it stays off/, attempt.course_purchase.payment_events.last.message)
+  end
+
+  test "a payment that took over the current period still stops another charge after staff remove access" do
+    first, third = late_duplicate
+    reverse(third)
+    assert_equal first, first.course_purchase.reload.granting_attempt
+    @buyer.enrollments.sole.update!(status: :dropped)
+    refute first.course_purchase.term_ended?
+    with_stripe_spy { assert_raises(CourseCheckout::Unavailable) { start } }
+    assert CoursePaymentEvent.unmatched.exists?(course_purchase: first.course_purchase)
   end
 
   test "winning an old dispute opened after the renewal's refund restores no access" do

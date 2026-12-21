@@ -210,8 +210,14 @@ class CoursePurchase < ApplicationRecord
   end
 
   def term_ended?
-    related_purchases.where("id > ?", id).where.not(stripe_payment_intent_id: nil).exists? ||
-      user.enrollments.where(cohort_id: cohort_id).where("access_expires_at <= ?", Time.current).exists?
+    current = current_access_term
+    replaced = if current && access_term
+      access_term != current
+    else
+      # Purchases from before access periods were recorded.
+      related_purchases.where("id > ?", id).where.not(stripe_payment_intent_id: nil).exists?
+    end
+    replaced || user.enrollments.where(cohort_id: cohort_id).where("access_expires_at <= ?", Time.current).exists?
   end
 
   def live_access?

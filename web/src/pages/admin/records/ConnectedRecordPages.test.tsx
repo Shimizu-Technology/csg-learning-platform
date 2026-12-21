@@ -192,6 +192,27 @@ it('distinguishes the payment that granted access from a duplicate', async () =>
   expect(items[1].textContent).not.toContain('Granted access')
 })
 
+it('shows a bank payment Stripe canceled as failed once the alert is checked', async () => {
+  const alerts = [{ id: 8, message: 'Check the payment', reviewable: true }]
+  const row = purchase(1, false)
+  const attempts = [{ reference: 'first', session_id: 'cs_example', outcome: 'processing', created_at: row.created_at }]
+  mocks.getRecordDetail.mockResolvedValue({ data: { detail: { ...offering, purchases: [{ ...row, attempts, alerts }] } } })
+  mocks.checkPayment.mockResolvedValue({ data: { revision: 8, can_resolve: true, findings: ['cs_example bank payment canceled'] } })
+  mocks.resolvePayment.mockResolvedValue({ data: { resolved: true, checkout_state: 'failed', refunded_attempts: {}, failed_attempts: ['first'] } })
+  await render('/admin/offerings/8')
+  const action = (label: string) => Array.from(container.querySelectorAll('button')).find(button => button.textContent === label)!
+  await act(async () => action('Check with Stripe').click())
+  const note = container.querySelector('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, 'Bank payment canceled')
+    note.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => action('Mark as checked').click())
+  const attempt = container.querySelector('details li')!
+  expect(attempt.textContent).toContain('Failed')
+  expect(attempt.textContent).not.toMatch(/Processing|Pending/)
+})
+
 it('shows the Stripe result before a school admin can mark a payment checked', async () => {
   const alerts = [{ id: 8, message: 'Check the payment', reviewable: true }]
   const row = purchase(1, false)

@@ -460,6 +460,17 @@ class StudentTodayTest < ActionDispatch::IntegrationTest
     assert fetch_today.dig("support", "ended")
   end
 
+  test "before the first open, Today never reports an earlier stored help date as ended" do
+    @cohort.update!(course_delivery: "self_paced", end_date: nil)
+    prepare_course_school
+    @enrollment.update!(access_expires_at: NOW + 2.weeks, support_expires_at: NOW - 1.day)
+    # As during maintenance, when Today can't record the first open.
+    support = StudentToday.new(@enrollment.reload, progress: LearnerProgress.new(@enrollment), features: FeatureSwitches.for(cohort: @cohort), now: NOW).send(:support_json)
+    assert support.key?(:support_expires_if_opened_now)
+    assert_nil support[:ends_on]
+    assert_not support[:ended]
+  end
+
   test "a guided class keeps its help date and existing wording" do
     @cohort.update!(course_delivery: "guided")
     prepare_course_school
