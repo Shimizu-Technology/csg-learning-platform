@@ -1356,7 +1356,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_empty @buyer.enrollments.reload
     @csg_buyer_membership.update_column(:state, :active)
     deliver(payment(attempt))
-    assert @buyer.enrollments.sole.active?
+    assert @buyer.enrollments.reload.sole.active?
   end
 
   test "recording earlier periods finds an open checkout a previous release settled before its payment was saved" do
