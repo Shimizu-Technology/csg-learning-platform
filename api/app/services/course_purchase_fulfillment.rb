@@ -9,9 +9,10 @@ class CoursePurchaseFulfillment
     CoursePaymentMatch.new(intent, intent_id: payment_intent_id, session_id: session_id, event: event).with_attempt do |purchase, attempt|
       next if attempt.outcome == "refunded"
       # A checkout lookup may have read the dispute before its closing event finished, so ask again here.
-      if status == "disputed" || event[:type].in?(%w[charge.dispute.created charge.dispute.closed])
+      dispute = status == "disputed" || event[:type].in?(%w[charge.dispute.created charge.dispute.closed])
+      if dispute
         # One payment can have more than one dispute. Access returns when all are cleared.
-        if disputes_cleared?(payment_intent_id) { |dispute| report_dispute!(purchase, payment_intent_id, dispute) }
+        if disputes_cleared?(payment_intent_id) { |found| report_dispute!(purchase, payment_intent_id, found) }
           next unless attempt.outcome == "disputed"
           unless intent.amount == attempt.price_cents && intent.currency == "usd"
             raise ActiveRecord::RecordNotSaved, "Payment total does not match"
@@ -26,7 +27,11 @@ class CoursePurchaseFulfillment
       next if attempt.outcome == status
 
       attempt.update!(outcome: status)
-      reconcile!(purchase, attempt, reinstated: status == "paid")
+      if dispute
+        CoursePaymentEvent.optional_delivery { reconcile!(purchase, attempt, reinstated: status == "paid") }
+      else
+        reconcile!(purchase, attempt, reinstated: status == "paid")
+      end
     end
   end
 

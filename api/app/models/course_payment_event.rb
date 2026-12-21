@@ -30,9 +30,19 @@ class CoursePaymentEvent < ApplicationRecord
       stripe_session_id: session_id, stripe_payment_intent_id: intent_id)
   end
 
-  # With required: false the notice is kept in Purchases even when no admin can receive it, so
-  # the change it reports (such as a dispute ending access) is never held up waiting for staff.
-  def self.report!(purchase, key, message, required: true, **attributes)
+  OPTIONAL_DELIVERY_KEY = :course_payment_event_optional_delivery
+
+  # Notices reported inside the block are kept in Purchases even when no admin can receive
+  # them, so a dispute and what follows from it are never held up waiting for staff.
+  def self.optional_delivery
+    previous = ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY]
+    ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY] = true
+    yield
+  ensure
+    ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY] = previous
+  end
+
+  def self.report!(purchase, key, message, required: !ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY], **attributes)
     transaction do
       event = create_or_find_by!(event_key: key) do |record|
         record.assign_attributes(attributes)

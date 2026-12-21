@@ -63,6 +63,28 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_raises(CourseCheckout::Unavailable) { start_again }
   end
 
+  test "a dispute hands access to another payment for the period when no admin can be told" do
+    first, second = two_attempts
+    deliver(payment(second))
+    deliver(payment(first))
+    NotificationDeliveryService.stub(:admin_alert, []) { reverse(second, "disputed") }
+    assert_equal "disputed", second.reload.outcome
+    assert_equal first.reload.stripe_payment_intent_id, first.course_purchase.reload.stripe_payment_intent_id
+    assert @buyer.enrollments.with_read_access.exists?
+    assert CoursePaymentEvent.where("event_key LIKE 'transfer-%'").exists?
+  end
+
+  test "a dispute win counts the payment again when no admin can be told" do
+    attempt = checkout("cs_dispute_won_unheard")
+    deliver(payment(attempt))
+    NotificationDeliveryService.stub(:admin_alert, []) do
+      reverse(attempt, "disputed")
+      reverse(attempt, "won")
+    end
+    assert_equal "paid", attempt.reload.outcome
+    assert CoursePaymentEvent.where("event_key LIKE 'dispute-won-%'").exists?
+  end
+
   test "a replacement payment that restores access past the seat limit alerts staff" do
     @course.update!(seat_limit: 1)
     late, original = two_attempts
