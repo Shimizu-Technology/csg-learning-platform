@@ -2,7 +2,7 @@
 # new cohorts and self-paced courses get it. Learners already part-way through
 # a course keep today's views until an admin turns it on for their cohort:
 # every cohort that has started and has an active enrollment gets an Off
-# override. In production that is Cohort 3 (Lance, finishing Dec 19); the rule
+# override. In production that is the running cohort; the rule
 # reads the data at run time rather than naming a cohort, so any other running
 # cohort is kept on the current experience too.
 #

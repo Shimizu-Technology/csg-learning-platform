@@ -1,0 +1,49 @@
+class CoursePaymentEvent < ApplicationRecord
+  class DeliveryFailed < StandardError; end
+
+  belongs_to :course_purchase, optional: true
+  belongs_to :school, optional: true
+  belongs_to :resolved_by, class_name: "User", optional: true
+
+  scope :unresolved, -> { where(resolved_at: nil) }
+  scope :unmatched, -> { unresolved.where("event_key LIKE 'unmatched-%'") }
+
+  # Without a known school, only the platform owner can decide whose payment it is.
+  def owner_alert?
+    return false if school_id
+
+    !course_purchase&.cohort&.school_id || course_purchase.fulfillment_needs_attention?
+  end
+
+  def reviewable?
+    !resolved_at && event_key.start_with?("unmatched-")
+  end
+
+  def self.unmatched!(purchase, key, reason, session_id: nil, intent_id: nil)
+    access = if purchase
+      purchase.live_access? ? "The buyer has access." : "The buyer does not have access."
+    else
+      "We could not identify the buyer."
+    end
+    reference = key.to_s.start_with?("evt_") ? "event #{key}" : (intent_id || session_id || key)
+    report!(purchase, "unmatched-#{key}", "#{reason} #{access} Check Stripe #{reference} before taking another payment.",
+      stripe_session_id: session_id, stripe_payment_intent_id: intent_id)
+  end
+
+  def self.report!(purchase, key, message, **attributes)
+    transaction do
+      event = create_or_find_by!(event_key: key) do |record|
+        record.assign_attributes(attributes)
+        record.course_purchase = purchase
+        record.school_id = purchase ? purchase.school_id : (School.csg&.id unless SchoolContext.enabled?)
+        record.message = message
+      end
+      if event.previously_new_record?
+        raise DeliveryFailed if NotificationDeliveryService.admin_alert(event).blank?
+      end
+      event
+    end
+  rescue ActiveRecord::ActiveRecordError => error
+    raise DeliveryFailed, error.class.name
+  end
+end

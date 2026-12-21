@@ -56,6 +56,9 @@ module CohortSchoolBoundary
 
   def render_teaching_membership_violation(error)
     constraint = error.cause&.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) if error.cause.is_a?(PG::ForeignKeyViolation)
+    if constraint == "fk_cohorts_checkout_test_membership"
+      return render json: { errors: [ "The test student is no longer a member of this school. Reload settings and choose another." ] }, status: :unprocessable_entity
+    end
     raise error unless %w[
       fk_cohorts_support_instructor_membership
       fk_cohort_instructor_assignments_edit_granted_by_membership

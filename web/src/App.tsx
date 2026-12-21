@@ -75,7 +75,7 @@ import { AccountDeletionPage, PrivacyPolicyPage, TermsPage } from './pages/Legal
 import { SupportPage } from './pages/Support'
 import { handoffMemory } from './lib/hintHandoff'
 import { CohortHomeRoute, LearnRoute, ModuleRoute, MyWorkRoute, TodayRoute } from './pages/student/StudentExperienceRoutes'
-import { CourseCatalog } from './pages/CourseCatalog'
+import { CourseCatalogRoute } from './pages/CourseCatalogRoute'
 const TakeAttendance = lazy(() => import('./pages/admin/TakeAttendance').then((module) => ({ default: module.TakeAttendance })))
 const StaffHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.StaffHintConversation })))
 const HelpRequestHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.HelpRequestHintConversation })))
@@ -160,8 +160,8 @@ function AppRoutes() {
       <RouteTitle />
       <Routes>
         <Route path="/" element={<><MaintenanceBanner /><HomeRoute /></>} />
-        <Route path="/courses" element={<><MaintenanceBanner /><CourseCatalog /></>} />
-        <Route path="/courses/:slug" element={<><MaintenanceBanner /><CourseCatalog /></>} />
+        <Route path="/courses" element={<><MaintenanceBanner /><CourseCatalogRoute /></>} />
+        <Route path="/courses/:slug" element={<><MaintenanceBanner /><CourseCatalogRoute /></>} />
         <Route path="/certificates/:code" element={<><MaintenanceBanner /><SuspendedRoute><CertificateVerificationPage /></SuspendedRoute></>} />
         <Route path="/sign-in" element={<><MaintenanceBanner /><SuspendedRoute><SignInPage /></SuspendedRoute></>} />
         <Route path="/sign-up" element={<><MaintenanceBanner /><SuspendedRoute><SignUpPage /></SuspendedRoute></>} />

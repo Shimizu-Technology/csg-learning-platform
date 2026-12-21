@@ -13,6 +13,7 @@ const auth = vi.hoisted(() => ({
   user: { role: 'student', email: 'student@example.com', is_staff: false, is_admin: false, community_policy: null } as FixtureUser | null,
   accessDenied: false,
   sessionError: null as string | null,
+  sessionErrorCode: null as string | null,
   syncSession: vi.fn(),
   signOut: vi.fn(),
 }))
@@ -57,6 +58,22 @@ it('gives account-load failures Try again, Sign out, and Contact support actions
     expect(container.textContent).toContain('Sign out')
     expect(container.querySelector('a[href^="mailto:"]')?.textContent).toContain('Contact support')
   } finally { act(() => root.unmount()); container.remove(); auth.isSignedIn = false; auth.user = prevUser }
+})
+it('sends a signed-in person with no course to the catalog', async () => {
+  const prevUser = auth.user
+  auth.isSignedIn = true
+  auth.user = null
+  auth.sessionError = 'School access required'
+  auth.sessionErrorCode = 'school_access_required'
+  const container = document.createElement('div'); const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/dashboard', element: <ProtectedRoute><p>Today</p></ProtectedRoute> }], { initialEntries: ['/dashboard'] })
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(container.querySelector('h1')?.textContent).toBe('You’re not in a course yet')
+    expect(container.querySelector('a[href="/courses"]')?.textContent).toBe('See courses')
+    expect(container.textContent).toContain('sign in with the email on the invitation')
+    expect(container.textContent).not.toContain('School access required')
+  } finally { act(() => root.unmount()); container.remove(); auth.isSignedIn = false; auth.user = prevUser; auth.sessionError = null; auth.sessionErrorCode = null }
 })
 it('passes signed-in email and sign-out action to CommunityStandardsGate', async () => {
   const prevUser = auth.user

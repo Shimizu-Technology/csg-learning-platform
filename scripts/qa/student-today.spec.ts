@@ -7,7 +7,7 @@ import { checkedLifecycle } from './ownership.mjs'
  * W8 PR 8.2 browser QA: the redesigned student Today and My work. Needs
  * course-outline-fixtures.rb setup, then student-today-fixtures.rb setup, then
  * a pass per switch state:
- *   course-outline-fixtures.rb switch off  →  QA_TODAY=off (today's Today: the "before", and Lance's shape)
+ *   course-outline-fixtures.rb switch off  →  QA_TODAY=off (today's Today: the "before", and the running-program shape)
  *   course-outline-fixtures.rb switch on   →  QA_TODAY=on  (the redesign, every student persona)
  * Each pass measures Today's height and where the first actionable item
  * lands, checks there is no horizontal scroll, and saves a first-screen

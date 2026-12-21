@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { BookOpen, ExternalLink, Layers3, Receipt, Settings, ShoppingCart, Users } from 'lucide-react'
 import { ReturnOrigin } from '../../../contexts/PreviewNavigationContext'
 import { RecordHeader } from '../../../components/shared/RecordHeader'
@@ -18,10 +18,75 @@ import type { OfferingDetail } from '../../../types/api'
 import { DetailGate, EmptyRow, Facts, RecordLayout, Section, useRouteId } from './RecordParts'
 
 type Purchase = OfferingDetail['purchases'][number]
+type Resolution = NonNullable<Awaited<ReturnType<typeof api.resolvePayment>>['data']>
+
+function PaymentAlert({ alert, onChecked }: {
+  alert: NonNullable<Purchase['alerts']>[number]
+  onChecked: (result: Resolution) => void
+}) {
+  const checking = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [check, setCheck] = useState<Awaited<ReturnType<typeof api.checkPayment>>['data']>()
+  const [note, setNote] = useState('')
+  const [resolved, setResolved] = useState(false)
+
+  async function review(save: boolean) {
+    if (checking.current) return
+    checking.current = true
+    if (!save) setCheck(undefined)
+    setBusy(true)
+    setError('')
+    try {
+      if (save && check?.can_resolve) {
+        const result = await api.resolvePayment(alert.id, check.revision, note.trim())
+        if (!result.data?.resolved) throw new Error(result.error || 'Check Stripe again before saving.')
+        setResolved(true)
+        onChecked(result.data)
+      } else {
+        const result = await api.checkPayment(alert.id)
+        if (!result.data) throw new Error(result.error || 'Couldn’t check Stripe. Try again.')
+        setCheck(result.data)
+      }
+    } catch (reason) {
+      setCheck(undefined)
+      setError(reason instanceof Error ? reason.message : 'Couldn’t reach Stripe. Try again.')
+    } finally {
+      checking.current = false
+      setBusy(false)
+    }
+  }
+
+  if (resolved || alert.resolved_at) return <p className="text-ink-secondary">
+    {resolved || alert.resolved_by_id ? <>Marked as checked · {alert.resolution_note || note}</>
+      : alert.resolution_note === 'Access moved' ? alert.message
+        : [alert.intent_id, alert.resolution_note].filter(Boolean).join(' · ')}
+  </p>
+
+  return <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
+    <p className="font-semibold text-danger-ink">{alert.message}</p>
+    {alert.reviewable && <Button variant="secondary" disabled={busy} onClick={() => void review(false)}>Check with Stripe</Button>}
+    <div aria-live="polite">
+      {busy && <p>Checking payments…</p>}
+      {error && <p role="alert" className="text-danger-ink">{error}</p>}
+      {check?.findings.map((finding) => <p key={finding}>{finding}</p>)}
+    </div>
+    {check?.can_resolve && <>
+      <label className="block font-semibold">What did you check?
+        <textarea className="mt-2 block w-full rounded-xl border border-line bg-surface-raised p-3 font-normal" required value={note} onChange={e => setNote(e.target.value)} />
+      </label>
+      <p>This saves what Stripe confirmed. It won’t move money or change course access.</p>
+      <Button disabled={busy || !note.trim()} onClick={() => void review(true)}>Mark as checked</Button>
+    </>}
+  </div>
+}
 
 const STATUS: Record<string, { label: string; tone: BadgeTone }> = {
   paid: { label: 'Paid', tone: 'success' },
   pending: { label: 'Checkout started', tone: 'pending' },
+  processing: { label: 'Confirming payment', tone: 'pending' },
+  needs_help: { label: 'Check payment', tone: 'danger' },
+  needs_attention: { label: 'Paid, no access', tone: 'danger' },
   starting: { label: 'Starting checkout', tone: 'pending' },
   setup_failed: { label: 'Checkout didn’t start', tone: 'danger' },
   refunded: { label: 'Refunded', tone: 'neutral' },
@@ -66,7 +131,21 @@ function useMorePurchases(detail: OfferingDetail) {
     }
     setLoading(false)
   }, [detail.id, next, loading])
-  return { rows, next, loading, error, loadMore }
+  function updateStatus(id: number, alertId: number, result: Resolution) {
+    const refunds = Object.entries(result.refunded_attempts ?? {})
+    const failed = new Set(result.failed_attempts ?? [])
+    setRows(current => current.map(row => row.id !== id ? row : {
+      ...row,
+      checkout_state: result.checkout_state,
+      alerts: row.alerts?.map(alert => alert.id === alertId ? { ...alert, resolved_at: result.resolved_at ?? null } : alert),
+      attempts: row.attempts?.map(attempt => {
+        const refund = refunds.find(([, reference]) => reference === attempt.reference)
+        if (refund) return { ...attempt, outcome: 'refunded', intent_id: refund[0] }
+        return failed.has(attempt.reference) ? { ...attempt, outcome: 'failed' } : attempt
+      }),
+    }))
+  }
+  return { rows, next, loading, error, loadMore, updateStatus }
 }
 
 function OfferingPage({ detail }: { detail: OfferingDetail }) {
@@ -117,7 +196,7 @@ function OfferingPage({ detail }: { detail: OfferingDetail }) {
         {purchases.rows.length ? <ul className="divide-y divide-line">
           {purchases.rows.map((purchase) => {
             const status = STATUS[purchase.checkout_state] || { label: humanize(purchase.checkout_state), tone: 'neutral' as BadgeTone }
-            return <li key={purchase.id} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:gap-3 sm:px-5" data-purchase-row="">
+            return <li key={purchase.id} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 sm:px-5" data-purchase-row="">
               <div className="min-w-0 flex-1">
                 {purchase.enrollment
                   ? <RecordLink record={{ type: 'student', id: purchase.buyer.id, cohortId: cohort.id }} returnLabel={label} variant="plain" touchTarget className="font-semibold">{purchase.buyer.name}</RecordLink>
@@ -130,6 +209,21 @@ function OfferingPage({ detail }: { detail: OfferingDetail }) {
                 <span className="text-sm tabular-nums text-ink">{money(purchase.price_cents)}</span>
                 <span className="text-xs text-ink-muted">{purchase.enrollment ? `Enrolled · ${humanize(purchase.enrollment.status)}` : 'No enrollment'}</span>
                 <time dateTime={purchase.created_at} className="text-xs tabular-nums text-ink-muted">{formatShortDateTime(purchase.created_at)}</time>
+              </div>
+              <div className="min-w-0 basis-full space-y-2 text-sm [overflow-wrap:anywhere]">
+                {purchase.alerts?.map((alert) => <PaymentAlert key={alert.id} alert={alert} onChecked={result => purchases.updateStatus(purchase.id, alert.id, result)} />)}
+                {purchase.checkout_state === 'needs_help' && !purchase.alerts?.some(alert => !alert.resolved_at) && <p>Check the last checkout in Stripe before asking the buyer to pay again.</p>}
+                {purchase.checkout_state === 'processing' && <p>Wait for confirmation before taking another payment.</p>}
+                {Boolean(purchase.attempts?.length) && <details>
+                  <summary className="min-h-11 cursor-pointer py-3 font-semibold text-primary-ink">Payment attempts ({purchase.attempts?.length}) · Purchase #{purchase.id}</summary>
+                  <ol className="divide-y divide-line rounded-xl bg-surface px-3">
+                    {purchase.attempts?.map((attempt) => <li key={attempt.reference} className="space-y-1 py-3">
+                      <p className="font-semibold">{humanize(attempt.outcome)}{attempt.grants_access && ' · Granted access'}</p>
+                      <p className="text-xs text-ink-secondary">{formatShortDateTime(attempt.created_at)}{attempt.terms_version && ' · Terms ' + attempt.terms_version}</p>
+                      <p className="font-mono text-xs text-ink-secondary">{[attempt.session_id, attempt.intent_id].filter(Boolean).join(' · ') || attempt.reference}</p>
+                    </li>)}
+                  </ol>
+                </details>}
               </div>
             </li>
           })}

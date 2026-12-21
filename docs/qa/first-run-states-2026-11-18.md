@@ -28,7 +28,7 @@ merged #293, #294 and #295, and the current `LearnerProgress`, `StudentToday`,
 Required acceptance:
 
 - Only explicit resolved `student_experience_v2: true` renders new student UI.
-  Lance/Cohort 3 remains Off; the existing Dashboard snapshot must remain exact.
+  Cohort 3 remains Off; the existing Dashboard snapshot must remain exact.
 - A brand-new enrollment gets one three-step welcome, a real starting lesson,
   date-only help period and its reachable instructor. #283's dismissal is reused
   per enrollment. Finishing a lesson or handing in work ends first-run eligibility.
@@ -69,7 +69,7 @@ reduced motion. Theme roles and existing button components are reused.
 | F3 | Alumni → recently added / continue watching, no course progress | 390/1280, light/dark | Passed |
 | F4 | Alumni with active program → program Today, no stale library state | 390/1280, light/dark | Passed |
 | F5 | Paused → saved work and readable lessons, no welcome/submission action | 390/1280, light/dark | Passed |
-| F6 | Synthetic Lance/Cohort 3 Off → unchanged Today | 390/1280, light/dark + snapshot | Passed |
+| F6 | Synthetic running-program Off → unchanged Today | 390/1280, light/dark + snapshot | Passed |
 | F7 | Profile → real 44px email switch; human activity copy; context Back | 390/1280, light/dark | Passed |
 | F8 | Public Privacy → deletion request and way back | 390/1280, light/dark | Passed |
 | F9 | Receipt success/failure/retry and purchaser authorization | Unit/API, provider simulated | Passed |
@@ -99,7 +99,7 @@ index](first-run-states-2026-11-18/browser-results.json). Representative capture
 [Alumni phone](first-run-states-2026-11-18/alumni-390-dark.png),
 [two courses](first-run-states-2026-11-18/two-workspaces-1280-light.png),
 [paused](first-run-states-2026-11-18/paused-390-light.png),
-[Lance Off](first-run-states-2026-11-18/lance-off-390-dark.png),
+running-program Off (screenshot removed),
 [Profile](first-run-states-2026-11-18/profile-390-dark.png),
 [conversation](first-run-states-2026-11-18/dm-header-390-dark.png),
 [public Privacy](first-run-states-2026-11-18/legal-390-light.png),
@@ -107,7 +107,7 @@ index](first-run-states-2026-11-18/browser-results.json). Representative capture
 
 Fixture preflight: synthetic user 7 has one new self-paced enrollment, user 9 is
 on the program's first day, user 8 has an Alumni recording partially watched,
-user 4 has Alumni plus a program redo, user 5 is paused, and synthetic Lance
+user 4 has Alumni plus a program redo, user 5 is paused, and synthetic running-program Off
 (user 3) has an ongoing Off course ending Dec 19. No production database was read.
 API regressions verify enrollment-scoped dismissal, published/legacy and paused
 visibility, purchaser-only receipts, and constant queries while the fixture grows

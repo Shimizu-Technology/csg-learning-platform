@@ -53,6 +53,8 @@ interface AuthContextType {
   sessionError: string | null
   schoolInviteNotice?: number
   sessionErrorCode?: string | null
+  /** Sign-up is closed and this email isn't on file. */
+  sessionSignupClosed?: boolean
   accessDenied: boolean
   syncSession: () => Promise<boolean>
   signOut?: () => Promise<void>
@@ -86,6 +88,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true)
   const [sessionError, setSessionError] = useState<string | null>(null)
   const [sessionErrorCode, setSessionErrorCode] = useState<string | null>(null)
+  const [sessionSignupClosed, setSessionSignupClosed] = useState(false)
   const [schoolInviteNotice, setSchoolInviteNotice] = useState(0)
   const [accessDenied, setAccessDenied] = useState(false)
   const clerkUserId = isSignedIn ? userId ?? clerkUser?.id : null
@@ -118,7 +121,17 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const scope = clerkUserId ? `clerk:${clerkUserId}` : null
     if (scope !== clerkScopeRef.current) {
-      if (clerkScopeRef.current) clearApiCacheForAccount(clerkScopeRef.current.slice('clerk:'.length))
+      if (clerkScopeRef.current) {
+        clearApiCacheForAccount(clerkScopeRef.current.slice('clerk:'.length))
+        // Another account took over: nothing may show, or act for, the last one
+        // while the new session loads.
+        setUser(null)
+        setEnrollments([])
+        setSessionError(null)
+        setSessionErrorCode(null)
+        setSessionSignupClosed(false)
+        setAccessDenied(false)
+      }
       forgetViewerSummaries()
       clerkScopeRef.current = scope
       // Keep the legacy CSG key readable before the session resolves.
@@ -266,6 +279,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         setAccessDenied(false)
         setSessionError(null)
         setSessionErrorCode(null)
+        setSessionSignupClosed(false)
         if (isPostHogEnabled) {
           const activeCohortId = res.data.enrollments.find((enrollment) => enrollment.status === 'active')?.cohort.id
           setPostHogIdentity({
@@ -307,7 +321,11 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         cacheScopeRef.current = null
         setApiCacheScope(null)
       }
-      setSessionErrorCode((prevCode) => (denied ? (res.errorCode ?? null) : prevCode))
+      // A definitive answer replaces an earlier denial; a transient failure keeps it. An account asked to
+      // choose a school is on file, so it is no longer refused.
+      const definitive = denied || res.errorCode === 'school_access_required'
+      setSessionErrorCode((prevCode) => (definitive ? (res.errorCode ?? null) : needsSchool ? null : prevCode))
+      setSessionSignupClosed((prev) => (definitive ? res.signupClosed === true : needsSchool ? false : prev))
       setSessionError(res.error || `Could not connect to your ${brand.schoolAbbreviation} account. Check your connection and try again.`)
       return false
     } catch (err) {
@@ -365,6 +383,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       setEnrollments([])
       setSessionError(null)
       setSessionErrorCode(null)
+      setSessionSignupClosed(false)
       setAccessDenied(false)
       setIsLoading(false)
       // Signed out: drop any identity persisted from an earlier session before
@@ -448,6 +467,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         selectSchool,
         sessionError,
         sessionErrorCode,
+        sessionSignupClosed,
         schoolInviteNotice,
         accessDenied,
         syncSession,

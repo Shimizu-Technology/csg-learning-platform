@@ -681,7 +681,6 @@ deployment API key. [SchoolBrand](../api/lib/school_brand.rb#L36) · [Resend ini
 | [cohort_staff_owners.rake](../api/lib/tasks/cohort_staff_owners.rake) | `cohort_staff_owners:audit` | Global cohort support-owner audit |
 | [course_packages.rake](../api/lib/tasks/course_packages.rake) | `course_packages:convert_markdown` | File conversion with no school record |
 | [curriculum.rake](../api/lib/tasks/curriculum.rake) | `curriculum:import_prework`, `curriculum:import_csv` | Fixed `CSG Full-Stack Bootcamp 2026` curriculum |
-| [curriculum_repair_20261119.rake](../api/lib/tasks/curriculum_repair_20261119.rake) | `curriculum:repair_20261119:{copy_reference_snapshot,copy_references,snapshot,repoint,run}` | Dated CSG repair with fixed IDs, GitHub orgs, assets and wording |
 | [import_cohort_data.rake](../api/lib/tasks/import_cohort_data.rake) | `cohort:import`, `cohort:import_issue_urls`, `prework_grader:import_archive` | Fixed bootcamp curriculum for cohort import, CSG archive format and explicit target IDs for archive import |
 | [migration_safety.rake](../api/lib/tasks/migration_safety.rake) | `db:migration_connection_check` | Deployment-wide database migration connection guard |
 | [notifications.rake](../api/lib/tasks/notifications.rake) | `notifications:send_daily_unlocks` | Manual daily unlock. Shared school clock and delivery state |
@@ -779,6 +778,5 @@ any rename.
 | [Hafa Code contract](../web/src/lib/hafaStarterLinks.ts#L1) | Documented CSG-only accepted Learn return origin |
 | [Curriculum import](../api/lib/tasks/curriculum.rake#L20) · [Cohort import](../api/lib/tasks/import_cohort_data.rake#L46) | `CSG Full-Stack Bootcamp 2026` and CSG prework-grader import |
 | [Prework archive importer](../api/app/services/prework_grader_archive_importer.rb#L88) | `csg_prework_grader_cohort_archive` format |
-| [Dated curriculum repair](../api/app/services/curriculum_repair_20261119.rb#L10) | CSG cohort/curriculum IDs, CSG GitHub organizations and hand-edited CSG wording |
 | [Dated submission audit](../api/lib/ops/apply_submission_audit_20261118.rb#L5) | `CSG Alumni Learning Library` |
 | [Web message drafts](../web/src/lib/messageComposerState.ts#L81) · [Web submission drafts](../web/src/lib/submissionDrafts.ts#L13) · [Mobile search history](../mobile/src/lib/search-history.ts#L25) | CSG-prefixed local state identifiers, keyed by user or record for the current single-school client |

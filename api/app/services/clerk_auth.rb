@@ -14,6 +14,11 @@ class ClerkAuth
       end
 
       unverified_payload = JWT.decode(token, nil, false).first
+      unless unverified_payload.is_a?(Hash)
+        Rails.logger.warn("[ClerkAuth] rejected_malformed_payload")
+        return nil
+      end
+
       environment = ClerkEnvironment.for_issuer(unverified_payload["iss"])
       unless environment
         Rails.logger.warn("[ClerkAuth] rejected_unrecognized_issuer")

@@ -608,6 +608,28 @@ describe('AuthProvider analytics identity', () => {
     expect(userIdentities()).toEqual([])
   })
 
+  it('shows nobody while the next account’s session loads, instead of the last one', async () => {
+    createSession.mockResolvedValueOnce({ data: { user: { id: 41, role: 'student' }, enrollments: [{ id: 9 }] }, error: null })
+    function Seen() {
+      const { user, isLoading, enrollments } = useAuthContext()
+      return <>{`user ${user?.id ?? 'none'}, ${enrollments.length} courses${isLoading ? ', loading' : ''}`}</>
+    }
+    container = document.createElement('div')
+    root = createRoot(container)
+    const render = () => act(async () => root?.render(<AuthProvider><Seen /></AuthProvider>))
+    await render()
+    expect(container.textContent).toBe('user 41, 1 courses')
+
+    let answer: (value: unknown) => void = () => {}
+    createSession.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    authState.clerkUserId = 'other-clerk-user'
+    await render()
+    expect(container.textContent).toBe('user none, 0 courses, loading')
+
+    await act(async () => answer({ data: { user: { id: 42, role: 'student' }, enrollments: [] }, error: null }))
+    expect(container.textContent).toBe('user 42, 0 courses')
+  })
+
   it('forgets peek-card summaries and related panels when the account switches or signs out', async () => {
     createSession.mockResolvedValueOnce({ data: { user: { id: 41, role: 'student' }, enrollments: [] }, error: null })
     const onUser = () => undefined
@@ -940,6 +962,30 @@ describe('AuthProvider grading drafts', () => {
     expect(apiModule.clearApiCache).toHaveBeenCalledWith('clerk:clerk-user:school:actualize:role:admin')
     expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user:school:actualize:role:student')
   })
+})
+
+it('forgets a closed sign-up once the account is asked to choose a school', async () => {
+  const probe = { current: null as ReturnType<typeof useAuthContext> | null }
+  function Probe() {
+    const auth = useAuthContext()
+    useEffect(() => { probe.current = auth }, [auth])
+    return null
+  }
+  createSession.mockResolvedValueOnce({ data: null, status: 403, errorCode: 'account_not_authorized', signupClosed: true, error: 'Not on file' })
+  root = createRoot(document.createElement('div'))
+  try {
+    await act(async () => { root?.render(<AuthProvider><Probe /></AuthProvider>) })
+    expect(probe.current).toMatchObject({ sessionErrorCode: 'account_not_authorized', sessionSignupClosed: true })
+    createSession.mockResolvedValueOnce({ data: null, status: 503, error: 'Unavailable' })
+    await act(async () => { await probe.current?.syncSession() })
+    expect(probe.current).toMatchObject({ sessionErrorCode: 'account_not_authorized', sessionSignupClosed: true })
+    createSession.mockResolvedValueOnce({ data: null, status: 403, errorCode: 'school_selection_required', schools: [{ id: 1, slug: 'csg' }] })
+    await act(async () => { await probe.current?.syncSession() })
+    expect(probe.current).toMatchObject({ sessionErrorCode: null, sessionSignupClosed: false, schoolSelectionRequired: true })
+  } finally {
+    act(() => root?.unmount())
+    root = null
+  }
 })
 
 it('opens a required school, preserves it on rejection, and forgets a stale selection', async () => {

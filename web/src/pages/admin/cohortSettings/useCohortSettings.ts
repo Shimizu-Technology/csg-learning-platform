@@ -383,6 +383,10 @@ export function useCohortSettings({ onSaved }: { onSaved?: () => Promise<unknown
     id,
     location,
     offeringDraft,
+    updateSales: (course_sales: CohortData['course_sales'], public_checkout_enabled: boolean) => {
+      setCohort(current => current && { ...current, course_sales, public_checkout_enabled })
+      void onSaved?.()
+    },
     setOfferingDraft,
     cohort,
     saving,

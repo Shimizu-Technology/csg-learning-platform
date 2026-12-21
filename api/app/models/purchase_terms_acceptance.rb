@@ -1,8 +1,7 @@
 require "digest"
 
 # Encapsulates course purchase terms versioning and recorded buyer acceptance.
-# Kept as one small JSON structure on CoursePurchase#purchase_terms_acceptance
-# so a later payment-attempt table (#850) can move it without reshaping callers.
+# The purchase and its payment attempt share the same acceptance format.
 class PurchaseTermsAcceptance
   VERSION_PREFIX = "pt-".freeze
   MAX_TEXT_LENGTH = 20_000

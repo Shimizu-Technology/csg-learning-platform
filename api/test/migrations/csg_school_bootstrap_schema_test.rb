@@ -116,6 +116,9 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
 
   # The incomplete bootstrap schema predates Wave 2 ownership references.
   def roll_back_school_ownership
+    connection.drop_table :course_payment_events
+    connection.drop_table :course_payment_attempts
+    connection.remove_column :cohorts, :checkout_test_student_id
     [
       ValidateStudyHelperThreadMessageSource,
       AllowStudyHelperThreadMessageSource,

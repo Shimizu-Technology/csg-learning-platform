@@ -57,6 +57,7 @@ class NotificationDeliveryService
   # without a school fail closed in background jobs until backfill.
   def self.admin_alert_school_id(record)
     school_id = record.try(:school_id) ||
+      (record.course_purchase&.cohort&.school_id if record.is_a?(CoursePaymentEvent)) ||
       (record.cohort&.school_id if record.is_a?(CoursePurchase)) ||
       (record.message.try(:school_id) if record.is_a?(ContentReport)) ||
       SchoolContext.current&.school_id
@@ -419,7 +420,8 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    admins = if SchoolContext.enabled? && record.is_a?(DataDeletionRequest)
+    admins = if SchoolContext.enabled? && (record.is_a?(DataDeletionRequest) ||
+        (record.is_a?(CoursePaymentEvent) && record.owner_alert?))
       User.where(id: PlatformOwner.user&.id)
     elsif SchoolContext.enabled? && record.is_a?(CoursePurchase) && record.fulfillment_needs_attention?
       school_id = record.school_id
@@ -489,14 +491,22 @@ class NotificationDeliveryService
         body: "Review the request in Safety before anything is deleted.",
         path: RecordDestination.to_web_path(RecordDestination.build(kind: "deletion_request", id: record.id))
       }
+    when CoursePaymentEvent
+      purchase = record.course_purchase
+      {
+        actor: nil, notification_type: :course_purchase,
+        title: purchase ? "Review course purchase ##{purchase.id}" : "Review a course payment",
+        body: record.message,
+        path: purchase ? "/admin/offerings/#{purchase.cohort_id}" : "/admin"
+      }
     when CoursePurchase
       return unless record.status == "paid"
 
-      if SchoolContext.enabled? && record.fulfillment_needs_attention?
+      if record.fulfillment_needs_attention?
         return {
           actor: nil, notification_type: :course_purchase,
           title: "Paid checkout needs attention",
-          body: "Purchase ##{record.id} was paid but access could not be granted. Review its school and buyer membership.",
+          body: "Purchase ##{record.id} was paid but access could not be granted. #{record.fulfillment_instruction}",
           path: "/admin"
         }
       end

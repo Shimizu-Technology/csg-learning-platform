@@ -21,3 +21,11 @@ it.each([true, false])('explains the course and support; dismisses only after a 
   expect(dismissed).toHaveBeenCalledTimes(success ? 1 : 0)
   if (!success) { expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not save'); expect(host.querySelector('button')!.disabled).toBe(false) }
 })
+it.each([undefined, '2027-01-01T00:00:00Z'])('leaves out the help period when the course has no help requests (%s)', async support_expires_at => {
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  const capabilities = { support_expires_at, features: { help_requests: false } } as unknown as DashboardData['capabilities']
+  await act(async () => root.render(<StartHere data={{ ...data, review_offer: 'none', capabilities }} onDismiss={vi.fn()} />))
+  expect(host.textContent).toContain('Work through Learn at your own pace')
+  expect(host.textContent).not.toContain('help period')
+  expect(host.textContent).not.toContain('Message your instructor')
+})

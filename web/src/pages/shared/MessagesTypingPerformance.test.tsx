@@ -30,7 +30,7 @@ vi.mock('../../lib/realtime', () => ({
 vi.mock('../../lib/api', () => {
   const workspace = { id: 1, cohort_id: 1, name: 'Cohort', workspace_type: 'cohort', member_count: 2, can_manage: false }
   const channel = { id: 2, workspace_id: 1, cohort_id: 1, name: 'General', unread_count: 0, last_read_at: null, latest_message: null, muted: false }
-  const author = { id: 4, full_name: 'Lance', role: 'student', avatar_url: null }
+  const author = { id: 4, full_name: 'Kelvan', role: 'student', avatar_url: null }
   const messages = Array.from({ length: 30 }, (_, index) => ({
     id: index + 1, channel_id: 2, direct_conversation_id: null, parent_message_id: null, body: `Message **${index + 1}** with \`code\``,
     mention_user_ids: [], edited_at: null, deleted_at: null, pinned_at: null, pinned_by_id: null,

@@ -55,7 +55,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
       [
         CohortEmailAttentionItem, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
         CohortEmailDispatchControl, CohortEmailConfiguration, CohortEmailRoleAssignment, CohortEmailTriggerEvent,
-        CohortEmailTemplateVersion, PendingSchoolMailAcceptance, SchoolMailDelivery, CoursePurchase,
+        CohortEmailTemplateVersion, PendingSchoolMailAcceptance, SchoolMailDelivery, CoursePaymentAttempt, CoursePurchase,
         ModuleAssignment, LessonAssignment, Enrollment, SchoolMembership, SchoolAuditEvent,
         SchoolCommunityPolicy, SchoolSetting
       ].each do |model|
@@ -242,7 +242,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
     travel_to(first_buy) do
       session = fulfill_purchase(learner, session_id: "cs_rep_1", intent_id: "pi_rep_1")
       # Replay identical paid webhook
-      CoursePurchaseFulfillment.fulfill!(session)
+      CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
       fulfill_purchase(refunded_early, session_id: "cs_ref_early_1", intent_id: "pi_ref_early_1")
     end
 
@@ -321,6 +321,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
     assert_includes @sent_payloads.sole.fetch("html"), "Opened on March 12, 2027"
 
     # Self-paced renewal clears enrollment.first_opened_at = nil, then learner opens a second time
+    Enrollment.find_by!(user: learner, cohort: @cohort).update!(status: :dropped)
     travel_to(Time.utc(2027, 4, 5, 18)) { fulfill_purchase(learner, session_id: "cs_open_2", intent_id: "pi_open_2") }
     enrollment = Enrollment.find_by!(user: learner, cohort: @cohort)
     assert_nil enrollment.first_opened_at
@@ -396,6 +397,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
       enrollment = Enrollment.find_by!(user: learner, cohort: @cohort)
       enrollment.record_first_course_open!
       # Renew/reactivate existing school-scoped enrollment while switch is off.
+      enrollment.update!(status: :dropped)
       fulfill_purchase(learner, session_id: "cs_off_2", intent_id: "pi_off_2")
       enrollment.reload.record_first_course_open!
     end
@@ -592,7 +594,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
       customer_details: OpenStruct.new(email: user.email), currency: "usd",
       amount_subtotal: 14_900, payment_intent: intent_id
     )
-    CoursePurchaseFulfillment.fulfill!(session)
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
     session
   end
 
@@ -605,7 +607,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
     fake_client = Object.new
     fake_client.define_singleton_method(:v1) { fake_v1 }
     CourseCheckout.stub(:client, fake_client) do
-      CoursePurchaseFulfillment.revoke!(payment_intent_id: intent_id, status:)
+      CoursePurchaseFulfillment.revoke!(payment_intent_id: intent_id, status:, event: { livemode: false })
     end
   end
 

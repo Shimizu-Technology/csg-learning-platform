@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { markdownToPlainText, parseInline, parseMessageBlocks } from './markdownCore'
 import { editorJsonToMarkdown } from './messageFormat'
-import { lanceNov11Editor, lanceNov11Markdown } from './markdownFixtures'
+import { gitInitReplyEditor, gitInitReplyMarkdown } from './markdownFixtures'
 
 const t = (text: string) => ({ type: 'text', text })
 const code = (text: string) => ({ type: 'code', text })
@@ -148,13 +148,13 @@ describe('markdownToPlainText', () => {
   })
 })
 
-describe('Lance’s Nov 11 message (M-1 acceptance fixture)', () => {
+describe('git init reply (M-1 acceptance fixture)', () => {
   it('serializes the composer document to the expected Markdown', () => {
-    expect(editorJsonToMarkdown(lanceNov11Editor)).toBe(lanceNov11Markdown)
+    expect(editorJsonToMarkdown(gitInitReplyEditor)).toBe(gitInitReplyMarkdown)
   })
 
   it('parses back to bold labels with code, two command blocks, and a numbered list', () => {
-    const blocks = parseMessageBlocks(editorJsonToMarkdown(lanceNov11Editor))
+    const blocks = parseMessageBlocks(editorJsonToMarkdown(gitInitReplyEditor))
     expect(blocks.filter((block) => block.type === 'code')).toEqual([
       { type: 'code', language: 'bash', code: 'cd ~\nls -a' },
       { type: 'code', language: 'bash', code: 'git config --global init.defaultBranch main' },

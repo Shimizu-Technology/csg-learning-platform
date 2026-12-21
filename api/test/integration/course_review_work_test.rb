@@ -65,6 +65,11 @@ class CourseReviewWorkTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       patch_mark(@admin, @exercise, { marked: true, move: "yes" }, school_slug: slug)
       assert_response :unprocessable_entity
+      patch_mark(@admin, @exercise, { marked: true, move: nil }, school_slug: slug)
+      assert_response :unprocessable_entity
+      patch_mark(@admin, @exercise, { marked: true, move: true, replace_block_id: "1" }, school_slug: slug)
+      assert_response :unprocessable_entity
+      refute @exercise.reload.course_review_work
 
       # Ordinary staff with edit access marks the first block (independent of study_helper_final_project)
       @project_block.update!(study_helper_final_project: true)
@@ -93,8 +98,17 @@ class CourseReviewWorkTest < ActionDispatch::IntegrationTest
       assert @exercise.reload.course_review_work
       refute @project_block.reload.course_review_work
 
-      # Explicitly moving the mark clears the previous block and marks the new one
+      # Moving needs the block staff were shown: a missing or different one asks again
       patch_mark(@admin, @project_block, { marked: true, move: true }, school_slug: slug)
+      assert_response :conflict
+      patch_mark(@admin, @project_block, { marked: true, move: true, replace_block_id: @project_block.id }, school_slug: slug)
+      assert_response :conflict
+      assert_equal @exercise.id, response.parsed_body.dig("current_block", "id")
+      assert @exercise.reload.course_review_work
+      refute @project_block.reload.course_review_work
+
+      # Explicitly moving the mark clears the previous block and marks the new one
+      patch_mark(@admin, @project_block, { marked: true, move: true, replace_block_id: @exercise.id }, school_slug: slug)
       assert_response :ok
       OpenapiContract.validate_request!(request)
       assert_equal({ "content_block" => { "id" => @project_block.id, "course_review_work" => true }, "cleared_block_ids" => [ @exercise.id ] }, response.parsed_body)

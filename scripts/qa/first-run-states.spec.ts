@@ -30,7 +30,7 @@ for (const theme of ['light','dark']) {
     { key: 'alumni', user: 8, cohort: ids.alumni, first: false },
     { key: 'two-workspaces', user: 4, cohort: ids.alumni, first: false },
     { key: 'paused', user: 5, cohort: ids.program, first: false },
-    { key: 'lance-off', user: 3, cohort: ids.off, first: false },
+    { key: 'running-off', user: 3, cohort: ids.off, first: false },
   ]) test(`${persona.key} ${theme}: Today and recovery`, async ({ page }, info) => {
     test.setTimeout(60_000)
     if (persona.first) resetWelcome()
@@ -45,7 +45,7 @@ for (const theme of ['light','dark']) {
       await expect(page.getByText('Got it, let’s start')).toHaveCount(0)
       expect(await page.locator('[data-region="next-action"]').count()).toBe(1)
       if (persona.key === 'self-paced-new') await expect(page.getByLabel('Switch cohort', { exact: true })).toHaveCount(0)
-    } else if (persona.key === 'lance-off') {
+    } else if (persona.key === 'running-off') {
       await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible()
       await expect(page.locator('[data-today="v2"]')).toHaveCount(0)
     } else if (persona.key === 'paused') {
@@ -182,7 +182,7 @@ for (const theme of ['light','dark']) {
   test(`Off legal recovery ${theme}`, async ({ page }, info) => {
     await page.addInitScript(value => localStorage.setItem('csg-learn:theme', value), theme)
     await page.goto(`/dashboard?cohort_id=${ids.off}&qa_user=3`)
-    await expect(page.getByRole('heading', { name: /Welcome back, Lance/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /Welcome back, Kelvan/ })).toBeVisible()
     await page.goto('/privacy')
     await expect(page.getByRole('heading', { name: 'Privacy policy', exact: true })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Back to Today', exact: true })).toHaveCount(0)

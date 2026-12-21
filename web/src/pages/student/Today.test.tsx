@@ -6,11 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 /*
  * W8 PR 8.2: the redesigned Today behind the new student experience switch.
- * Off (Cohort 3, Lance), /dashboard renders today's Dashboard with identical
+ * Off (Cohort 3, running program), /dashboard renders today's Dashboard with identical
  * markup and the payload never carries `student_today`. On, Today shows the
  * server's next step, Needs you, waiting work, grades and the next session.
  */
-const state = vi.hoisted(() => ({ cohort: {} as Record<string, unknown>, auth: { user: { id: 4, is_staff: false, full_name: 'Lance Example' }, enrollments: [] as unknown[], schoolFeatures: {} } }))
+const state = vi.hoisted(() => ({ cohort: {} as Record<string, unknown>, auth: { user: { id: 4, is_staff: false, full_name: 'Kelvan Example' }, enrollments: [] as unknown[], schoolFeatures: {} } }))
 const mocks = vi.hoisted(() => ({ getDashboard: vi.fn(), getWeeklyPlan: vi.fn(), createDirectConversation: vi.fn(), markNotificationRead: vi.fn(), dismissStartHere: vi.fn() }))
 vi.mock('../../lib/api', () => ({ api: mocks }))
 vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => state.cohort }))
@@ -26,8 +26,8 @@ import { configureSchoolTime } from '../../lib/schoolTime'
 import { TodayRoute, MyWorkRoute } from './StudentExperienceRoutes'
 import { Dashboard } from './Dashboard'
 
-const lanceDashboard = {
-  enrolled: true, user: { id: 4, full_name: 'Lance Example', role: 'student' }, enrollment_status: 'active', review_response_time: 'usually reviewed within 2 days',
+const runningProgramDashboard = {
+  enrolled: true, user: { id: 4, full_name: 'Kelvan Example', role: 'student' }, enrollment_status: 'active', review_response_time: 'usually reviewed within 2 days',
   cohort: { id: 3, name: 'Cohort 3', cohort_type: 'bootcamp', features: { student_experience_v2: false }, announcements: [] },
   capabilities: { features: { student_experience_v2: false, office_hours: true }, can_submit: true, read_only: false, support_mode: 'guided_help', live_support: true },
   overall_progress: { completed: 1, total: 2, percentage: 50, completed_lessons: 1, total_lessons: 2 },
@@ -68,9 +68,9 @@ function studentToday(overrides: Record<string, unknown> = {}) {
   }
 }
 const onDashboard = (today: Record<string, unknown> = studentToday()) => ({
-  ...lanceDashboard, user: { id: 5, full_name: 'Alex Rivera', role: 'student' },
-  cohort: { ...lanceDashboard.cohort, id: 9, name: 'Cohort 4', features: { student_experience_v2: true } },
-  capabilities: { ...lanceDashboard.capabilities, features: { student_experience_v2: true } },
+  ...runningProgramDashboard, user: { id: 5, full_name: 'Alex Rivera', role: 'student' },
+  cohort: { ...runningProgramDashboard.cohort, id: 9, name: 'Cohort 4', features: { student_experience_v2: true } },
+  capabilities: { ...runningProgramDashboard.capabilities, features: { student_experience_v2: true } },
   support_instructor_id: 2, student_today: today,
 })
 
@@ -82,7 +82,7 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   localStorage.clear()
-  mocks.getDashboard.mockResolvedValue({ data: { dashboard: lanceDashboard } })
+  mocks.getDashboard.mockResolvedValue({ data: { dashboard: runningProgramDashboard } })
   mocks.getWeeklyPlan.mockResolvedValue({ data: { weekly_plan: { enrolled: false, timezone: 'Pacific/Guam' } } })
   mocks.markNotificationRead.mockResolvedValue({ data: {} })
 })
@@ -102,13 +102,13 @@ async function render(path: string, element: ReactNode, routePath = '/dashboard'
 }
 const text = () => container.textContent || ''
 
-it('with the switch off (Lance in Cohort 3), Today is exactly today’s Dashboard', async () => {
+it('with the switch off (running cohort), Today is exactly today’s Dashboard', async () => {
   state.cohort = { ready: true, selectedCohort: cohort(3, false), selectedCohortId: 3, error: null }
   const viaSwitch = await render('/dashboard', <TodayRoute />)
   const today = await render('/dashboard', <Dashboard />)
   expect(viaSwitch).toBe(today)
   expect(viaSwitch).toMatchSnapshot()
-  expect(viaSwitch).toContain('Welcome back, Lance')
+  expect(viaSwitch).toContain('Welcome back, Kelvan')
   expect(viaSwitch).toContain('Continue learning')
   expect(container.querySelector('[data-today="v2"]')).toBeNull()
 
@@ -331,7 +331,7 @@ it.each([false, true])('requests the dashboard at once while the switch is unkno
   state.cohort = { ready: true, selectedCohort: cohort(v2 ? 9 : 3, v2), selectedCohortId: v2 ? 9 : 3, error: null }
   await renderStable(`/dashboard?cohort_id=${v2 ? 9 : 3}`, <TodayRoute />)
   expect(container.querySelector('[data-today="v2"]') !== null).toBe(v2)
-  if (!v2) expect(text()).toContain('Welcome back, Lance')
+  if (!v2) expect(text()).toContain('Welcome back, Kelvan')
   expect(mocks.getDashboard).toHaveBeenCalledTimes(1)
 })
 

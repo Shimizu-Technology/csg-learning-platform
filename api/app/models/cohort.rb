@@ -82,6 +82,7 @@ class Cohort < ApplicationRecord
   # Bookkeeping for "Make a copy for this cohort"; the database cascades both.
   has_many :curriculum_copies, dependent: :delete_all
   has_many :content_redirects, dependent: :delete_all
+  belongs_to :checkout_test_student, class_name: "User", optional: true
   has_many :course_purchases, dependent: :restrict_with_error
 
   around_save :lock_curriculum_for_availability
@@ -255,10 +256,18 @@ class Cohort < ApplicationRecord
     errors.add(:public_slug, "cannot change") if persisted? && public_slug_in_database.present? && will_save_change_to_public_slug?
   end
 
+  def checkout_provider_available?(context)
+    !context || (context.csg? && context.admin? && context.owns?(self) && purchase_terms_required?)
+  end
+
+  def checkout_open_to?(user)
+    public_checkout_enabled? && active? && (!checkout_test_student_id || checkout_test_student_id == user&.id)
+  end
+
   def setup_readiness(context: nil)
     offering_readiness(context: context).merge(
       catalog_copy: public_title.present? && public_description.present? && public_image_url.present?,
-      school_checkout_enabled: !context && CourseCheckout.enabled?
+      school_checkout_enabled: checkout_provider_available?(context) && CourseCheckout.enabled?
     )
   end
 
@@ -437,12 +446,19 @@ class Cohort < ApplicationRecord
     current_purchase_terms
   end
 
-  def purchase_ready?(at: Time.current, require_verified_price: true, require_purchase_terms: true)
+  # What a fresh checkout needs beyond an open offering. A checkout that is
+  # already open keeps what it was sold under.
+  def ready_for_new_checkout?
+    offering_price_verification.present? && offering_readiness[:review_response_time_set] != false
+  end
+
+  def purchase_ready?(at: Time.current, require_verified_price: true, require_purchase_terms: true, require_review_time: true)
     return false unless checkout_eligible_delivery? && public_checkout_enabled? && guided_access_window_open?(at: at)
 
     readiness = offering_readiness
     readiness.delete(:price_verified) unless require_verified_price
     readiness.delete(:purchase_terms_set) unless require_purchase_terms
+    readiness.delete(:review_response_time_set) unless require_review_time
     readiness.values.all?
   end
 
@@ -493,8 +509,14 @@ class Cohort < ApplicationRecord
       .distinct.pluck(:user_id)
   end
 
+  def limited_csg_checkout?
+    seat_limit.present? && purchase_terms_required?
+  end
+
   def active_pending_purchase_user_ids(at: Time.current)
-    course_purchases.holding_seat(at: at).distinct.pluck(:user_id)
+    purchases = course_purchases
+    purchases = purchases.where(school_id: [ nil, school_id ]) if limited_csg_checkout?
+    purchases.holding_seat(at: at, use_saved_expiry: limited_csg_checkout?).distinct.pluck(:user_id)
   end
 
   def seats_taken(at: Time.current, excluding_user_id: nil)
@@ -519,8 +541,8 @@ class Cohort < ApplicationRecord
 
   def seat_capacity(at: Time.current, include_taken_when_unlimited: true, include_breakdown: false, context: nil)
     occupied_ids = occupied_enrollment_user_ids(at: at, context: context)
-    # Provider seat holds are wired to school-bound purchases in Wave 2 slice 9.
-    pending_ids = context ? [] : active_pending_purchase_user_ids(at: at)
+    include_pending = !context || (context.school_id == school_id && limited_csg_checkout?)
+    pending_ids = include_pending ? active_pending_purchase_user_ids(at: at) : []
     taken = (occupied_ids | pending_ids).size
     breakdown = include_breakdown ? { occupied_enrollments_count: occupied_ids.size, pending_checkouts_count: pending_ids.size } : {}
     if seat_limit.nil?
@@ -641,6 +663,9 @@ class Cohort < ApplicationRecord
   end
 
   def checkout_delivery_allowed
+    if checkout_test_student_id && !purchase_terms_required?
+      errors.add(alumni? ? :cohort_type : :course_delivery, "cannot change until you remove the test student")
+    end
     errors.add(:public_checkout_enabled, "requires a guided or self-paced course") if public_checkout_enabled? && !checkout_eligible_delivery?
   end
 
@@ -664,6 +689,7 @@ class Cohort < ApplicationRecord
   end
 
   def support_instructor_is_staff
+    return if purchase_terms_required? && will_save_change_to_public_checkout_enabled? && !public_checkout_enabled? && !will_save_change_to_support_instructor_id?
     return unless support_instructor_id && (new_record? || will_save_change_to_support_instructor_id? || will_save_change_to_public_checkout_enabled?)
 
     errors.add(:support_instructor, "must be an active instructor assigned to this cohort") unless valid_support_instructor?

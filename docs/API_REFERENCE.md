@@ -37,10 +37,10 @@ Every authenticated request records activity in `users.last_seen_at`, at most on
   "user": {
     "id": 1,
     "email": "student@example.com",
-    "first_name": "Kevin",
+    "first_name": "Maya",
     "last_name": "Santos",
     "role": "student",
-    "github_username": "kevinsantos",
+    "github_username": "mayasantos",
     "avatar_url": "https://...",
     "last_sign_in_at": "2026-04-07T10:00:00Z",
     "editor_preferences": { "mode": "markdown", "enter_sends": null }
@@ -66,7 +66,7 @@ With `"initialize": true`, each field is set only if the account has no value fo
 }
 ```
 
-Archived users receive the same status with `code: "account_archived"`. Missing, invalid, and expired Clerk JWTs remain `401` responses.
+An email that isn't on file while course sign-up is closed also gets `"signup_closed": true`, so the app can say sign-up is closed instead of asking for an invitation. Archived users receive the same status with `code: "account_archived"`. Missing, invalid, and expired Clerk JWTs remain `401` responses.
 
 A new verified Clerk session with a `sid` creates one sign-in history event and updates `last_sign_in_at`. Refreshing the same session does neither. Tokens without `sid` do not create a sign-in event.
 
@@ -100,9 +100,9 @@ Updates the current user's profile.
 ```json
 {
   "user": {
-    "first_name": "Kevin",
+    "first_name": "Maya",
     "last_name": "Santos",
-    "github_username": "kevinsantos"
+    "github_username": "mayasantos"
   }
 }
 ```
@@ -341,7 +341,7 @@ Lesson counts, `status_label` and `last_active_at` are additive; older payloads 
     "students": [
       {
         "user_id": 2,
-        "full_name": "Kevin Santos",
+        "full_name": "Maya Santos",
         "progress_percentage": 45.5,
         "completed_blocks": 58,
         "total_blocks": 128,
@@ -447,7 +447,7 @@ Pagination on `GET /api/v1/users` is opt-in because every current web and mobile
 {
   "user": {
     "email": "student@example.com",
-    "first_name": "Kevin",
+    "first_name": "Maya",
     "last_name": "Santos",
     "role": "student"
   }
@@ -1258,8 +1258,11 @@ New lesson-video and recording stream URLs expire no later than the enrollment's
 
 - `GET /api/v1/course_offerings` is public. Each listed offering supplies its ID, `checkout_available`, and for CSG self-paced offerings `purchase_terms_required`, `purchase_terms_version`, and `purchase_terms_text`; checkout remains subject to server readiness and school-wide sales controls.
 - `POST /api/v1/course_checkouts` accepts `cohort_id` (plus `purchase_terms_version` and `confirmed_adult: true` when required for CSG self-paced offers) for a signed-in student. Return URLs retain the offering and purchase IDs. The server validates the selected offering before creating or resuming checkout and refuses with `422` (`code: "purchase_terms_required"`, with current `purchase_terms` when set) if a CSG self-paced fresh attempt or unaccepted open attempt lacks current terms acceptance or 18-or-older confirmation. An open session with recorded acceptance resumes on its accepted terms when called without a version or with the matching version, even if staff edit the terms text; sending a different `purchase_terms_version` against an already open accepted attempt returns `409` (`code: "checkout_already_open"`) without changing the open session or its acceptance.
-- `GET /api/v1/course_checkouts` lists only the current student's pending purchases (`id`, `cohort_id`).
-- `GET /api/v1/course_checkouts/:id/status` accepts a purchase ID or Checkout Session ID. Student ownership is required; another account's ID returns 404. It reads local fulfillment records, never Stripe, and disables caching. Response: `{ status, can_resume, can_continue, purchase_id, cohort: { id, name, slug, unlisted }, enrollment_id }` plus optional `purchase_terms: { version, text }` when continuing or resuming a CSG self-paced checkout requires accepting the current terms. Status is `pending`, `starting`, `setup_failed`, `fulfilled`, `failed`, or `refunded`; only `fulfilled` supplies an enrollment with current read access. Expired, disputed, or paid-without-access records require recovery and report `failed`. A definitive failure before session creation reports `setup_failed` and is safe to retry. A session-less uncertain request reports `starting`: stop polling, offer explicit same-attempt resumption only when `can_resume`, otherwise contact support. Only a returned session reports payment-confirmation `pending`.
+- `GET /api/v1/course_checkouts` lists the current student's pending and expired purchases and purchases with unresolved payment alerts (`id`, `cohort_id`). An optional `payment_state` of `processing` or `needs_help` directs the student to the payment status page. The list and status response include `checkout_closed: true` when that student cannot resume. The list may also include `available_cohort_ids` for courses this student can buy even though public checkout is unavailable.
+- CSG admins manage self-paced sales in Course offering. The cohort detail includes `course_sales` with the current `revision`, `test_student_email` and any `blocked_reason`. Send that revision as `sales_revision` on the cohort PATCH. Set `public_checkout_enabled` to true with the active student's exact `test_student_email` to test checkout. Send a null email to open sales to everyone after the test purchases are resolved. Set the switch to false to close sales and keep the current student selection. Existing buyers keep access.
+- `GET /api/v1/course_checkouts/:id/status` accepts a purchase ID or Checkout Session ID. Student ownership is required; another account's ID returns 404. It reads local fulfillment records, never Stripe, and disables caching. Response: `{ status, can_resume, can_continue, purchase_id, cohort: { id, name, slug, unlisted }, enrollment_id }` plus optional `purchase_terms: { version, text }` when continuing or resuming a CSG self-paced checkout requires accepting the current terms. Status is `pending`, `processing`, `needs_help`, `starting`, `setup_failed`, `fulfilled`, `failed`, or `refunded`; only `fulfilled` supplies an enrollment with current read access. Expired, disputed, or paid-without-access records require recovery and report `failed`. A definitive failure before session creation reports `setup_failed` and is safe to retry. A session-less uncertain request reports `starting`: stop polling, offer explicit same-attempt resumption only when `can_resume`, otherwise show the optional ISO timestamp `retry_at` in Guam time and refresh status then. When `can_continue` is true, offer to check the last try before starting another checkout. If none apply, contact support. A completed payment awaiting confirmation reports `processing`. A payment requiring review or past its safe retry window reports `needs_help`. Neither offers another payment. A confirmed expiry that allows restarting a limited checkout includes `checkout_expired: true`. A failed bank payment includes `bank_failed: true`.
+- `POST /api/v1/course_payment_events/:id/check` lets a school admin check the sessions and payments for an unmatched alert. It returns findings, a revision and whether the alert can be marked as checked.
+- `POST /api/v1/course_payment_events/:id/resolve` takes that revision and a note. It checks Stripe again, records the admin and the findings, and returns the updated checkout state. A newer alert returns 409. An unresolved payment or missing note returns 422.
 - Signed payment/expiry webhooks update local state even while new sales are disabled. Confirmation pages must never start another payment while status is pending or uncertain.
 - Admin cohort responses include `offering_readiness` (active curriculum, price, verified price, assigned active support instructor, published lesson content within the selected modules, active cohort, and `purchase_terms_set` for CSG self-paced offers). Cohort updates accept display price, Stripe price ID, visibility, support instructor, access months, support weeks, and `purchase_terms_text` (whose version updates automatically when the text changes). Checkout visibility defaults off; readiness and global sales controls still gate actual checkout. Admins can create a self-paced cohort using New cohort → Delivery → Self-paced course; checkout visibility stays off while they configure the offering. Purchase terms and buyer acceptance (version, stored text, SHA-256 digest, 18-or-older confirmation, and timestamp) are recorded per fresh checkout attempt, including a retry after failure or confirmed expiry; open and paid attempts preserve their agreed terms. Null legacy terms are filled from current cohort defaults on first touch/fulfillment, without changing existing absolute entitlement dates.
 

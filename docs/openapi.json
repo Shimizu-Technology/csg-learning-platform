@@ -9855,6 +9855,47 @@
         }
       }
     },
+    "/api/v1/course_checkouts/accept_guidelines": {
+      "post": {
+        "operationId": "acceptCheckoutGuidelines",
+        "summary": "Accept the current CSG guidelines for checkout",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "accepted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "version",
+                  "accepted"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Guidelines accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityPolicyResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/course_checkouts": {
       "post": {
         "operationId": "createCourseCheckout",
@@ -9915,6 +9956,22 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CourseCheckoutUnprocessableError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listCourseCheckouts",
+        "summary": "Check pending purchases and additional courses available to this student",
+        "responses": {
+          "200": {
+            "description": "Current student purchases",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseCheckoutList"
                 }
               }
             }
@@ -13309,6 +13366,140 @@
                 "schema": {
                   "$ref": "#/components/schemas/AiPublicDisclosuresResponse"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/course_payment_events/{id}/check": {
+      "post": {
+        "operationId": "checkPayment",
+        "summary": "Check purchase payments with Stripe",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Payment review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoursePaymentCheck"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The payment alert has changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stripe could not confirm the payment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/course_payment_events/{id}/resolve": {
+      "post": {
+        "operationId": "resolvePayment",
+        "summary": "Mark a payment alert as checked",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Payment review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoursePaymentResolution"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          },
+          "409": {
+            "description": "The payment alert has changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stripe could not confirm the payment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "note"
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -24110,6 +24301,10 @@
             },
             "description": "Included with code school_selection_required: the signed-in account's own active memberships in enabled schools."
           },
+          "signup_closed": {
+            "type": "boolean",
+            "description": "Included as true with code account_not_authorized when the email isn't on file and course sign-up is closed."
+          },
           "message": {
             "type": "string",
             "description": "Human-readable maintenance notice when error is maintenance."
@@ -33526,6 +33721,32 @@
                   "null"
                 ]
               },
+              "course_sales": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "test_student_email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "blocked_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "test_student_email",
+                  "blocked_reason"
+                ],
+                "additionalProperties": false
+              },
               "course_review_work_marked": {
                 "type": "boolean"
               },
@@ -35246,6 +35467,9 @@
           },
           "curriculum_name": {
             "type": "string"
+          },
+          "signup_open": {
+            "type": "boolean"
           },
           "checkout_available": {
             "type": "boolean"
@@ -38717,6 +38941,10 @@
           "course_completion": {
             "$ref": "#/components/schemas/CourseCompletionResponse",
             "description": "Present when the course has certificates enabled or the enrollment has an active certificate."
+          },
+          "awaiting_review": {
+            "type": "boolean",
+            "description": "For a course with a review option: whether any of the learner's work in the course is waiting for a review the course includes."
           }
         },
         "required": [
@@ -40738,7 +40966,9 @@
                     "expired",
                     "starting",
                     "setup_failed",
-                    "needs_attention"
+                    "needs_attention",
+                    "processing",
+                    "needs_help"
                   ]
                 },
                 "price_cents": {
@@ -40812,6 +41042,110 @@
                 },
                 "over_capacity": {
                   "type": "boolean"
+                },
+                "attempts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "reference": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "type": "string"
+                      },
+                      "session_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "intent_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "terms_version": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "created_at": {
+                        "type": "string"
+                      },
+                      "expires_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "grants_access": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "reference",
+                      "outcome",
+                      "session_id",
+                      "intent_id",
+                      "terms_version",
+                      "created_at",
+                      "expires_at",
+                      "grants_access"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "alerts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "message": {
+                        "type": "string"
+                      },
+                      "resolved_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "reviewable": {
+                        "type": "boolean"
+                      },
+                      "resolution_note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "resolved_by_id": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "intent_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "message",
+                      "resolved_at",
+                      "reviewable",
+                      "resolution_note"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -41867,6 +42201,10 @@
           },
           "move": {
             "type": "boolean"
+          },
+          "replace_block_id": {
+            "type": "integer",
+            "description": "With move: the block currently marked, as staff were shown it. If the mark has moved since, the request is refused with 409 naming the block marked now."
           }
         },
         "required": [
@@ -47434,6 +47772,15 @@
                 "type": "null"
               }
             ]
+          },
+          "sales_revision": {
+            "type": "integer"
+          },
+          "test_student_email": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -48162,6 +48509,28 @@
           },
           "purchase_terms": {
             "$ref": "#/components/schemas/CoursePurchaseTerms"
+          },
+          "course_review": {
+            "$ref": "#/components/schemas/CourseReview"
+          }
+        }
+      },
+      "CourseReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "review_offer",
+          "instructor_response_target"
+        ],
+        "properties": {
+          "review_offer": {
+            "$ref": "#/components/schemas/ReviewOffer"
+          },
+          "instructor_response_target": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -48242,8 +48611,20 @@
               "setup_failed",
               "fulfilled",
               "failed",
-              "refunded"
+              "refunded",
+              "processing",
+              "needs_help"
             ]
+          },
+          "checkout_expired": {
+            "type": "boolean"
+          },
+          "sold_out": {
+            "type": "boolean"
+          },
+          "retry_at": {
+            "type": "string",
+            "format": "date-time"
           },
           "can_resume": {
             "type": "boolean"
@@ -48265,6 +48646,12 @@
           },
           "purchase_terms": {
             "$ref": "#/components/schemas/CoursePurchaseTerms"
+          },
+          "checkout_closed": {
+            "type": "boolean"
+          },
+          "bank_failed": {
+            "type": "boolean"
           }
         }
       },
@@ -53168,6 +53555,155 @@
           "none",
           null
         ]
+      },
+      "CourseCheckoutList": {
+        "type": "object",
+        "properties": {
+          "buyer": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "email": {
+                "type": "string"
+              },
+              "community_policy": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "accepted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "version",
+                  "accepted"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "community_policy"
+            ],
+            "additionalProperties": false
+          },
+          "purchases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "cohort_id": {
+                  "type": "integer"
+                },
+                "payment_state": {
+                  "type": "string",
+                  "enum": [
+                    "processing",
+                    "needs_help"
+                  ]
+                },
+                "checkout_closed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "cohort_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "available_cohort_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "enrolled_cohort_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "purchases"
+        ],
+        "additionalProperties": false
+      },
+      "CoursePaymentCheck": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "can_resolve": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "can_resolve",
+          "findings"
+        ],
+        "additionalProperties": false
+      },
+      "CoursePaymentResolution": {
+        "type": "object",
+        "properties": {
+          "resolved": {
+            "type": "boolean"
+          },
+          "checkout_state": {
+            "enum": [
+              "paid",
+              "pending",
+              "refunded",
+              "disputed",
+              "failed",
+              "expired",
+              "starting",
+              "setup_failed",
+              "needs_attention",
+              "processing",
+              "needs_help"
+            ]
+          },
+          "resolved_at": {
+            "type": "string"
+          },
+          "refunded_attempts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "failed_attempts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "resolved",
+          "checkout_state"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_20_060000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -504,6 +504,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
     t.index ["workspace_id"], name: "index_channels_on_workspace_id"
   end
 
+  create_table "checkout_guideline_receipts", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "version", limit: 32, null: false
+    t.datetime "accepted_at", null: false
+    t.index ["user_id", "version"], name: "index_checkout_guideline_receipts_on_user_id_and_version", unique: true
+  end
+
   create_table "class_templates", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "curriculum_id", null: false
@@ -994,7 +1001,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
     t.text "purchase_terms_text"
     t.string "purchase_terms_version"
     t.string "review_offer"
+    t.bigint "checkout_test_student_id"
     t.index "to_tsvector('simple'::regconfig, (COALESCE(name, ''::character varying))::text)", name: "index_cohorts_search_document", using: :gin
+    t.index ["checkout_test_student_id"], name: "index_cohorts_on_checkout_test_student_id", where: "(checkout_test_student_id IS NOT NULL)"
     t.index ["class_template_id"], name: "index_cohorts_on_class_template_id"
     t.index ["curriculum_id"], name: "index_cohorts_on_curriculum_id"
     t.index ["public_slug"], name: "index_cohorts_on_public_slug", unique: true
@@ -1002,6 +1011,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
     t.index ["school_id", "id"], name: "idx_cohorts_school_id_id", unique: true
     t.index ["status"], name: "index_cohorts_on_status"
     t.index ["support_instructor_id"], name: "index_cohorts_on_support_instructor_id"
+    t.check_constraint "checkout_test_student_id IS NULL OR course_delivery::text = 'self_paced'::text AND cohort_type <> 2", name: "cohorts_test_student_self_paced"
     t.check_constraint "class_template_id IS NULL OR school_id IS NOT NULL", name: "class_template_cohort_school_required"
     t.check_constraint "course_delivery::text = ANY (ARRAY['program'::character varying::text, 'guided'::character varying::text, 'self_paced'::character varying::text])", name: "cohort_course_delivery_valid"
     t.check_constraint "guided_access_months IS NULL OR guided_access_months > 0", name: "cohorts_guided_access_months_positive"
@@ -1115,6 +1125,52 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
     t.index ["status", "created_at"], name: "index_content_reports_on_status_and_created_at"
   end
 
+  create_table "course_payment_attempts", force: :cascade do |t|
+    t.bigint "school_id"
+    t.bigint "course_purchase_id", null: false
+    t.string "reference", null: false
+    t.jsonb "request"
+    t.jsonb "purchase_terms_acceptance"
+    t.jsonb "terms_snapshot", null: false
+    t.string "stripe_price_id", null: false
+    t.integer "price_cents"
+    t.datetime "expires_at"
+    t.string "stripe_session_id"
+    t.string "stripe_payment_intent_id"
+    t.string "outcome", null: false
+    t.integer "sends", default: 0, null: false
+    t.boolean "expire_required", default: false, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["course_purchase_id"], name: "index_course_payment_attempts_on_course_purchase_id"
+    t.index ["reference"], name: "index_course_payment_attempts_on_reference", unique: true
+    t.index ["school_id"], name: "index_course_payment_attempts_on_school_id"
+    t.index ["stripe_payment_intent_id"], name: "index_course_payment_attempts_on_stripe_payment_intent_id", unique: true
+    t.index ["stripe_session_id"], name: "index_course_payment_attempts_on_stripe_session_id", unique: true
+    t.check_constraint "outcome::text = ANY (ARRAY['pending'::character varying, 'processing'::character varying, 'failed'::character varying, 'expired'::character varying, 'paid'::character varying, 'refunded'::character varying, 'disputed'::character varying]::text[])", name: "payment_attempt_outcome"
+    t.check_constraint "price_cents > 0 AND sends >= 0", name: "payment_attempt_values"
+  end
+
+  create_table "course_payment_events", force: :cascade do |t|
+    t.bigint "school_id"
+    t.bigint "course_purchase_id"
+    t.string "event_key", null: false
+    t.string "message", null: false
+    t.string "stripe_session_id"
+    t.string "stripe_payment_intent_id"
+    t.datetime "resolved_at"
+    t.bigint "resolved_by_id"
+    t.text "resolution_note"
+    t.jsonb "stripe_states"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["course_purchase_id"], name: "index_course_payment_events_on_course_purchase_id"
+    t.index ["event_key"], name: "index_course_payment_events_on_event_key", unique: true
+    t.index ["resolved_by_id"], name: "index_course_payment_events_on_resolved_by_id"
+    t.index ["school_id"], name: "index_course_payment_events_on_school_id"
+    t.check_constraint "resolved_at IS NULL OR NULLIF(btrim(resolution_note), ''::text) IS NOT NULL AND stripe_states IS NOT NULL", name: "payment_event_resolution"
+  end
+
   create_table "course_purchases", force: :cascade do |t|
     t.integer "access_months"
     t.jsonb "checkout_attempt"
@@ -1136,6 +1192,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
     t.bigint "school_id"
     t.jsonb "purchase_terms_acceptance"
     t.index ["cohort_id"], name: "index_course_purchases_on_cohort_id"
+    t.index ["school_id", "id"], name: "idx_course_purchases_school_id_id", unique: true
     t.index ["school_id"], name: "index_course_purchases_on_school_id"
     t.index ["stripe_payment_intent_id"], name: "index_course_purchases_on_stripe_payment_intent_id", unique: true
     t.index ["stripe_session_id"], name: "index_course_purchases_on_stripe_session_id", unique: true
@@ -3335,6 +3392,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
   add_foreign_key "channels", "workspaces", column: ["school_id", "cohort_id", "workspace_id"], primary_key: ["school_id", "cohort_id", "id"], name: "fk_channels_workspace_cohort_school", validate: false
   add_foreign_key "channels", "workspaces", column: ["school_id", "workspace_id"], primary_key: ["school_id", "id"], name: "fk_channels_workspace_school", validate: false
   add_foreign_key "channels", "workspaces", column: ["workspace_id", "legacy_workspace_key"], primary_key: ["id", "legacy_school_key"], name: "fk_channels_legacy_workspace", deferrable: :immediate, validate: false
+  add_foreign_key "checkout_guideline_receipts", "users"
   add_foreign_key "class_templates", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"]
   add_foreign_key "class_templates", "schools"
   add_foreign_key "class_templates", "users", column: "created_by_id"
@@ -3426,8 +3484,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
   add_foreign_key "cohorts", "class_templates", column: ["school_id", "class_template_id"], primary_key: ["school_id", "id"]
   add_foreign_key "cohorts", "curricula", column: "curriculum_id"
   add_foreign_key "cohorts", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_cohorts_curriculum_school", validate: false
+  add_foreign_key "cohorts", "school_memberships", column: ["school_id", "checkout_test_student_id"], primary_key: ["school_id", "user_id"], name: "fk_cohorts_checkout_test_membership"
   add_foreign_key "cohorts", "school_memberships", column: ["school_id", "support_instructor_id"], primary_key: ["school_id", "user_id"], name: "fk_cohorts_support_instructor_membership", validate: false
   add_foreign_key "cohorts", "schools", name: "fk_cohorts_school", validate: false
+  add_foreign_key "cohorts", "users", column: "checkout_test_student_id", name: "fk_cohorts_checkout_test_student"
   add_foreign_key "cohorts", "users", column: "support_instructor_id"
   add_foreign_key "community_policy_acceptances", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_community_policy_acceptances_user_membership"
   add_foreign_key "community_policy_acceptances", "schools", name: "fk_community_policy_acceptances_school"
@@ -3452,6 +3512,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_030000) do
   add_foreign_key "content_reports", "users", column: "reported_user_id"
   add_foreign_key "content_reports", "users", column: "reporter_id"
   add_foreign_key "content_reports", "users", column: "reviewed_by_id"
+  add_foreign_key "course_payment_attempts", "course_purchases"
+  add_foreign_key "course_payment_attempts", "course_purchases", column: ["school_id", "course_purchase_id"], primary_key: ["school_id", "id"], name: "fk_course_payment_attempts_purchase_school"
+  add_foreign_key "course_payment_attempts", "schools"
+  add_foreign_key "course_payment_events", "course_purchases"
+  add_foreign_key "course_payment_events", "course_purchases", column: ["school_id", "course_purchase_id"], primary_key: ["school_id", "id"], name: "fk_course_payment_events_purchase_school"
+  add_foreign_key "course_payment_events", "schools"
+  add_foreign_key "course_payment_events", "users", column: "resolved_by_id"
   add_foreign_key "course_purchases", "cohorts"
   add_foreign_key "course_purchases", "schools", name: "fk_course_purchases_school", validate: false
   add_foreign_key "course_purchases", "users"

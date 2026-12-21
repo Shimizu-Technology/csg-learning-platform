@@ -94,8 +94,8 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
       amount_subtotal: 14_900, payment_intent: "pi_test_python"
     )
     @cohort.update!(public_price_cents: 19_900)
-    CoursePurchaseFulfillment.fulfill!(session)
-    CoursePurchaseFulfillment.fulfill!(session)
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
     enrollment = Enrollment.find_by!(user: @student, cohort: @cohort)
     assert_equal 1, Enrollment.where(user: @student, cohort: @cohort).count
     assert_equal "paid", purchase.reload.status
@@ -182,7 +182,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
 
   test "failed asynchronous payment can open a fresh checkout session" do
     purchase = CoursePurchase.create!(user: @student, cohort: @cohort, stripe_price_id: @cohort.stripe_price_id, price_cents: 14_900, stripe_session_id: "cs_old")
-    CoursePurchaseFulfillment.payment_failed!(OpenStruct.new(id: "cs_old"))
+    CoursePurchaseFulfillment.payment_failed!(OpenStruct.new(id: "cs_old"), event: { livemode: false })
     assert_equal "failed", purchase.reload.status
     prices = Object.new
     prices.define_singleton_method(:retrieve) { |_id| OpenStruct.new(active: true, currency: "usd", unit_amount: 14_900, type: "one_time") }
@@ -190,7 +190,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     identifiers = []
     sessions.define_singleton_method(:create) do |params, _opts|
       identifiers << params.fetch(:integration_identifier)
-      OpenStruct.new(id: "cs_new", url: "https://checkout.stripe.test/new", expires_at: 1.day.from_now.to_i)
+      OpenStruct.new(id: identifiers.one? ? "cs_new" : "cs_retry", url: "https://checkout.stripe.test/new", expires_at: 1.day.from_now.to_i)
     end
     fake_client = OpenStruct.new(v1: OpenStruct.new(prices: prices, checkout: OpenStruct.new(sessions: sessions)))
     original_client = CourseCheckout.method(:client)
@@ -203,7 +203,8 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     assert_equal "cs_new", purchase.reload.stripe_session_id
     assert_equal "pending", purchase.status
     assert_match(/\Acsglearn[a-z]{8}\z/, purchase.integration_identifier)
-    purchase.update!(status: "failed", checkout_url: nil, checkout_expires_at: nil)
+    CoursePurchaseFulfillment.payment_failed!(OpenStruct.new(id: "cs_new", mode: "payment", livemode: false,
+          currency: "usd", amount_total: purchase.price_cents, amount_subtotal: purchase.price_cents), event: { livemode: false })
     CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args)
     assert_equal [ purchase.integration_identifier, purchase.integration_identifier ], identifiers
   ensure
@@ -217,11 +218,14 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     payment_intent = OpenStruct.new(metadata: { "course_purchase_id" => purchase.id.to_s }, amount: 14_900)
     intents = Object.new
     intents.define_singleton_method(:retrieve) { |_id| payment_intent }
-    fake_client = OpenStruct.new(v1: OpenStruct.new(payment_intents: intents))
+    sessions = Object.new
+    session = OpenStruct.new(id: purchase.stripe_session_id, client_reference_id: purchase.id.to_s)
+    sessions.define_singleton_method(:list) { |_| OpenStruct.new(data: [ session ], has_more: false) }
+    fake_client = OpenStruct.new(v1: OpenStruct.new(payment_intents: intents, checkout: OpenStruct.new(sessions: sessions)))
     original = CourseCheckout.method(:client)
     CourseCheckout.define_singleton_method(:client) { fake_client }
     begin
-      CoursePurchaseFulfillment.revoke!(payment_intent_id: "pi_test_python", status: "refunded")
+      CoursePurchaseFulfillment.revoke!(payment_intent_id: "pi_test_python", status: "refunded", event: { livemode: false })
     ensure
       CourseCheckout.define_singleton_method(:client, original)
     end
@@ -231,18 +235,20 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
       customer_details: OpenStruct.new(email: @student.email), currency: "usd",
       amount_subtotal: 14_900, payment_intent: "pi_test_python"
     )
-    CoursePurchaseFulfillment.fulfill!(session)
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
     assert_nil Enrollment.find_by(user: @student, cohort: @cohort)
   end
 
   test "a forged or wrong-price payment cannot grant access" do
+    User.create!(role: :admin, email: "reviewer@example.test", clerk_id: "reviewer")
     purchase = CoursePurchase.create!(user: @student, cohort: @cohort, stripe_price_id: @cohort.stripe_price_id, price_cents: 14_900, stripe_session_id: "cs_test_python")
     session = OpenStruct.new(
       id: "cs_test_python", client_reference_id: purchase.id.to_s, payment_status: "paid",
       customer_details: OpenStruct.new(email: @student.email), currency: "usd",
       amount_subtotal: 100, payment_intent: "pi_test_python"
     )
-    assert_raises(RuntimeError) { CoursePurchaseFulfillment.fulfill!(session) }
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
+    assert purchase.payment_events.unmatched.exists?
     assert_nil Enrollment.find_by(user: @student, cohort: @cohort)
     assert_equal "pending", purchase.reload.status
   end
@@ -274,15 +280,25 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     payment_intent = OpenStruct.new(metadata: { "course_purchase_id" => purchase.id.to_s }, amount: 14_900)
     intents = Object.new
     intents.define_singleton_method(:retrieve) { |_id| payment_intent }
-    fake_client = OpenStruct.new(v1: OpenStruct.new(payment_intents: intents))
+    disputes = Object.new
+    disputes.define_singleton_method(:list) { |_| OpenStruct.new(data: [ OpenStruct.new(status: "needs_response") ]) }
+    fake_client = OpenStruct.new(v1: OpenStruct.new(payment_intents: intents, disputes: disputes))
     original = CourseCheckout.method(:client)
     CourseCheckout.define_singleton_method(:client) { fake_client }
     begin
-      CoursePurchaseFulfillment.revoke!(payment_intent_id: "pi_test_python", status: "disputed")
+      CoursePurchaseFulfillment.revoke!(payment_intent_id: "pi_test_python", status: "disputed", event: { livemode: false })
+      assert_equal "disputed", purchase.reload.status
+      assert_equal "dropped", enrollment.reload.status
+
+      # Stripe refunds a disputed charge only after the dispute ends: the refund settles it.
+      CoursePurchaseFulfillment.revoke!(payment_intent_id: "pi_test_python", status: "refunded", event: { livemode: false })
+      assert_equal "refunded", purchase.reload.status
+      assert purchase.resolved_for_test_release?
+      CoursePurchaseFulfillment.revoke!(payment_intent_id: "pi_test_python", status: "disputed", event: { livemode: false })
+      assert_equal "refunded", purchase.reload.status, "A refund is never replaced by a dispute"
     ensure
       CourseCheckout.define_singleton_method(:client, original)
     end
-    assert_equal "disputed", purchase.reload.status
     assert_equal "dropped", enrollment.reload.status
   end
 
@@ -295,10 +311,12 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     intents.define_singleton_method(:retrieve) { |_id| payment_intent }
     original_client = CourseCheckout.method(:client)
     previous_secret = ENV["STRIPE_WEBHOOK_SECRET"]
-    CourseCheckout.define_singleton_method(:client) { OpenStruct.new(v1: OpenStruct.new(payment_intents: intents)) }
+    disputes = Object.new
+    disputes.define_singleton_method(:list) { |_| OpenStruct.new(data: [ OpenStruct.new(status: "needs_response") ]) }
+    CourseCheckout.define_singleton_method(:client) { OpenStruct.new(v1: OpenStruct.new(payment_intents: intents, disputes: disputes)) }
     ENV["STRIPE_WEBHOOK_SECRET"] = "whsec_test_dispute"
     payload = { id: "evt_dispute", object: "event", type: "charge.dispute.created",
-      data: { object: { object: "dispute", payment_intent: "pi_dispute", charge: "ch_dispute" } } }.to_json
+      data: { object: { object: "dispute", id: "dp_example", payment_intent: "pi_dispute", charge: "ch_dispute" } } }.to_json
     timestamp = Time.current
     signature = Stripe::Webhook::Signature.compute_signature(timestamp, payload, ENV.fetch("STRIPE_WEBHOOK_SECRET"))
 
@@ -320,7 +338,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
       price_cents: 14_900, stripe_session_id: "cs_selected")
     session = OpenStruct.new(id: "cs_selected", client_reference_id: purchase.id.to_s, payment_status: "paid",
       currency: "usd", amount_subtotal: 14_900, payment_intent: "pi_selected")
-    CoursePurchaseFulfillment.fulfill!(session)
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
     enrollment = Enrollment.find_by!(user: @student, cohort: @cohort)
     assert_equal [ @module.id ], enrollment.module_assignments.pluck(:module_id)
     refute enrollment.module_assignments.exists?(module_id: excluded.id)
@@ -334,7 +352,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     session = OpenStruct.new(id: "cs_renewed", client_reference_id: purchase.id.to_s, payment_status: "paid",
       currency: "usd", amount_subtotal: 14_900, payment_intent: "pi_renewed")
 
-    CoursePurchaseFulfillment.fulfill!(session)
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
 
     assert enrollment.reload.active?
     assert_in_delta 12.months.from_now.to_i, enrollment.access_expires_at.to_i, 5
@@ -746,7 +764,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
   test "changing offering defaults preserves purchased terms before payment and first open" do
     purchase = CoursePurchase.create!(user: @student, cohort: @cohort, stripe_price_id: @cohort.stripe_price_id, price_cents: 14_900, stripe_session_id: "cs_terms")
     @cohort.update!(self_paced_access_months: 2, self_paced_support_weeks: 1)
-    CoursePurchaseFulfillment.fulfill!(OpenStruct.new(id: "cs_terms", client_reference_id: purchase.id.to_s, payment_status: "paid", currency: "usd", amount_subtotal: 14_900, payment_intent: "pi_terms"))
+    CoursePurchaseFulfillment.fulfill!(OpenStruct.new(id: "cs_terms", client_reference_id: purchase.id.to_s, payment_status: "paid", currency: "usd", amount_subtotal: 14_900, payment_intent: "pi_terms"), event: { livemode: false })
     enrollment = @student.enrollments.sole
     assert_in_delta 12.months.from_now.to_i, enrollment.access_expires_at.to_i, 5
     enrollment.record_first_course_open!
@@ -761,12 +779,12 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     purchase.update_columns(access_months: nil, support_weeks: nil)
     @cohort.update!(self_paced_access_months: 4, self_paced_support_weeks: 3)
     session = OpenStruct.new(id: purchase.stripe_session_id, client_reference_id: purchase.id.to_s, payment_status: "paid", currency: "usd", amount_subtotal: 14_900, payment_intent: "pi_test")
-    CoursePurchaseFulfillment.fulfill!(session)
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
     assert_equal [ 4, 3 ], purchase.reload.attributes.values_at("access_months", "support_weeks")
     enrollment = @student.enrollments.sole
     assert_in_delta 4.months.from_now.to_i, enrollment.access_expires_at.to_i, 5
     @cohort.update!(self_paced_access_months: 1, self_paced_support_weeks: 1)
-    CoursePurchaseFulfillment.fulfill!(session)
+    CoursePurchaseFulfillment.fulfill!(session, event: { livemode: false })
     assert_equal 3, enrollment.reload.self_paced_support_weeks
     assert_equal 4, purchase.reload.access_months
   end
@@ -797,10 +815,15 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
   test "failed and confirmed expired attempts renew current price and terms" do
     purchase = purchase_record
     %w[failed expired].each do |status|
-      purchase.update!(status: status, stripe_session_id: "cs_old", checkout_url: nil, checkout_expires_at: nil)
+      if status == "expired"
+        CoursePurchaseFulfillment.expired!(OpenStruct.new(id: purchase.reload.stripe_session_id, mode: "payment", livemode: false,
+          currency: "usd", amount_total: purchase.price_cents, amount_subtotal: purchase.price_cents), event: { livemode: false })
+      else
+        purchase.update!(status: status, stripe_session_id: "cs_old", checkout_url: nil, checkout_expires_at: nil)
+      end
       @cohort.update!(stripe_price_id: "price_new_#{status}", public_price_cents: 19_900, self_paced_access_months: 3, self_paced_support_weeks: 2)
       stamp_verified_offering_price(@cohort)
-      with_checkout_client do |_sessions, requests|
+      with_checkout_client(session_id: "cs_new_#{status}") do |_sessions, requests|
         CourseCheckout.start!(user: @student, cohort: @cohort, **terms_acceptance_args)
         assert_equal [ 3, 2, 19_900, "price_new_#{status}" ], purchase.reload.attributes.values_at("access_months", "support_weeks", "price_cents", "stripe_price_id")
         assert_equal "price_new_#{status}", requests.sole.first.dig(:line_items, 0, :price)
@@ -983,9 +1006,10 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
   test "expiry rechecks session under lock before clearing replacement" do
     purchase = purchase_record
     original = CoursePurchase.method(:find_by)
-    purchase.define_singleton_method(:with_lock) do |&block|
+    User.create!(role: :admin, email: "reviewer@example.test", clerk_id: "reviewer")
+    purchase.define_singleton_method(:related_purchases) do
       CoursePurchase.where(id: id).update_all(stripe_session_id: "cs_replacement")
-      super(&block)
+      super()
     end
     CoursePurchase.define_singleton_method(:find_by) { |*args| args == [ { stripe_session_id: "cs_test" } ] ? purchase : original.call(*args) }
     previous = ENV["STRIPE_WEBHOOK_SECRET"]
@@ -1031,7 +1055,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     JSON.parse(response.body)
   end
 
-  def with_checkout_client(price_amount: nil)
+  def with_checkout_client(price_amount: nil, session_id: "cs_new")
     requests = []
     cohort = @cohort
     prices = Object.new
@@ -1040,7 +1064,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     sessions.define_singleton_method(:retrieve) { |_id| OpenStruct.new(status: "expired", payment_status: "unpaid") }
     sessions.define_singleton_method(:create) do |params, opts|
       requests << [ params, opts ]
-      OpenStruct.new(id: "cs_new", url: "https://checkout.stripe.test/new", expires_at: 1.day.from_now.to_i)
+      OpenStruct.new(id: session_id, url: "https://checkout.stripe.test/new", expires_at: 1.day.from_now.to_i)
     end
     original_client = CourseCheckout.method(:client)
     original_enabled = CourseCheckout.method(:enabled?)

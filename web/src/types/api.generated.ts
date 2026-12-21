@@ -10378,7 +10378,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/course_checkouts": {
+    "/api/v1/course_checkouts/accept_guidelines": {
         parameters: {
             query?: never;
             header?: never;
@@ -10386,6 +10386,24 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
+        /** Accept the current CSG guidelines for checkout */
+        post: operations["acceptCheckoutGuidelines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/course_checkouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check pending purchases and additional courses available to this student */
+        get: operations["listCourseCheckouts"];
         put?: never;
         /** Start or resume a Stripe Checkout session for an eligible course offering */
         post: operations["createCourseCheckout"];
@@ -13865,6 +13883,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/course_payment_events/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check purchase payments with Stripe */
+        post: operations["checkPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/course_payment_events/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a payment alert as checked */
+        post: operations["resolvePayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -16305,6 +16357,8 @@ export interface components {
             completion_impact?: components["schemas"]["LessonCompletionImpact"];
             /** @description Included with code school_selection_required: the signed-in account's own active memberships in enabled schools. */
             schools?: components["schemas"]["SelectableSchool"][];
+            /** @description Included as true with code account_not_authorized when the email isn't on file and course sign-up is closed. */
+            signup_closed?: boolean;
             /** @description Human-readable maintenance notice when error is maintenance. */
             message?: string;
             /** @description Recommended seconds before retrying during maintenance. */
@@ -18410,6 +18464,11 @@ export interface components {
                 pending_checkouts_count?: number;
                 review_offer?: components["schemas"]["ReviewOffer"];
                 instructor_response_target?: string | null;
+                course_sales?: {
+                    revision: number;
+                    test_student_email: string | null;
+                    blocked_reason: string | null;
+                };
                 course_review_work_marked?: boolean;
                 course_review_work_block?: components["schemas"]["CourseReviewWorkBlockSummary"] | null;
             };
@@ -18778,6 +18837,7 @@ export interface components {
             description: string | null;
             image_url: string | null;
             curriculum_name: string;
+            signup_open?: boolean;
             checkout_available: boolean;
             price_cents: number | null;
             currency: string;
@@ -19558,6 +19618,8 @@ export interface components {
             next_redo: boolean;
             /** @description Present when the course has certificates enabled or the enrollment has an active certificate. */
             course_completion?: components["schemas"]["CourseCompletionResponse"];
+            /** @description For a course with a review option: whether any of the learner's work in the course is waiting for a review the course includes. */
+            awaiting_review?: boolean;
         };
         /** @description A person named on a learner page: only an id and a name. */
         PersonName: {
@@ -20019,7 +20081,7 @@ export interface components {
                 /** @enum {unknown} */
                 status: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired";
                 /** @enum {unknown} */
-                checkout_state: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired" | "starting" | "setup_failed" | "needs_attention";
+                checkout_state: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired" | "starting" | "setup_failed" | "needs_attention" | "processing" | "needs_help";
                 price_cents: number | null;
                 access_months: number | null;
                 support_weeks: number | null;
@@ -20037,6 +20099,25 @@ export interface components {
                     status: string;
                 } | null;
                 over_capacity: boolean;
+                attempts?: {
+                    reference: string;
+                    outcome: string;
+                    session_id: string | null;
+                    intent_id: string | null;
+                    terms_version: string | null;
+                    created_at: string;
+                    expires_at: string | null;
+                    grants_access: boolean;
+                }[];
+                alerts?: {
+                    id: number;
+                    message: string;
+                    resolved_at: string | null;
+                    reviewable: boolean;
+                    resolution_note: string | null;
+                    resolved_by_id?: number | null;
+                    intent_id?: string | null;
+                }[];
             }[];
             unlisted: boolean;
             seat_limit: number | null;
@@ -20285,6 +20366,8 @@ export interface components {
         CourseReviewWorkMarkInput: {
             marked: boolean;
             move?: boolean;
+            /** @description With move: the block currently marked, as staff were shown it. If the mark has moved since, the request is refused with 409 naming the block marked now. */
+            replace_block_id?: number;
         };
         CourseReviewWorkMarkResponse: {
             content_block: {
@@ -21623,6 +21706,8 @@ export interface components {
             };
             unlisted?: boolean;
             seat_limit?: number | null;
+            sales_revision?: number;
+            test_student_email?: string | null;
         };
         CertificateVerification: {
             code: string;
@@ -21783,6 +21868,11 @@ export interface components {
             /** @enum {string} */
             code?: "purchase_terms_required";
             purchase_terms?: components["schemas"]["CoursePurchaseTerms"];
+            course_review?: components["schemas"]["CourseReview"];
+        };
+        CourseReview: {
+            review_offer: components["schemas"]["ReviewOffer"];
+            instructor_response_target: string | null;
         };
         CourseCheckoutConflictError: {
             error: string;
@@ -21799,13 +21889,19 @@ export interface components {
         };
         CourseCheckoutStatusResponse: {
             /** @enum {string} */
-            status: "pending" | "starting" | "setup_failed" | "fulfilled" | "failed" | "refunded";
+            status: "pending" | "starting" | "setup_failed" | "fulfilled" | "failed" | "refunded" | "processing" | "needs_help";
+            checkout_expired?: boolean;
+            sold_out?: boolean;
+            /** Format: date-time */
+            retry_at?: string;
             can_resume: boolean;
             can_continue: boolean;
             purchase_id: number;
             cohort: components["schemas"]["CourseCheckoutStatusCohort"];
             enrollment_id: number | null;
             purchase_terms?: components["schemas"]["CoursePurchaseTerms"];
+            checkout_closed?: boolean;
+            bank_failed?: boolean;
         };
         /** @description Completed timestamp pairs (start:end) by opaque playback source. */
         CompletedVideoSections: {
@@ -22983,6 +23079,40 @@ export interface components {
         SubmissionGradeResponse: components["schemas"]["SubmissionResponse"] | components["schemas"]["AgentSubmissionGradeResponse"];
         /** @enum {string|null} */
         ReviewOffer: "project" | "check_card" | "none" | null;
+        CourseCheckoutList: {
+            buyer?: {
+                id: number;
+                email: string;
+                community_policy: {
+                    version: string;
+                    accepted: boolean;
+                };
+            };
+            purchases: {
+                id: number;
+                cohort_id: number;
+                /** @enum {string} */
+                payment_state?: "processing" | "needs_help";
+                checkout_closed?: boolean;
+            }[];
+            available_cohort_ids?: number[];
+            enrolled_cohort_ids?: number[];
+        };
+        CoursePaymentCheck: {
+            revision: number;
+            can_resolve: boolean;
+            findings: string[];
+        };
+        CoursePaymentResolution: {
+            resolved: boolean;
+            /** @enum {unknown} */
+            checkout_state: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired" | "starting" | "setup_failed" | "needs_attention" | "processing" | "needs_help";
+            resolved_at?: string;
+            refunded_attempts?: {
+                [key: string]: string;
+            };
+            failed_attempts?: string[];
+        };
     };
     responses: {
         /** @description ApiError */
@@ -24380,6 +24510,53 @@ export interface operations {
             };
         };
     };
+    acceptCheckoutGuidelines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: string;
+                    accepted: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Guidelines accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommunityPolicyResponse"];
+                };
+            };
+        };
+    };
+    listCourseCheckouts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current student purchases */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseCheckoutList"];
+                };
+            };
+        };
+    };
     createCourseCheckout: {
         parameters: {
             query?: never;
@@ -24568,6 +24745,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiPublicDisclosuresResponse"];
+                };
+            };
+        };
+    };
+    checkPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Payment review */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoursePaymentCheck"];
+                };
+            };
+            403: components["responses"]["403"];
+            404: components["responses"]["404"];
+            /** @description The payment alert has changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Stripe could not confirm the payment */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    resolvePayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    revision: number;
+                    note: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Payment review */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoursePaymentResolution"];
+                };
+            };
+            403: components["responses"]["403"];
+            404: components["responses"]["404"];
+            /** @description The payment alert has changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            422: components["responses"]["422"];
+            /** @description Stripe could not confirm the payment */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };

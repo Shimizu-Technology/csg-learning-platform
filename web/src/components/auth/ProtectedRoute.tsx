@@ -5,12 +5,12 @@ import { requiresObserverAcknowledgement } from '../../lib/observerAcknowledgeme
 import { handoffMemory, signInRedirectTarget } from '../../lib/hintHandoff'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Loader2, LogOut, Mail, RefreshCw, WifiOff } from 'lucide-react'
+import { BookOpen, Loader2, LogOut, Mail, RefreshCw, WifiOff } from 'lucide-react'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
 import { MessagesLoadingShell } from '../shared/MessagesLoadingShell'
 import { EmptyState } from '../shared/EmptyState'
-import { AnchorButton, Button } from '../ui/Button'
+import { AnchorButton, Button, LinkButton } from '../ui/Button'
 import { CommunityStandardsGate } from './CommunityStandardsGate'
 import { ObserverAcknowledgementGate } from './ObserverAcknowledgementGate'
 import { SchoolSelectionPage } from './SchoolPicker'
@@ -29,7 +29,7 @@ interface ProtectedRouteProps {
 }
 
 export default function ProtectedRoute({ children, requiredRole, noAccessElement }: ProtectedRouteProps) {
-  const { isSignedIn, isLoading, user, sessionError, accessDenied, syncSession, signOut, schools, schoolSelectionRequired, schoolSlug, selectSchool } = useAuthContext()
+  const { isSignedIn, isLoading, user, sessionError, sessionErrorCode, accessDenied, syncSession, signOut, schools, schoolSelectionRequired, schoolSlug, selectSchool } = useAuthContext()
   const location = useLocation()
   const navigate = useNavigate()
   const linkedSchool = new URLSearchParams(location.search).get('school_slug')
@@ -109,20 +109,22 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
   if (schoolSelectionRequired && schools?.length) return <SchoolSelectionPage />
 
   if (!user) {
+    const noCourse = sessionErrorCode === 'school_access_required'
     return (
       <div className="flex min-h-svh flex-col bg-surface-page">
         <MaintenanceBanner />
         <main className="flex flex-1 items-center justify-center px-4">
           <EmptyState
           headingLevel={1}
-          icon={WifiOff}
-          title="Could not connect to your account"
-          description={sessionError || `We could not load your ${brand.schoolAbbreviation} account yet. Check your connection and try again.`}
+          icon={noCourse ? BookOpen : WifiOff}
+          title={noCourse ? 'You’re not in a course yet' : 'Could not connect to your account'}
+          description={noCourse ? 'Choose a course to start, or finish a checkout you already began. If your school invited you, sign in with the email on the invitation.' : sessionError || `We could not load your ${brand.schoolAbbreviation} account yet. Check your connection and try again.`}
           action={
             <>
-              <Button onClick={() => void handleRetry()} disabled={retrying || signingOut}>
+              {noCourse && <LinkButton to="/courses">See courses</LinkButton>}
+              <Button variant={noCourse ? 'secondary' : undefined} onClick={() => void handleRetry()} disabled={retrying || signingOut}>
                 {retrying ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
-                {retrying ? 'Trying...' : 'Try again'}
+                {retrying ? 'Trying...' : noCourse ? 'Check again' : 'Try again'}
               </Button>
               <Button variant="secondary" onClick={() => void handleSignOut()} disabled={retrying || signingOut}>
                 {signingOut ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}

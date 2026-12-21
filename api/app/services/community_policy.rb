@@ -86,14 +86,7 @@ class CommunityPolicy
         version = policy&.version.presence || VERSION
         receipt = context&.for_user?(user) ? acceptance_for(user, context: context, version: version) : nil
         legacy = receipt.nil? && csg_legacy_carry_forward?(user, context: context, version: version)
-        {
-          version: version,
-          accepted: receipt.present? || legacy,
-          accepted_at: receipt&.accepted_at || (legacy ? user.community_terms_accepted_at : nil),
-          privacy_url: policy&.privacy_url.presence || PRIVACY_URL,
-          terms_url: policy&.terms_url.presence || TERMS_URL,
-          deletion_url: policy&.deletion_url.presence || DELETION_URL
-        }
+        csg_json(policy, version, receipt&.accepted_at || (legacy ? user.community_terms_accepted_at : nil))
       else
         version = policy.version
         receipt = context&.for_user?(user) ? acceptance_for(user, context: context, version: version) : nil
@@ -108,7 +101,23 @@ class CommunityPolicy
       end
     end
 
+    def checkout_json(user)
+      policy = policy_record_for(School::CSG_ID)
+      version = policy&.version.presence || VERSION
+      receipt = CheckoutGuidelineReceipt.find_by(user: user, version: version)
+      csg_json(policy, version, receipt&.accepted_at)
+    end
+
     private
+
+    def csg_json(policy, version, accepted_at)
+      {
+        version: version, accepted: accepted_at.present?, accepted_at: accepted_at,
+        privacy_url: policy&.privacy_url.presence || PRIVACY_URL,
+        terms_url: policy&.terms_url.presence || TERMS_URL,
+        deletion_url: policy&.deletion_url.presence || DELETION_URL
+      }
+    end
 
     def ensure_configured!(context)
       raise NotConfigured, NOT_CONFIGURED_MESSAGE unless configured?(context)

@@ -182,6 +182,15 @@ function checklistTasks(setup: SetupChecklist, cohort: CohortDetail, isAdmin: bo
     details: inviteDetails,
     action: { label: isAdmin ? 'Manage invitations' : 'View students', to: cohortPath(id, 'students') },
   })
+  if ((cohort.review_offer === 'project' || cohort.review_offer === 'check_card') && cohort.course_review_work_marked === false) {
+    tasks.push({
+      label: 'Course review work marked',
+      status: 'needed',
+      statusLabel: 'Needs attention',
+      details: ['Open a published lesson and mark the one exercise or code challenge this review covers. Until one is marked, students won’t see a review promise in lessons (does not block checkout).'],
+      action: { label: 'Open curriculum', to: cohortPath(id, 'learning') },
+    })
+  }
   return tasks
 }
 

@@ -6,6 +6,10 @@ import { EmailSupportButton } from '../ui/EmailSupportButton'
 import { publicBrand as brand } from '../../lib/brand'
 import { mailtoHref } from '../../lib/mailto'
 import type { api } from '../../lib/api'
+import type { components } from '../../types/api.generated'
+
+/** The review shown beside the terms. */
+export type CourseReview = components['schemas']['CourseReview']
 
 export interface PurchaseTermsAcceptanceInput {
   purchaseTermsVersion: string
@@ -18,7 +22,7 @@ export const CHECKOUT_ALREADY_OPEN_MESSAGE =
 export type CourseCheckoutOutcome =
   | { kind: 'redirect'; url: string }
   | { kind: 'community_terms'; version: string }
-  | { kind: 'purchase_terms'; terms: { version: string; text: string } | null; message: string }
+  | { kind: 'purchase_terms'; terms: { version: string; text: string; review?: CourseReview } | null; message: string }
   | { kind: 'already_open'; message: string }
   | { kind: 'error'; message: string; status?: number }
 
@@ -32,12 +36,12 @@ export function classifyCourseCheckoutResponse(
 ): CourseCheckoutOutcome {
   if (result.data?.url) return { kind: 'redirect', url: result.data.url }
   if (result.errorCode === 'community_terms_required') {
-    return { kind: 'community_terms', version: options.communityPolicyVersion || '2026-08-17' }
+    return { kind: 'community_terms', version: result.errorGuidelinesVersion || options.communityPolicyVersion || '2026-08-17' }
   }
   if (result.errorCode === 'purchase_terms_required') {
     return {
       kind: 'purchase_terms',
-      terms: result.errorPurchaseTerms ?? null,
+      terms: result.errorPurchaseTerms ? { ...result.errorPurchaseTerms, review: result.errorCourseReview } : null,
       message: result.error || options.defaultTermsMessage,
     }
   }
