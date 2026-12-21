@@ -280,7 +280,9 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     payment_intent = OpenStruct.new(metadata: { "course_purchase_id" => purchase.id.to_s }, amount: 14_900)
     intents = Object.new
     intents.define_singleton_method(:retrieve) { |_id| payment_intent }
-    fake_client = OpenStruct.new(v1: OpenStruct.new(payment_intents: intents))
+    disputes = Object.new
+    disputes.define_singleton_method(:list) { |_| OpenStruct.new(data: [ OpenStruct.new(status: "needs_response") ]) }
+    fake_client = OpenStruct.new(v1: OpenStruct.new(payment_intents: intents, disputes: disputes))
     original = CourseCheckout.method(:client)
     CourseCheckout.define_singleton_method(:client) { fake_client }
     begin
