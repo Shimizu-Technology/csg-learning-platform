@@ -179,6 +179,10 @@ class CoursePaymentReview
     if attempt && (intent.amount != attempt.price_cents || intent.currency != "usd")
       return [ false, "The total does not match this checkout. Refund this payment in Stripe." ]
     end
+    if outcome == "paid" && attempt && intent.status == "succeeded" && charge && !charge.refunded &&
+        @purchase.access_period_ended?(attempt) && !@purchase.payment_events.unresolved.exists?(event_key: "duplicate-#{attempt.reference}")
+      return [ true, "Paid. The course term ended." ]
+    end
     [ false, "This payment does not cover access. Resend the payment event or refund the extra payment in Stripe." ]
   end
 

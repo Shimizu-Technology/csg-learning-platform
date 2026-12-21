@@ -101,9 +101,13 @@ module Api
       # Only an explicit click asks Stripe; profile loading remains local and batched.
       def receipt
         purchase = owned_purchases.find(params[:id])
-        return render json: { error: receipt_unavailable_error }, status: :not_found unless purchase.status == "paid" && purchase.stripe_payment_intent_id.present?
+        intent_id = purchase.stripe_payment_intent_id
+        if purchase.status == "paid" && intent_id.present? && purchase.payment_attempts.find_by(stripe_payment_intent_id: intent_id)&.reversed?
+          intent_id = purchase.payment_attempts.where(outcome: "paid").order(id: :desc).pick(:stripe_payment_intent_id)
+        end
+        return render json: { error: receipt_unavailable_error }, status: :not_found unless purchase.status == "paid" && intent_id.present?
 
-        intent = CourseCheckout.client.v1.payment_intents.retrieve(purchase.stripe_payment_intent_id, { expand: [ "latest_charge" ] })
+        intent = CourseCheckout.client.v1.payment_intents.retrieve(intent_id, { expand: [ "latest_charge" ] })
         url = intent.latest_charge&.receipt_url
         return render json: { error: receipt_unavailable_error }, status: :not_found unless url.present? && URI.parse(url).is_a?(URI::HTTPS)
 

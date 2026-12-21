@@ -12,6 +12,167 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     @course = @csg_self_paced
   end
 
+  test "a late payment on another purchase respects staff removal during a paid period" do
+    late, canceled = two_attempts
+    reverse(canceled)
+    holder = checkout("cs_holder")
+    deliver(payment(holder))
+    enrollment = @buyer.enrollments.sole
+    enrollment.update!(status: :dropped)
+    assert_no_changes -> { enrollment.reload.attributes } do
+      deliver(payment(late))
+    end
+    assert_equal holder.reload.access_period, late.reload.access_period
+    assert_equal "duplicate-#{late.reference}", CoursePaymentEvent.unresolved.sole.event_key
+  end
+
+  test "a late payment after a refund and expiry starts a fresh period" do
+    late, original = two_attempts
+    deliver(payment(original))
+    reverse(original)
+    travel 13.months do
+      deliver(payment(late))
+      assert @buyer.enrollments.with_read_access.exists?
+      refute_equal original.reload.access_period, late.reload.access_period
+      refute CoursePaymentEvent.where("event_key LIKE 'transfer-%'").exists?
+    end
+  end
+
+  test "a replacement payment during a membership pause waits for staff" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    late, original = two_attempts
+    deliver(payment(original))
+    reverse(original)
+    @csg_buyer_membership.update_column(:state, :paused)
+    deliver(payment(late))
+    assert late.course_purchase.reload.fulfillment_needs_attention?
+    assert @buyer.enrollments.sole.dropped?
+    refute CoursePaymentEvent.where("event_key LIKE 'transfer-%'").exists?
+  end
+
+  test "a late payment after a refunded renewal never announces a reversal of the expired payment" do
+    late, original = two_attempts
+    deliver(payment(original))
+    travel 13.months do
+      renewal = checkout("cs_refunded_renewal")
+      deliver(payment(renewal))
+      reverse(renewal)
+      travel 1.day
+      deliver(payment(late))
+      refute CoursePaymentEvent.where("event_key LIKE 'transfer-%'").exists?
+      assert @buyer.enrollments.with_read_access.exists?
+      refute_equal renewal.reload.access_period, late.reload.access_period
+    end
+  end
+
+  test "school admins hear once per dispute opening and loss even on replay" do
+    attempt = checkout("cs_disputes")
+    deliver(payment(attempt))
+    2.times { reverse(attempt, "disputed", disputes: %w[needs_response under_review]) }
+    2.times { reverse(attempt, "lost", disputes: %w[lost under_review]) }
+    events = attempt.course_purchase.payment_events.order(:id)
+    assert_equal 3, events.size
+    assert_match(/lost/i, events.last.message)
+    events.each do |event|
+      assert_equal attempt.reload.stripe_payment_intent_id, event.stripe_payment_intent_id
+      assert_includes event.message, attempt.stripe_payment_intent_id
+      assert_equal 1, Notification.where(notifiable: event, user: @admin).count
+      assert event.resolved_at
+    end
+  end
+
+  test "a dispute found on return and then delivered alerts staff once" do
+    attempt = checkout("cs_return_dispute")
+    with_result(attempt, "disputed") { assert_raises(CourseCheckout::Unavailable) { start } }
+    assert_equal 1, attempt.course_purchase.payment_events.count
+    reverse(attempt, "disputed")
+    assert Notification.exists?(notifiable: attempt.course_purchase.payment_events.sole, user: @admin)
+  end
+
+  test "an unpaid expiry never inherits a purchase status through blank payment IDs" do
+    attempt = checkout("cs_blank")
+    attempt.course_purchase.update!(status: "paid", stripe_payment_intent_id: nil)
+    deliver(payment(attempt).merge(payment_status: "unpaid", payment_intent: nil), "checkout.session.expired")
+    assert_equal "expired", attempt.reload.outcome
+  end
+
+  test "a blank checkout never hides the standing payment after a dispute win" do
+    blank, paid = two_attempts
+    deliver(payment(paid))
+    reverse(paid, "disputed")
+    paid.course_purchase.reload.update!(stripe_payment_intent_id: nil)
+    reverse(paid, "won")
+    assert_nil blank.reload.stripe_payment_intent_id
+    assert_equal paid, paid.course_purchase.reload.granting_attempt
+  end
+
+  test "a duplicate on a pending purchase releases its seat and stops offering checkout" do
+    holder, canceled = two_attempts
+    reverse(canceled)
+    duplicate = checkout("cs_pending_extra")
+    deliver(payment(duplicate).merge(payment_status: "unpaid"))
+    deliver(payment(holder))
+    assert CoursePurchase.holding_seat.exists?(duplicate.course_purchase_id)
+    deliver(payment(duplicate), "checkout.session.async_payment_succeeded")
+    purchase = duplicate.course_purchase.reload
+    refute CoursePurchase.holding_seat.exists?(purchase.id)
+    assert_status duplicate, "fulfilled"
+    assert_nil purchase.granting_attempt
+    assert_equal holder, holder.course_purchase.reload.granting_attempt
+    assert_equal "duplicate-#{duplicate.reference}", CoursePaymentEvent.unresolved.sole.event_key
+    reverse(duplicate)
+    assert_equal "refunded", purchase.reload.status
+    assert holder.course_purchase.reload.live_access?
+  end
+
+  test "review accepts the payment for a used period after another payment carries the renewal" do
+    renewal, late = renewal_with_late_payment_on_expired_purchase
+    reverse(renewal)
+    purchase = late.course_purchase.reload
+    deliver(payment(late).merge(currency: "cad"))
+    event = purchase.payment_events.unmatched.sole
+    with_paid_checkouts(purchase.payment_attempts) do
+      review = CoursePaymentReview.new(event)
+      result = review.check
+      assert result[:can_resolve], result[:findings].inspect
+      review.resolve!(actor: @admin, revision: result[:revision], note: "Both periods paid")
+      assert event.reload.resolved_at
+    end
+  end
+
+  test "the receipt follows the standing payment after the renewal payment is refunded" do
+    renewal, late = renewal_with_late_payment_on_expired_purchase
+    reverse(renewal)
+    purchase = late.course_purchase.reload
+    original = purchase.payment_attempts.where.not(id: late.id).sole
+    [ late, original ].each do |standing|
+      reverse(late) if standing == original
+      with_paid_checkouts(purchase.payment_attempts) do
+        get "/api/v1/course_checkouts/#{purchase.id}/receipt", headers: auth_headers(@buyer, school_slug: "csg")
+        assert_response :ok
+        assert_equal "https://example.test/#{payment(standing)[:payment_intent]}", response.parsed_body["url"]
+      end
+    end
+  end
+
+  test "an extra payment on an ended term never asks staff to restore access" do
+    first, second = two_attempts
+    deliver(payment(second))
+    travel 13.months do
+      deliver(payment(first))
+      refute_includes CoursePaymentEvent.unresolved.sole.message, NO_ACCESS_NOTE
+    end
+  end
+
+  test "the dispute win notice identifies the payment" do
+    attempt = checkout("cs_notice")
+    deliver(payment(attempt))
+    reverse(attempt, "disputed")
+    reverse(attempt, "won")
+    event = CoursePaymentEvent.where("event_key LIKE 'dispute-won-%'").sole
+    assert_equal attempt.reload.stripe_payment_intent_id, event.stripe_payment_intent_id
+  end
+
   test "a limited checkout holds the last seat only until its saved expiry across all views" do
     @course.update!(seat_limit: 1)
     attempt = checkout("cs_last")
@@ -895,7 +1056,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     reverse(attempt, "won", refunded: 1)
     assert_equal [ "paid", "paid" ], [ attempt.reload.outcome, attempt.course_purchase.reload.status ]
     assert @buyer.enrollments.sole.dropped?
-    assert_match(/#{NO_ACCESS_NOTE}/, attempt.course_purchase.payment_events.sole.message)
+    assert_match(/#{NO_ACCESS_NOTE}/, attempt.course_purchase.payment_events.where("event_key LIKE 'dispute-won-%'").sole.message)
   end
 
   test "returning after a dispute closed in the school’s favor records the payment and never charges again" do
@@ -1029,16 +1190,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     deliver(payment(first))
     deliver(payment(first).merge(currency: "cad"))
     event = CoursePaymentEvent.unmatched.sole
-    sessions = [ first, second ].to_h { |a| [ a.stripe_session_id, OpenStruct.new(payment(a).merge(status: "complete")) ] }
-    intents = sessions.values.to_h do |session|
-      charge = OpenStruct.new(refunded: false, amount: session.amount_total, amount_refunded: 0, disputed: false)
-      [ session.payment_intent, OpenStruct.new(id: session.payment_intent, status: "succeeded", latest_charge: charge, livemode: false,
-        amount: session.amount_total, currency: "usd") ]
-    end
-    stripe = Object.new
-    stripe.define_singleton_method(:retrieve) { |id, *_| sessions[id] || intents.fetch(id) }
-    client = OpenStruct.new(v1: OpenStruct.new(checkout: OpenStruct.new(sessions: stripe), payment_intents: stripe))
-    CourseCheckout.stub(:client, client) do
+    with_paid_checkouts([ first, second ]) do |client, intents|
       review = CoursePaymentReview.new(event)
       result = review.check
       refute result[:can_resolve]
@@ -1308,7 +1460,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_equal [ "paid", "paid" ], [ attempt.reload.outcome, attempt.course_purchase.reload.status ]
     assert enrollment.reload.dropped?
     assert_equal dates, enrollment.attributes.slice(*dates.keys)
-    event = attempt.course_purchase.payment_events.sole
+    event = attempt.course_purchase.payment_events.where("event_key LIKE 'dispute-won-%'").sole
     assert_match(/closed in the school’s favor. #{NO_ACCESS_NOTE}/, event.message)
     assert event.resolved_at, "The note never holds up a later checkout"
   end
@@ -1327,7 +1479,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     reverse(first, "won")
     refute first.course_purchase.reload.live_access?
     assert_equal "paid", first.course_purchase.status
-    assert_match(/Course access did not change/, first.course_purchase.payment_events.sole.message)
+    assert_match(/Course access did not change/, first.course_purchase.payment_events.where("event_key LIKE 'dispute-won-%'").sole.message)
   end
 
   test "a dispute win leaves access to staff after the payment that took over is refunded" do
@@ -1949,7 +2101,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     reverse(first, "won")
     refute first.course_purchase.reload.live_access?
     assert_equal "paid", first.course_purchase.status
-    assert_match(/Course access did not change/, first.course_purchase.payment_events.sole.message)
+    assert_match(/Course access did not change/, first.course_purchase.payment_events.where("event_key LIKE 'dispute-won-%'").sole.message)
   end
 
   test "winning an old dispute during a renewal settles it without a refund alert" do
@@ -2221,6 +2373,21 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
   end
 
 
+  def with_paid_checkouts(attempts)
+    sessions = attempts.to_h { |a| [ a.stripe_session_id, OpenStruct.new(payment(a).merge(status: "complete")) ] }
+    intents = sessions.values.to_h do |session|
+      charge = OpenStruct.new(receipt_url: "https://example.test/#{session.payment_intent}", refunded: false, amount: session.amount_total, amount_refunded: 0, disputed: false)
+      [ session.payment_intent, OpenStruct.new(id: session.payment_intent, status: "succeeded", latest_charge: charge, livemode: false,
+        amount: session.amount_total, currency: "usd") ]
+    end
+    stripe = Object.new
+    stripe.define_singleton_method(:retrieve) { |id, *_| sessions[id] || intents.fetch(id) }
+    client = OpenStruct.new(v1: OpenStruct.new(checkout: OpenStruct.new(sessions: stripe), payment_intents: stripe))
+    CourseCheckout.stub(:client, client) do
+      yield client, intents
+    end
+  end
+
   def with_result(attempt, state)
     session = OpenStruct.new(payment(attempt).merge(status: "complete"))
     charge = OpenStruct.new(amount: attempt.price_cents, refunded: state == "refunded",
@@ -2231,7 +2398,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
       stripe = CourseCheckout.client.v1
       stripe.checkout.sessions.define_singleton_method(:retrieve) { |_| session }
       stripe.disputes = Object.new
-      stripe.disputes.define_singleton_method(:list) { |_| OpenStruct.new(data: [ OpenStruct.new(status: "needs_response") ]) }
+      stripe.disputes.define_singleton_method(:list) { |_| OpenStruct.new(data: [ OpenStruct.new(id: "dp_0", status: "needs_response") ]) }
       stripe.payment_intents = Object.new
       stripe.payment_intents.define_singleton_method(:retrieve) { |_, *_| intent }
       yield session, intent
@@ -2340,7 +2507,7 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     intents.define_singleton_method(:retrieve) do |_id, options = {}|
       options[:expand] == [ "latest_charge" ] ? OpenStruct.new(**intent.to_h, latest_charge: charge) : intent
     end
-    listed = OpenStruct.new(data: disputes.map { |status| OpenStruct.new(status: status) })
+    listed = OpenStruct.new(data: disputes.map.with_index { |status, index| OpenStruct.new(id: "dp_#{index}", status: status) })
     disputes = Object.new
     disputes.define_singleton_method(:list) { |_| listed }
     type ||= state == "disputed" ? "charge.dispute.created" : "charge.dispute.closed"

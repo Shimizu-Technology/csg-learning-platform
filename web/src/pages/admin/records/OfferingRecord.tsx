@@ -20,6 +20,8 @@ import { DetailGate, EmptyRow, Facts, RecordLayout, Section, useRouteId } from '
 type Purchase = OfferingDetail['purchases'][number]
 type Resolution = NonNullable<Awaited<ReturnType<typeof api.resolvePayment>>['data']>
 
+const paymentNotices = ['Access moved', 'Staff decide about access', 'Dispute opened', 'Dispute lost', 'Access granted; review enrollment']
+
 function PaymentAlert({ alert, onChecked }: {
   alert: NonNullable<Purchase['alerts']>[number]
   onChecked: (result: Resolution) => void
@@ -59,7 +61,7 @@ function PaymentAlert({ alert, onChecked }: {
 
   if (resolved || alert.resolved_at) return <p className="text-ink-secondary">
     {resolved || alert.resolved_by_id ? <>Marked as checked · {alert.resolution_note || note}</>
-      : alert.resolution_note === 'Access moved' ? alert.message
+      : paymentNotices.includes(alert.resolution_note ?? '') ? alert.message
         : [alert.intent_id, alert.resolution_note].filter(Boolean).join(' · ')}
   </p>
 

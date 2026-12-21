@@ -176,6 +176,15 @@ it('a failed load keeps Back from return_to and retries', async () => {
   expect(container.querySelector('h1')?.textContent).toBe('Alex Rivera reported a message from Sam Peer')
 })
 
+it('shows the full dispute notice in Purchases', async () => {
+  const row = purchase(3, true)
+  const message = 'The dispute on payment pi_example closed in the school’s favor. Course access did not change.'
+  const alerts = [{ id: 7, message, resolved_at: row.created_at, resolution_note: 'Staff decide about access', intent_id: 'pi_example' }]
+  mocks.getRecordDetail.mockResolvedValue({ data: { detail: { ...offering, purchases: [{ ...row, alerts }] } } })
+  await render('/admin/offerings/8')
+  expect(container.textContent).toContain(message)
+})
+
 it('distinguishes the payment that granted access from a duplicate', async () => {
   const row = purchase(3, true)
   const attempts = ['original', 'duplicate'].map((reference) => ({

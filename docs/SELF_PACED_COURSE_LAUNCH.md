@@ -20,7 +20,13 @@ Use a separate Stripe sandbox for development and CI. Configure a restricted API
 
 Before setting `COURSE_CHECKOUT_ENABLED=true` in production, approve the adult-only learner eligibility flow, purchase terms, refund policy, support days, tax treatment and required registrations, geographic sales scope, price, and access period. The proposed youth offer needs guardian consent and safeguarding work first. No automatic Stripe Tax setting is enabled here. Do not activate checkout by setting environment flags alone.
 
-Each attempt keeps its own request, accepted terms, session and payment outcome. Purchases still show the current checkout or the payment that granted access. In Purchases, expand Payment attempts to identify that payment before refunding a duplicate. A refund or dispute removes access unless another payment for the same period still stands, which then carries the purchase. When a dispute closes in the school's favor on a payment that already counted, the payment counts again and staff get a note; access comes back only if staff restore it. If another payment also covers that period, the extra one gets a refund prompt. For an unmatched payment, a school admin can choose Check with Stripe, read each result, and add a note before marking the alert as checked. This checks Stripe again and records the result. It does not change access or move money. Reload Purchases if a new alert arrives.
+Each attempt keeps its own request, accepted terms, session and payment outcome. In Purchases, expand Payment attempts to identify the payment that covers the period before refunding a duplicate. A separate checkout that collects an extra payment shows as paid and stops holding a seat. Staff get a refund prompt. The extra payment leaves enrollment and dates alone, including when staff removed access or a guided payment arrived after the fixed end date.
+
+A full refund or dispute removes access unless another payment for the same period still stands. A new payment replacing a reversed payment can restore an unexpired enrollment on its original dates after the usual eligibility checks. A renewal after expiry starts a new period under the terms the buyer accepted.
+
+School admins get a notice with the payment ID when a dispute opens and another if the school loses. When a dispute closes in the school's favor on a payment that already counted, the payment counts again and staff get a note. Only staff can restore access in that case. If another payment also covers that period, the extra one gets a refund prompt.
+
+For an unmatched payment, a school admin can choose Check with Stripe, read each result, and add a note before marking the alert as checked. A payment that covered an earlier term can pass this check even when a different payment now covers access. The check records the result without changing access or moving money. Reload Purchases if a new alert arrives.
 
 ## Rollback
 
