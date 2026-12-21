@@ -197,8 +197,6 @@ class CoursePurchase < ApplicationRecord
   # Each payment's access period, by attempt reference: set when the payment grants access,
   # duplicates the current period, or takes it over. Payments from before periods were recorded have none.
   ACCESS_PERIODS = "access_periods".freeze
-  # Set when a refund or dispute removed live access: the period and the moment of removal.
-  ACCESS_REMOVED = "access_removed".freeze
 
   def access_periods
     periods = terms_snapshot.is_a?(Hash) ? terms_snapshot[ACCESS_PERIODS] : nil
@@ -212,6 +210,14 @@ class CoursePurchase < ApplicationRecord
   # The newest period granted to this buyer for this course, nil when none is recorded.
   def current_access_term
     related_purchases.flat_map { |item| item.access_periods.values }.max
+  end
+
+  # A paid payment whose recorded period is over: an older period, or the current one after access ended.
+  def access_period_ended?(attempt)
+    period = access_periods[attempt.reference]
+    return false unless period
+
+    period != current_access_term || user.enrollments.where(cohort_id: cohort_id).where("access_expires_at <= ?", Time.current).exists?
   end
 
   def covers_access_period?(period)

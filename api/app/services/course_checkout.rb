@@ -106,6 +106,7 @@ class CourseCheckout
         raise Processing.new(attempt) if attempt.processing?
         case attempt.outcome
         when "paid"
+          next if purchase.access_period_ended?(attempt)
           raise Unavailable, REVIEW unless attempt == purchase.granting_attempt && purchase.term_ended?
         when "disputed"
           raise Unavailable, REVIEW

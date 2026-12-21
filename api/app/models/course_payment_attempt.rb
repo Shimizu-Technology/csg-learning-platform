@@ -57,8 +57,8 @@ class CoursePaymentAttempt < ApplicationRecord
 
   def apply_terms!
     # Payment history on the purchase stays; only the sold terms come from this attempt.
-    kept = course_purchase.terms_snapshot.to_h.slice(CoursePurchase::ACCESS_PERIODS, CoursePurchase::ACCESS_REMOVED)
-    snapshot = terms_snapshot.to_h.except(CoursePurchase::ACCESS_PERIODS, CoursePurchase::ACCESS_REMOVED).merge(kept)
+    kept = course_purchase.terms_snapshot.to_h.slice(CoursePurchase::ACCESS_PERIODS)
+    snapshot = terms_snapshot.to_h.except(CoursePurchase::ACCESS_PERIODS).merge(kept)
     course_purchase.assign_attributes(checkout_attempt: request, stripe_price_id: stripe_price_id,
       price_cents: price_cents, stripe_session_id: stripe_session_id, checkout_url: nil,
       checkout_expires_at: expires_at, terms_snapshot: snapshot, purchase_terms_acceptance: purchase_terms_acceptance,

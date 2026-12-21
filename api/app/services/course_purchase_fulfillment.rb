@@ -78,7 +78,11 @@ class CoursePurchaseFulfillment
 
   # The purchase is locked by the matcher. Serialize decisions about the shared
   # enrollment across purchases, keeping membership locks before the buyer.
-  # `reinstated`: the payment counts again after a dispute closed in the school's favor, not a new payment.
+  #
+  # Access changes on its own only in clear cases: a new payment gives access, and a refund or
+  # dispute of the payment giving access removes it unless another payment for the same period
+  # stands. A refund or dispute never adds access, and a dispute closed in the school's favor
+  # (`reinstated`) only tells staff, who restore access if the learner should have it.
   def self.reconcile!(purchase, changed, reinstated: false)
     school_id = purchase.school_id || purchase.cohort.school_id
     school = School.lock("FOR KEY SHARE").find_by(id: school_id) if school_id
@@ -89,57 +93,24 @@ class CoursePurchaseFulfillment
       # With recorded periods, only payments for the current period (or not yet placed) decide access.
       held = held.select { |attempt| [ nil, current_term ].include?(attempt.access_period) } if current_term
       previous = purchase.stripe_payment_intent_id
+      others = purchase.related_purchases.where.not(id: purchase.id)
+      other = others.where(status: "paid").where.not("terms_snapshot ? 'fulfillment_attention'").order(id: :desc).first
+      next dispute_won!(purchase, changed, current_term) if reinstated
+
       granting = purchase.granting_attempt
       if granting&.outcome == "paid" && (!current_term || [ nil, current_term ].include?(granting.access_period))
         duplicate!(purchase, changed, previous) if changed.outcome == "paid" && granting != changed
         next
       end
+      next reversed!(purchase, changed, held, current_term, others, other, previous) if changed.reversed?
 
-      others = purchase.related_purchases.where.not(id: purchase.id)
-      other = others.where(status: "paid").where.not("terms_snapshot ? 'fulfillment_attention'").order(id: :desc).first
-      if current_term && reinstated && changed.access_period
-        # A dispute closed in the school's favor: the payment counts again for the period it paid for.
-        purchase.update!(status: "paid", checkout_url: nil) if purchase.status == "disputed" && previous == changed.stripe_payment_intent_id
-        if changed.access_period != current_term
-          CoursePaymentEvent.report!(purchase, "dispute-won-#{changed.reference}",
-            "The dispute on payment #{changed.stripe_payment_intent_id} closed in the school’s favor. A later purchase replaced its course dates, so course access did not change.",
-            resolved_at: Time.current, resolution_note: "No access change", stripe_states: { paid: changed.stripe_payment_intent_id })
-        elsif (holder = takeover_payment(purchase.related_purchases, current_term, except: changed)) && purchase.user.enrollments.with_read_access.exists?(cohort_id: purchase.cohort_id)
-          duplicate!(purchase, changed, holder.stripe_payment_intent_id)
-        else
-          transfer!(purchase, changed, previous || changed.stripe_payment_intent_id, reinstated: true)
-        end
-      elsif held.empty?
-        next unless changed.current? || previous == changed.stripe_payment_intent_id
-
-        granted = purchase.status == "paid" && !purchase.fulfillment_needs_attention?
-        purchase.update!(status: changed.outcome, checkout_url: nil)
-        next unless granted
-
-        if current_term
-          # Only the reversal of a payment for the current period changes access.
-          next unless changed.access_period == current_term
-
-          extra = takeover_payment(others, current_term, except: changed)
-        else
-          # Purchases from before access periods were recorded.
-          next if other && other.id > purchase.id
-
-          # An extra payment may have arrived on an earlier purchase after renewal.
-          extra = CoursePaymentAttempt.where(course_purchase: others.where.not(status: "paid"), outcome: "paid").order(:id).first
-        end
-        if extra
-          transfer!(extra.course_purchase, extra, previous, reinstated: true)
-        else
-          remove_access!(purchase, current_term)
-        end
-      elsif other && purchase.live_access? && !(previous && other.id < purchase.id)
+      # A new payment.
+      if other && purchase.live_access? && !(previous && other.id < purchase.id)
         duplicate!(purchase, changed, other.stripe_payment_intent_id) if changed.outcome == "paid"
       elsif (previous || (current_term && held.first.access_period == current_term)) &&
           !purchase.terms_snapshot&.key?("fulfillment_attention") && purchase.user.enrollments.exists?(cohort_id: purchase.cohort_id)
         # A payment already counted for this period keeps the period's dates; it never starts a new one.
-        # After a refund or dispute it only counts again, so a removal by staff stays.
-        transfer!(purchase, held.first, previous || held.first.stripe_payment_intent_id, reinstated: reinstated || changed.reversed?)
+        transfer!(purchase, held.first, previous || held.first.stripe_payment_intent_id)
       else
         payment = held.first
         CourseCheckout.close_other_sessions!(purchase)
@@ -156,6 +127,57 @@ class CoursePurchaseFulfillment
     end
   end
 
+  # A refund or dispute. Removes access only when the reversed payment gave it and nothing else
+  # for its period stands; otherwise another payment takes over without touching the enrollment.
+  def self.reversed!(purchase, changed, held, current_term, others, other, previous)
+    gave_access = purchase.status == "paid" && !purchase.fulfillment_needs_attention? && previous == changed.stripe_payment_intent_id
+    if held.any?
+      hand_over!(purchase, held.first, previous) if gave_access
+      return
+    end
+    return unless changed.current? || previous == changed.stripe_payment_intent_id
+
+    purchase.update!(status: changed.outcome, checkout_url: nil)
+    return unless gave_access
+
+    if current_term
+      return unless changed.access_period == current_term
+
+      extra = takeover_payment(others, current_term, except: changed)
+    else
+      # Purchases from before access periods were recorded.
+      return if other && other.id > purchase.id
+
+      # An extra payment may have arrived on an earlier purchase after renewal.
+      extra = CoursePaymentAttempt.where(course_purchase: others.where.not(status: "paid"), outcome: "paid").order(:id).first
+    end
+    if extra
+      hand_over!(extra.course_purchase, extra, previous)
+    else
+      purchase.user.enrollments.where(cohort_id: purchase.cohort_id).update_all(status: Enrollment.statuses.fetch("dropped"), updated_at: Time.current)
+    end
+  end
+
+  # A dispute closed in the school's favor: the payment counts again, and staff decide about access.
+  def self.dispute_won!(purchase, changed, current_term)
+    purchase.update!(status: "paid", checkout_url: nil) if purchase.status == "disputed" && purchase.stripe_payment_intent_id == changed.stripe_payment_intent_id
+    intent = changed.stripe_payment_intent_id
+    live = purchase.user.enrollments.with_read_access.exists?(cohort_id: purchase.cohort_id)
+    current = current_term ? changed.access_period == current_term : !purchase.term_ended?
+    holder = current_term ? takeover_payment(purchase.related_purchases, current_term, except: changed) : nil
+    if live && current && holder
+      duplicate!(purchase, changed, holder.stripe_payment_intent_id)
+    else
+      message = if live || !current
+        "The dispute on payment #{intent} closed in the school’s favor. Course access did not change."
+      else
+        "The dispute on payment #{intent} closed in the school’s favor. The learner doesn’t have access now. Restore it if they should."
+      end
+      CoursePaymentEvent.report!(purchase, "dispute-won-#{changed.reference}-#{Time.current.to_i}", message,
+        resolved_at: Time.current, resolution_note: "Staff decide about access", stripe_states: { paid: intent })
+    end
+  end
+
   # A held payment for the current period, on any of the given purchases, that can carry it.
   def self.takeover_payment(purchases, period, except: nil)
     purchases.to_a.flat_map(&:payment_attempts)
@@ -163,48 +185,31 @@ class CoursePurchaseFulfillment
       .min_by(&:id)
   end
 
-  # Drop the enrollment and remember when, so a later dispute win can undo only this removal.
-  def self.remove_access!(purchase, period)
-    live = purchase.live_access?
-    removed_at = Time.current.floor(6)
-    purchase.user.enrollments.where(cohort_id: purchase.cohort_id).update_all(status: Enrollment.statuses.fetch("dropped"), updated_at: removed_at)
-    return unless live
-
-    purchase.update!(terms_snapshot: purchase.terms_snapshot.to_h.merge(
-      CoursePurchase::ACCESS_REMOVED => { "period" => period, "at" => removed_at.utc.iso8601(6) }))
-  end
-
-  # A new payment always gives access. A payment that only counts again (a dispute win, or an
-  # existing payment taking over after a refund) turns access back on only if a refund or dispute
-  # removed it and nothing has changed the enrollment since; a removal by staff stays.
-  def self.transfer!(purchase, payment, previous, reinstated: false)
+  # Another standing payment now counts for the purchase. Only a new payment (`reactivate`) brings
+  # back access; otherwise the enrollment is left as it is and staff hear when the learner has none.
+  def self.hand_over!(purchase, payment, previous, reactivate: false)
     term = purchase.current_access_term
-    dropped = purchase.user.enrollments.where(cohort_id: purchase.cohort_id, status: :dropped).first
-    sources = term ? purchase.related_purchases.to_a : [ purchase ]
-    removal = sources.filter_map { |item| item.terms_snapshot.to_h[CoursePurchase::ACCESS_REMOVED] }
-      .select { |mark| mark.is_a?(Hash) && mark["period"] == term }.max_by { |mark| mark["at"].to_s }
-    kept_off = reinstated && dropped && !(removal && dropped.updated_at.utc.iso8601(6) == removal["at"])
     CourseCheckout.close_other_sessions!(purchase)
     payment.apply_terms!
     purchase.assign_access_period(payment, term) if term
     purchase.update!(status: "paid", stripe_payment_intent_id: payment.stripe_payment_intent_id, checkout_url: nil)
-    if dropped && !kept_off
-      dropped.update_columns(status: Enrollment.statuses.fetch("active"), updated_at: Time.current)
-      purchase.related_purchases.each do |item|
-        next unless item.terms_snapshot.to_h.key?(CoursePurchase::ACCESS_REMOVED)
-
-        item.update!(terms_snapshot: item.terms_snapshot.except(CoursePurchase::ACCESS_REMOVED))
-      end
-    end
     settle_duplicate!(purchase, payment)
-    message = if previous == payment.stripe_payment_intent_id
-      "The dispute on payment #{previous} closed in the school’s favor. The original course dates apply."
+    enrollments = purchase.user.enrollments.where(cohort_id: purchase.cohort_id)
+    enrollments.where(status: :dropped).update_all(status: Enrollment.statuses.fetch("active"), updated_at: Time.current) if reactivate
+    intent = payment.stripe_payment_intent_id
+    message = if enrollments.with_read_access.exists?
+      "Payment #{previous} was reversed. Payment #{intent} now gives access. Keep this payment."
     else
-      "Payment #{previous} was reversed. Payment #{payment.stripe_payment_intent_id} now gives access. Keep this payment."
+      "Payment #{previous} was reversed. Payment #{intent} now covers this purchase, but the learner doesn’t have access now. " \
+        "Keep this payment, and restore access if they should have it."
     end
-    message += " Course access was changed after the refund or dispute, so it stays off. Restore it if the learner should have it." if kept_off
-    CoursePaymentEvent.report!(purchase, "transfer-#{payment.reference}", message, resolved_at: Time.current,
-      resolution_note: "Access moved", stripe_states: { previous: previous, paid: payment.stripe_payment_intent_id })
+    CoursePaymentEvent.report!(purchase, "transfer-#{payment.reference}-#{previous}", message,
+      resolved_at: Time.current, resolution_note: "Access moved", stripe_states: { previous: previous, paid: intent })
+  end
+
+  # A new payment for a purchase whose enrollment exists: it gives access with the existing dates.
+  def self.transfer!(purchase, payment, previous)
+    hand_over!(purchase, payment, previous, reactivate: true)
   end
 
   def self.duplicate!(purchase, payment, granting_id)
@@ -362,7 +367,7 @@ class CoursePurchaseFulfillment
     raise CoursePaymentEvent::DeliveryFailed if notifications.blank?
     PushNotificationJob.perform_later("CoursePurchase", purchase.id, notifications.map(&:id))
   end
-  private_class_method :flag_for_attention!, :grant!, :reconcile!, :takeover_payment, :remove_access!, :transfer!, :duplicate!, :settle_duplicate!
+  private_class_method :flag_for_attention!, :grant!, :reconcile!, :reversed!, :dispute_won!, :takeover_payment, :hand_over!, :transfer!, :duplicate!, :settle_duplicate!
 
   def self.payment_failed!(session, event:)
     CoursePaymentMatch.new(session, event: event).with_attempt { |_purchase, attempt| attempt.finish!("failed") }
