@@ -55,7 +55,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
       [
         CohortEmailAttentionItem, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
         CohortEmailDispatchControl, CohortEmailConfiguration, CohortEmailRoleAssignment, CohortEmailTriggerEvent,
-        CohortEmailTemplateVersion, PendingSchoolMailAcceptance, SchoolMailDelivery, CoursePaymentAttempt, CoursePurchase,
+        CohortEmailTemplateVersion, PendingSchoolMailAcceptance, SchoolMailDelivery, CoursePaymentEvent, CoursePaymentAttempt, CoursePurchase,
         ModuleAssignment, LessonAssignment, Enrollment, SchoolMembership, SchoolAuditEvent,
         SchoolCommunityPolicy, SchoolSetting
       ].each do |model|
@@ -321,7 +321,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
     assert_includes @sent_payloads.sole.fetch("html"), "Opened on March 12, 2027"
 
     # Self-paced renewal clears enrollment.first_opened_at = nil, then learner opens a second time
-    Enrollment.find_by!(user: learner, cohort: @cohort).update!(status: :dropped)
+    Enrollment.find_by!(user: learner, cohort: @cohort).update!(status: :dropped, access_expires_at: Time.utc(2027, 4, 1))
     travel_to(Time.utc(2027, 4, 5, 18)) { fulfill_purchase(learner, session_id: "cs_open_2", intent_id: "pi_open_2") }
     enrollment = Enrollment.find_by!(user: learner, cohort: @cohort)
     assert_nil enrollment.first_opened_at
@@ -397,7 +397,7 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
       enrollment = Enrollment.find_by!(user: learner, cohort: @cohort)
       enrollment.record_first_course_open!
       # Renew/reactivate existing school-scoped enrollment while switch is off.
-      enrollment.update!(status: :dropped)
+      enrollment.update!(status: :dropped, access_expires_at: 1.day.ago)
       fulfill_purchase(learner, session_id: "cs_off_2", intent_id: "pi_off_2")
       enrollment.reload.record_first_course_open!
     end

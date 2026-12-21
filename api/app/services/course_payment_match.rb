@@ -43,7 +43,7 @@ class CoursePaymentMatch
 
       # A previous release may have settled only the purchase. Never overwrite a payment already counted.
       if attempt.current? && @purchase.status.in?(%w[paid refunded disputed]) &&
-          @purchase.stripe_payment_intent_id == @intent_id && attempt.outcome.in?(%w[pending processing expired])
+          @intent_id.present? && @purchase.stripe_payment_intent_id == @intent_id && attempt.outcome.in?(%w[pending processing expired])
         attempt.update!(outcome: @purchase.status)
       end
       bind!(attempt)
