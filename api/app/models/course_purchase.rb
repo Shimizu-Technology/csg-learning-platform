@@ -172,7 +172,8 @@ class CoursePurchase < ApplicationRecord
   def granting_attempt
     return unless stripe_payment_intent_id && status == "paid" && !fulfillment_needs_attention?
 
-    payment_attempts.detect { |attempt| attempt.stripe_payment_intent_id == stripe_payment_intent_id }
+    # Only a payment that still stands; a reversed one no longer counts for the purchase.
+    payment_attempts.detect { |attempt| attempt.stripe_payment_intent_id == stripe_payment_intent_id && attempt.outcome == "paid" }
   end
 
   def resolved_for_test_release?
