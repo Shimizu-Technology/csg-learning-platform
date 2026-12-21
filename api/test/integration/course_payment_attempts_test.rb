@@ -1343,6 +1343,49 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert_equal [ "paid", "paid" ], [ purchase.reload.status, attempt.reload.outcome ]
   end
 
+  test "a dispute win keeps a payment waiting for staff paid, so it can still give access" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    attempt = checkout("cs_paused_win")
+    @csg_buyer_membership.update_column(:state, :paused)
+    deliver(payment(attempt))
+    reverse(attempt, "disputed")
+    assert_equal "disputed", attempt.course_purchase.reload.status
+    reverse(attempt, "won")
+    purchase = attempt.course_purchase.reload
+    assert purchase.fulfillment_needs_attention?
+    assert_empty @buyer.enrollments.reload
+    @csg_buyer_membership.update_column(:state, :active)
+    deliver(payment(attempt))
+    assert @buyer.enrollments.sole.active?
+  end
+
+  test "recording earlier periods finds an open checkout a previous release settled before its payment was saved" do
+    first, second = two_attempts
+    purchase = second.course_purchase.reload
+    purchase.update_columns(status: "paid", stripe_payment_intent_id: payment(second)[:payment_intent])
+    enrollment = @course.enrollments.create!(user: @buyer, school_id: @course.school_id, curriculum_id: @course.curriculum_id, status: :active)
+    assert_nil second.reload.stripe_payment_intent_id
+    reverse(first)
+    assert_equal [ "paid", "paid" ], [ purchase.reload.status, second.reload.outcome ]
+    assert_equal payment(second)[:payment_intent], second.stripe_payment_intent_id
+    deliver(payment(second))
+    assert_equal [ "paid", "paid" ], [ purchase.reload.status, second.reload.outcome ]
+    assert enrollment.reload.active?
+  end
+
+  test "before periods were recorded, a dispute win after a takeover and refund leaves access to staff" do
+    first, second = two_attempts
+    deliver(payment(second))
+    deliver(payment(first))
+    reverse(second, "disputed")
+    reverse(first)
+    assert @buyer.enrollments.sole.reload.dropped?
+    CoursePurchase.find_each { |item| item.update_columns(terms_snapshot: item.terms_snapshot.except("access_periods")) }
+    reverse(second, "won")
+    assert @buyer.enrollments.sole.reload.dropped?
+    assert_match(/Restore it if they should/, second.course_purchase.payment_events.where("event_key LIKE 'dispute-won-%'").sole.message)
+  end
+
   test "an open refund prompt names the payment that now covers the period" do
     first, second = two_attempts
     deliver(payment(second).merge(payment_intent: nil, payment_status: "unpaid"), "checkout.session.expired")

@@ -163,6 +163,10 @@ class CoursePurchaseFulfillment
   # stays as it is; a second payment for the same period gets a refund prompt from the sync.
   def self.dispute_won!(purchase, changed, current_term)
     intent = changed.stripe_payment_intent_id
+    # A purchase waiting for staff stays waiting, paid again, so it can still be fulfilled.
+    if flagged?(purchase) && changed.outcome == "paid" && purchase.stripe_payment_intent_id == intent && purchase.status == "disputed"
+      purchase.update!(status: "paid", checkout_url: nil)
+    end
     access = if changed.access_period != current_term || purchase.live_access?
       "Course access did not change."
     else
@@ -175,8 +179,15 @@ class CoursePurchaseFulfillment
 
   # Whether a payment already counted for this purchase: it gave access, carried it or was flagged as extra.
   def self.counted?(purchase, attempt)
-    purchase.stripe_payment_intent_id == attempt.stripe_payment_intent_id || purchase.access_periods.key?(attempt.reference) ||
+    intent = attempt.stripe_payment_intent_id
+    return true if purchase.stripe_payment_intent_id == intent || purchase.access_periods.key?(attempt.reference) ||
       purchase.payment_events.exists?(event_key: "duplicate-#{attempt.reference}")
+
+    # A payment that handed access to another one, or took it over, counted too.
+    like = ActiveRecord::Base.method(:sanitize_sql_like)
+    handovers = CoursePaymentEvent.where(course_purchase_id: purchase.related_purchases.select(:id))
+    handovers.where("event_key LIKE ?", "transfer-#{like.call(attempt.reference)}-%").exists? ||
+      (intent.present? && handovers.where("event_key LIKE ?", "transfer-%-#{like.call(intent)}").exists?)
   end
 
   # Purchases from before access periods were recorded: each purchase's own payment counts for a
@@ -192,9 +203,18 @@ class CoursePurchaseFulfillment
       # never settled.
       payment = item.payment_attempts.detect { |attempt| attempt.stripe_payment_intent_id == item.stripe_payment_intent_id }
       payment ||= CoursePaymentAttempt.capture!(item) if item.payment_attempts.empty?
+      # A previous release may have settled the open checkout before its payment was saved on it.
+      if payment.nil? && !CoursePaymentAttempt.exists?(stripe_payment_intent_id: item.stripe_payment_intent_id)
+        payment = item.payment_attempts.detect do |attempt|
+          attempt.current? && attempt.stripe_payment_intent_id.blank? &&
+            (attempt.stripe_session_id.blank? || item.stripe_session_id.blank? || attempt.stripe_session_id == item.stripe_session_id)
+        end
+        payment&.stripe_payment_intent_id = item.stripe_payment_intent_id
+      end
       next unless payment
 
-      payment.update!(outcome: item.status, expire_required: false) if payment.outcome.in?(%w[pending processing expired])
+      payment.assign_attributes(outcome: item.status, expire_required: false) if payment.outcome.in?(%w[pending processing expired])
+      payment.save! if payment.changed?
       item.assign_access_period(payment, item.created_at.utc.iso8601(6))
       item.save!
     end
