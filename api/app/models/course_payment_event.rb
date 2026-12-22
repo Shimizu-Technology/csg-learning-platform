@@ -30,7 +30,23 @@ class CoursePaymentEvent < ApplicationRecord
       stripe_session_id: session_id, stripe_payment_intent_id: intent_id)
   end
 
-  def self.report!(purchase, key, message, **attributes)
+  OPTIONAL_DELIVERY_KEY = :course_payment_event_optional_delivery
+
+  # Notices reported inside the block are kept in Purchases even when no admin can receive
+  # them, so a dispute and what follows from it are never held up waiting for staff.
+  def self.optional_delivery
+    previous = ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY]
+    ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY] = true
+    yield
+  ensure
+    ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY] = previous
+  end
+
+  def self.optional_delivery?
+    ActiveSupport::IsolatedExecutionState[OPTIONAL_DELIVERY_KEY] == true
+  end
+
+  def self.report!(purchase, key, message, required: !optional_delivery?, **attributes)
     transaction do
       event = create_or_find_by!(event_key: key) do |record|
         record.assign_attributes(attributes)
@@ -38,8 +54,10 @@ class CoursePaymentEvent < ApplicationRecord
         record.school_id = purchase ? purchase.school_id : (School.csg&.id unless SchoolContext.enabled?)
         record.message = message
       end
-      if event.previously_new_record?
-        raise DeliveryFailed if NotificationDeliveryService.admin_alert(event).blank?
+      if event.previously_new_record? && NotificationDeliveryService.admin_alert(event).blank?
+        raise DeliveryFailed if required
+
+        Rails.logger.error("[CoursePaymentEvent] undelivered event_id=#{event.id} event_key=#{key}")
       end
       event
     end

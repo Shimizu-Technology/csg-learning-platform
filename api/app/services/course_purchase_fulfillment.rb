@@ -9,9 +9,10 @@ class CoursePurchaseFulfillment
     CoursePaymentMatch.new(intent, intent_id: payment_intent_id, session_id: session_id, event: event).with_attempt do |purchase, attempt|
       next if attempt.outcome == "refunded"
       # A checkout lookup may have read the dispute before its closing event finished, so ask again here.
-      if status == "disputed" || event[:type].in?(%w[charge.dispute.created charge.dispute.closed])
+      dispute = status == "disputed" || event[:type].in?(%w[charge.dispute.created charge.dispute.closed])
+      if dispute
         # One payment can have more than one dispute. Access returns when all are cleared.
-        if disputes_cleared?(payment_intent_id) { |dispute| report_dispute!(purchase, payment_intent_id, dispute) }
+        if disputes_cleared?(payment_intent_id) { |found| report_dispute!(purchase, payment_intent_id, found) }
           next unless attempt.outcome == "disputed"
           unless intent.amount == attempt.price_cents && intent.currency == "usd"
             raise ActiveRecord::RecordNotSaved, "Payment total does not match"
@@ -26,7 +27,11 @@ class CoursePurchaseFulfillment
       next if attempt.outcome == status
 
       attempt.update!(outcome: status)
-      reconcile!(purchase, attempt, reinstated: status == "paid")
+      if dispute
+        CoursePaymentEvent.optional_delivery { reconcile!(purchase, attempt, reinstated: status == "paid") }
+      else
+        reconcile!(purchase, attempt, reinstated: status == "paid")
+      end
     end
   end
 
@@ -44,7 +49,7 @@ class CoursePurchaseFulfillment
     message = lost ? "The school lost the dispute on payment #{intent}." : "A dispute opened on payment #{intent}. Check Stripe for the response deadline."
     CoursePaymentEvent.report!(purchase, "dispute-#{state}-#{intent}-#{dispute.id}", message,
       stripe_payment_intent_id: intent, resolved_at: Time.current, resolution_note: "Dispute #{state}",
-      stripe_states: { dispute: dispute.id, status: dispute.status })
+      stripe_states: { dispute: dispute.id, status: dispute.status }, required: false)
   end
   private_class_method :report_dispute!
 
@@ -469,22 +474,32 @@ class CoursePurchaseFulfillment
     if (over_capacity || fixed_window_elapsed) && purchase.notifications.exists?
       # Staff already hold this purchase's one notification (an earlier alert), so a
       # second one can't be created. Put the review in the payment inbox instead.
-      notes = [ ("Over capacity: review enrollment." if over_capacity),
-        ("The fixed access window ended before payment settled: review or extend enrollment." if fixed_window_elapsed) ].compact
-      # Informational: it never holds up a later checkout.
-      CoursePaymentEvent.report!(purchase, "granted-#{intent_id}", "Payment #{intent_id} now gives access. #{notes.join(' ')}",
-        stripe_payment_intent_id: intent_id, resolved_at: Time.current, resolution_note: "Access granted; review enrollment",
-        stripe_states: { paid: intent_id })
+      report_granted!(purchase, intent_id, over_capacity, fixed_window_elapsed)
     elsif over_capacity || fixed_window_elapsed
       # Persist durable in-app admin notifications inside the fulfillment
       # transaction so a post-commit crash or delivery error cannot lose them.
       durable_notifications = NotificationDeliveryService.admin_alert(purchase, push: false)
-      raise CoursePaymentEvent::DeliveryFailed if durable_notifications.blank?
-      PushNotificationJob.perform_later("CoursePurchase", purchase.id, durable_notifications.map(&:id))
+      if durable_notifications.present?
+        PushNotificationJob.perform_later("CoursePurchase", purchase.id, durable_notifications.map(&:id))
+      elsif CoursePaymentEvent.optional_delivery?
+        # During a dispute with no admin to tell, keep the review in the payment inbox.
+        report_granted!(purchase, intent_id, over_capacity, fixed_window_elapsed)
+      else
+        raise CoursePaymentEvent::DeliveryFailed
+      end
     else
       # Deferred until this lock's transaction commits; a webhook replay returns above.
       AdminAlertJob.perform_later("CoursePurchase", purchase.id)
     end
+  end
+
+  # Informational: it never holds up a later checkout.
+  def self.report_granted!(purchase, intent_id, over_capacity, fixed_window_elapsed)
+    notes = [ ("Over capacity: review enrollment." if over_capacity),
+      ("The fixed access window ended before payment settled: review or extend enrollment." if fixed_window_elapsed) ].compact
+    CoursePaymentEvent.report!(purchase, "granted-#{intent_id}", "Payment #{intent_id} now gives access. #{notes.join(' ')}",
+      stripe_payment_intent_id: intent_id, resolved_at: Time.current, resolution_note: "Access granted; review enrollment",
+      stripe_states: { paid: intent_id })
   end
 
   def self.flag_for_attention!(purchase, intent_id, reason)
@@ -494,7 +509,8 @@ class CoursePurchaseFulfillment
     )
     Rails.logger.warn("[CoursePurchaseFulfillment] needs_attention purchase_id=#{purchase.id} reason=#{reason}")
     ids = purchase.payment_attempts.where(outcome: "paid").order(:id).pluck(:stripe_payment_intent_id)
-    if purchase.notifications.exists?
+    # A hold saved during a dispute with no admin to tell has its review but no notification.
+    if purchase.notifications.exists? || purchase.payment_events.exists?([ "event_key LIKE ?", "unmatched-held-%" ])
       return if ids.one? && purchase.payment_events.unmatched.exists?(stripe_payment_intent_id: intent_id)
 
       summary = ids.many? ? "Neither payment gives access (#{ids.join(', ')})." : "Payment #{intent_id} succeeded."
@@ -507,10 +523,16 @@ class CoursePurchaseFulfillment
     purchase.payment_events.create!(event_key: "unmatched-held-#{intent_id}", school_id: purchase.school_id,
       stripe_payment_intent_id: intent_id, message: "Payment #{intent_id} did not grant access. #{purchase.fulfillment_instruction}")
     notifications = NotificationDeliveryService.admin_alert(purchase, push: false)
-    raise CoursePaymentEvent::DeliveryFailed if notifications.blank?
-    PushNotificationJob.perform_later("CoursePurchase", purchase.id, notifications.map(&:id))
+    if notifications.present?
+      PushNotificationJob.perform_later("CoursePurchase", purchase.id, notifications.map(&:id))
+    elsif CoursePaymentEvent.optional_delivery?
+      # During a dispute with no admin to tell, the review above stays in the payment inbox.
+      Rails.logger.error("[CoursePurchaseFulfillment] undelivered needs_attention purchase_id=#{purchase.id}")
+    else
+      raise CoursePaymentEvent::DeliveryFailed
+    end
   end
-  private_class_method :flag_for_attention!, :grant!, :reconcile!, :decide!, :reversed!, :dispute_won!, :counted?, :record_earlier_periods!, :sync_family!, :flagged?, :takeover_payment, :hand_over!, :duplicate!, :settle_duplicate!
+  private_class_method :flag_for_attention!, :report_granted!, :grant!, :reconcile!, :decide!, :reversed!, :dispute_won!, :counted?, :record_earlier_periods!, :sync_family!, :flagged?, :takeover_payment, :hand_over!, :duplicate!, :settle_duplicate!
 
   def self.payment_failed!(session, event:)
     CoursePaymentMatch.new(session, event: event).with_attempt { |_purchase, attempt| attempt.finish!("failed") }

@@ -51,6 +51,97 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     refute CoursePaymentEvent.where("event_key LIKE 'duplicate-%'").exists?
   end
 
+  test "a dispute still ends access and blocks a new checkout when no admin can be told" do
+    attempt = checkout("cs_dispute_unheard")
+    deliver(payment(attempt))
+    NotificationDeliveryService.stub(:admin_alert, []) { reverse(attempt, "disputed") }
+    assert_equal "disputed", attempt.reload.outcome
+    assert_equal "disputed", attempt.course_purchase.reload.status
+    refute @buyer.enrollments.with_read_access.exists?
+    assert attempt.course_purchase.payment_events.where("event_key LIKE 'dispute-opened-%'").exists?
+    @buyer.enrollments.sole.update!(access_expires_at: 1.minute.ago)
+    assert_raises(CourseCheckout::Unavailable) { start_again }
+  end
+
+  test "a dispute hands access to another payment for the period when no admin can be told" do
+    first, second = two_attempts
+    deliver(payment(second))
+    deliver(payment(first))
+    NotificationDeliveryService.stub(:admin_alert, []) { reverse(second, "disputed") }
+    assert_equal "disputed", second.reload.outcome
+    assert_equal first.reload.stripe_payment_intent_id, first.course_purchase.reload.stripe_payment_intent_id
+    assert @buyer.enrollments.with_read_access.exists?
+    assert CoursePaymentEvent.where("event_key LIKE 'transfer-%'").exists?
+  end
+
+  test "a dispute win counts the payment again when no admin can be told" do
+    attempt = checkout("cs_dispute_won_unheard")
+    deliver(payment(attempt))
+    NotificationDeliveryService.stub(:admin_alert, []) do
+      reverse(attempt, "disputed")
+      reverse(attempt, "won")
+    end
+    assert_equal "paid", attempt.reload.outcome
+    assert CoursePaymentEvent.where("event_key LIKE 'dispute-won-%'").exists?
+  end
+
+  test "a win on a payment disputed before it counted grants past the seat limit when no admin can be told" do
+    attempt = checkout("cs_dispute_first_full")
+    @course.update!(seat_limit: 1)
+    other = create_user("full_seat", :student)
+    @csg.school_memberships.find_or_create_by!(user: other, role: :student, state: :active)
+    @course.enrollments.create!(user: other, school_id: @csg.id, curriculum_id: @course.curriculum_id, status: :active)
+    NotificationDeliveryService.stub(:admin_alert, []) do
+      reverse(attempt, "disputed")
+      reverse(attempt, "won")
+    end
+    purchase = attempt.course_purchase.reload
+    assert_equal [ "paid", "paid" ], [ attempt.reload.outcome, purchase.status ]
+    assert purchase.over_capacity?
+    assert @buyer.enrollments.with_read_access.exists?
+    granted = CoursePaymentEvent.where("event_key LIKE 'granted-%'").sole
+    assert_includes granted.message, "Over capacity"
+    assert granted.resolved_at
+  end
+
+  test "a win on a payment disputed before it counted waits for staff when no admin can be told" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    attempt = checkout("cs_dispute_first_paused")
+    NotificationDeliveryService.stub(:admin_alert, []) do
+      reverse(attempt, "disputed")
+      @csg_buyer_membership.update_column(:state, :paused)
+      reverse(attempt, "won")
+    end
+    purchase = attempt.course_purchase.reload
+    assert_equal "paid", attempt.reload.outcome
+    assert purchase.fulfillment_needs_attention?
+    assert_empty @buyer.enrollments
+    assert purchase.payment_events.unresolved.where("event_key LIKE 'unmatched-held-%'").exists?
+    # The checkout's own paid event arrives later, still held for staff and still with no admin to tell.
+    NotificationDeliveryService.stub(:admin_alert, []) { deliver(payment(attempt)) }
+    assert purchase.reload.fulfillment_needs_attention?
+    assert_equal 1, purchase.payment_events.where("event_key LIKE 'unmatched-held-%'").count
+    assert_equal 1, purchase.payment_events.unmatched.count
+    assert_empty purchase.notifications
+  end
+
+  test "a second payment on a purchase held after an unheard dispute win asks staff about both" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    late, original = two_attempts
+    NotificationDeliveryService.stub(:admin_alert, []) do
+      reverse(original, "disputed")
+      @csg_buyer_membership.update_column(:state, :paused)
+      reverse(original, "won")
+    end
+    deliver(payment(late))
+    purchase = original.course_purchase.reload
+    assert_equal [ "paid", "paid" ], [ original.reload.outcome, late.reload.outcome ]
+    assert purchase.fulfillment_needs_attention?
+    assert_empty @buyer.enrollments
+    ids = [ original, late ].sort_by(&:id).map(&:stripe_payment_intent_id)
+    assert purchase.payment_events.unresolved.exists?(event_key: "unmatched-#{ids.join('-')}")
+  end
+
   test "a replacement payment that restores access past the seat limit alerts staff" do
     @course.update!(seat_limit: 1)
     late, original = two_attempts
