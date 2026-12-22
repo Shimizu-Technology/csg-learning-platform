@@ -117,10 +117,12 @@ class CoursePaymentAttemptsTest < ActionDispatch::IntegrationTest
     assert purchase.fulfillment_needs_attention?
     assert_empty @buyer.enrollments
     assert purchase.payment_events.unresolved.where("event_key LIKE 'unmatched-held-%'").exists?
-    # The checkout's own paid event arrives later, still held for staff.
-    deliver(payment(attempt))
+    # The checkout's own paid event arrives later, still held for staff and still with no admin to tell.
+    NotificationDeliveryService.stub(:admin_alert, []) { deliver(payment(attempt)) }
     assert purchase.reload.fulfillment_needs_attention?
     assert_equal 1, purchase.payment_events.where("event_key LIKE 'unmatched-held-%'").count
+    assert_equal 1, purchase.payment_events.unmatched.count
+    assert_empty purchase.notifications
   end
 
   test "a second payment on a purchase held after an unheard dispute win asks staff about both" do
