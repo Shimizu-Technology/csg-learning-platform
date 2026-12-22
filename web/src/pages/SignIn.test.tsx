@@ -13,9 +13,8 @@ vi.mock('@clerk/clerk-react', () => ({
   ClerkLoading: () => null,
   ClerkFailed: () => null,
 }))
-vi.mock('../contexts/AuthContext', () => ({
-  useAuthContext: () => ({ isSignedIn: false, accessDenied: false, sessionError: null, syncSession: vi.fn() }),
-}))
+const auth = vi.hoisted(() => ({ isSignedIn: false, accessDenied: false, sessionError: null as string | null, sessionErrorCode: null as string | null, syncSession: () => Promise.resolve(false) }))
+vi.mock('../contexts/AuthContext', () => ({ useAuthContext: () => auth }))
 
 import { SignInPage, SignUpPage } from './SignIn'
 
@@ -118,4 +117,38 @@ it('says "Welcome back" once: on the page, not again in the Clerk card (S-19)', 
   expect(clerkLocalization.signIn.start.title).toBe('Sign in to Hafa Class')
   expect(count(page)).toBe(1)
   expect(count(clerkCard)).toBe(0)
+})
+
+it.each(['', '#/verify-email-address'])('keeps the same course through account creation and email confirmation %s', step => {
+  withMode('public')
+  const markup = render('/sign-up?offering_slug=course-python&offering_id=13&checkout=terms&redirect_url=https%3A%2F%2Foutside.test' + step)
+  expect(markup).toContain('data-return="/courses/course-python?offering_id=13&amp;checkout=terms"')
+  expect(markup).not.toContain('outside.test')
+})
+
+it('drops an external course destination on email confirmation', () => {
+  withMode('public')
+  const markup = render('/sign-up?offering_slug=%2F%2Foutside.test&redirect_url=%2F%2Foutside.test#/verify-email-address')
+  expect(markup).not.toContain('outside.test')
+  expect(markup).not.toContain('data-return=')
+})
+
+it.each([['?offering_id=13', true], ['', false]])('explains a refused account by where the person came from %s', (search, fromCourse) => {
+  Object.assign(auth, { isSignedIn: true, accessDenied: true, sessionErrorCode: 'account_not_authorized', sessionSignupClosed: true, sessionError: 'Ask an administrator to invite this email address.' })
+  try {
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`/sign-in${search}`]}><SignInPage /></MemoryRouter>)
+    expect(html.includes('Course sign-up is closed')).toBe(fromCourse)
+    expect(html.includes('administrator')).toBe(!fromCourse)
+    expect(html.includes('I’ve been invited')).toBe(!fromCourse)
+    expect(html).toContain('Contact support')
+  } finally { Object.assign(auth, { isSignedIn: false, accessDenied: false, sessionErrorCode: null, sessionSignupClosed: false, sessionError: null }) }
+})
+
+it('never says sign-up is closed to an account refused for another reason', () => {
+  Object.assign(auth, { isSignedIn: true, accessDenied: true, sessionErrorCode: 'account_not_authorized', sessionSignupClosed: false, sessionError: 'Ask an administrator to invite this email address.' })
+  try {
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/sign-in?offering_id=13']}><SignInPage /></MemoryRouter>)
+    expect(html).not.toContain('Course sign-up is closed')
+    expect(html).toContain('administrator')
+  } finally { Object.assign(auth, { isSignedIn: false, accessDenied: false, sessionErrorCode: null, sessionSignupClosed: false, sessionError: null }) }
 })

@@ -284,6 +284,8 @@ export interface ApiResponse<T> {
   status?: number;
   errorKind?: ApiErrorKind;
   errorCode?: string;
+  /** The account was refused only because its email isn't on file while sign-up is closed. */
+  signupClosed?: boolean;
   retryAfter?: number;
   resetsAt?: string;
   throttleScope?: string;
@@ -307,6 +309,7 @@ export interface ApiResponse<T> {
   /** Per-turn refusals when building a candidate evaluation case (POST /study_helper/review/marks/:id/eval_case, 422). */
   errorRefusals?: components['schemas']['StudyHelperEvalCaseRefusal'][];
   /** Current purchase terms returned when POST /api/v1/course_checkouts refuses with purchase_terms_required. */
+  errorGuidelinesVersion?: string;
   errorPurchaseTerms?: { version: string; text: string };
   /** The course's current review, sent with those terms. */
   errorCourseReview?: components['schemas']['CourseReview'];
@@ -479,6 +482,7 @@ async function fetchApi<T>(
           ...(errorReasons && errorReasons.length > 0 ? { errorReasons } : {}),
           ...(maintenance ? { endsAt } : {}),
           ...(errorCode === 'school_selection_required' && Array.isArray(errorBody.schools) ? { schools: errorBody.schools } : {}),
+          ...(errorBody.signup_closed === true ? { signupClosed: true } : {}),
           latestSubmissionId: typeof errorBody.latest_submission_id === 'number' ? errorBody.latest_submission_id : undefined,
           errorSkipped: Array.isArray(errorBody.skipped) ? errorBody.skipped : undefined,
           errorRefusals: Array.isArray(errorBody.refusals)
@@ -493,6 +497,7 @@ async function fetchApi<T>(
                   ),
               )
             : undefined,
+          errorGuidelinesVersion: typeof errorBody.community_policy?.version === 'string' ? errorBody.community_policy.version : undefined,
           errorBlockIds: Array.isArray(errorBody.block_ids) ? errorBody.block_ids.filter((id: unknown): id is number => typeof id === 'number') : undefined,
           errorCompletionImpact: errorBody.completion_impact,
           errorCurrentBlock: errorBody.current_block && typeof errorBody.current_block === 'object' && typeof errorBody.current_block.id === 'number'
@@ -1022,8 +1027,16 @@ export const api = {
   getCourseOffering: (slug: string) => fetchApi<{ offering: PublicCourse }>(`/api/v1/course_offerings/${encodeURIComponent(slug)}`, {}, false),
   dismissStartHere: (cohortId: number) => fetchApi<{ dismissed: boolean }>('/api/v1/dashboard/start_here', { method: 'PATCH', body: JSON.stringify({ cohort_id: cohortId }) }),
   getCourseReceipt: (id: number) => fetchApi<{ url: string }>(`/api/v1/course_checkouts/${id}/receipt`, { cache: 'no-store' }),
+  checkPayment: (id: number) =>
+    fetchApi<components['schemas']['CoursePaymentCheck']>(`/api/v1/course_payment_events/${id}/check`, { method: 'POST' }),
+  resolvePayment: (id: number, revision: number, note: string) =>
+    fetchApi<components['schemas']['CoursePaymentResolution']>(`/api/v1/course_payment_events/${id}/resolve`, { method: 'POST', body: JSON.stringify({ revision, note }) }),
   getCourseCheckoutStatus: (id: string | number) =>
-    fetchApi<{ status: 'pending' | 'starting' | 'setup_failed' | 'fulfilled' | 'failed' | 'refunded'; checkout_closed?: boolean; can_resume?: boolean; can_continue?: boolean; purchase_id: number; cohort: { id: number; name: string; slug?: string | null; unlisted?: boolean } & Pick<components['schemas']['CourseCheckoutStatusCohort'], 'review_offer' | 'instructor_response_target'>; enrollment_id: number | null; purchase_terms?: { version: string; text: string } }>(`/api/v1/course_checkouts/${encodeURIComponent(id)}/status`, { cache: 'no-store' }, true, 10_000),
+    fetchApi<components['schemas']['CourseCheckoutStatusResponse']>(`/api/v1/course_checkouts/${encodeURIComponent(id)}/status`, { cache: 'no-store' }, true, 10_000),
+  acceptCheckoutGuidelines: (version: string) =>
+    fetchApi<components['schemas']['CommunityPolicyResponse']>('/api/v1/course_checkouts/accept_guidelines', {
+      method: 'POST', body: JSON.stringify({ version, accepted: true }),
+    }),
   getPendingCoursePurchases: () =>
     fetchApi<components['schemas']['CourseCheckoutList']>('/api/v1/course_checkouts', { cache: 'no-store' }),
   startCourseCheckout: (cohortId: number, acceptance?: { purchaseTermsVersion: string; confirmedAdult: boolean }) =>

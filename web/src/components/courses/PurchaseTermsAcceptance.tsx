@@ -36,7 +36,7 @@ export function classifyCourseCheckoutResponse(
 ): CourseCheckoutOutcome {
   if (result.data?.url) return { kind: 'redirect', url: result.data.url }
   if (result.errorCode === 'community_terms_required') {
-    return { kind: 'community_terms', version: options.communityPolicyVersion || '2026-08-17' }
+    return { kind: 'community_terms', version: result.errorGuidelinesVersion || options.communityPolicyVersion || '2026-08-17' }
   }
   if (result.errorCode === 'purchase_terms_required') {
     return {

@@ -15,6 +15,7 @@ import { formatCourseDateTime } from '@/lib/course-time';
 import { humanize, gradeLabel } from '@/lib/display-labels';
 import { openAuthenticatedWebLesson } from '@/lib/external-links';
 import { webLessonUrl } from '@/lib/hafa-starter-links';
+import { blockReviewMode, lessonReviewPromise } from '@/lib/review-copy';
 import { isEmptyVideoStep, isExerciseBlock, isSubmissionCheckpoint, submissionStatus } from '@/lib/learning-status';
 import { buildSubmissionInput, canSubmitWork, isNewSubmissionAttempt, isLearnerOverviewQuery, learningKeys, submissionState, submissionTypeFor } from '@/lib/learning';
 import { ApiError } from '@/lib/api';
@@ -82,11 +83,17 @@ export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = fal
   const isWorkBlock = isExercise || isCheckpointWork;
   const usesTextSubmission = isWorkBlock && submissionType === 'text_submission';
   const usesRepoSubmission = isWorkBlock && submissionType.includes('repo_');
+  const reviewMode = blockReviewMode(lesson, block.course_review_included);
+  const unreviewed = reviewMode === 'unreviewed';
+  const promise = lessonReviewPromise(lesson, block.course_review_included);
+  const submittedPromise = lessonReviewPromise(lesson, block.course_review_included, true);
   const reviewedWork = isWorkBlock && submissionType !== 'manual_complete';
   const [selectedCheckOption, setSelectedCheckOption] = useState<number | null>(null);
+  const pastCourse = reviewMode === 'legacy' ? 'Past course · review only' : 'Past course · read only';
   const refreshingCapabilities = studentMode && !lesson.capabilities;
   const readOnly = studentMode && (lesson.capabilities?.can_submit !== true || lesson.capabilities.read_only === true);
   const locked = readOnly || writesPaused || Boolean(lesson.submission_window?.submissions_closed && (isWorkBlock || (block.block_type === 'checkpoint' && !knowledgeCheck)));
+  const showPromise = studentMode && reviewedWork && !locked && !editable && !passed && !!promise;
   const runner = block.submission_config?.runner as { enabled?: boolean; language?: string } | undefined;
   const [text, setText] = useState(latest?.text || '');
   const [repoUrl, setRepoUrl] = useState(latest?.repo_url || '');
@@ -192,7 +199,7 @@ export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = fal
   const progressMutation = useMutation({
     mutationFn: (status: string) => {
       if (writesPaused) return Promise.reject(new Error(pauseMessage));
-      if (readOnly) return Promise.reject(new Error('Past course · review only'));
+      if (readOnly) return Promise.reject(new Error(pastCourse));
       return auth.demo ? Promise.resolve({ progress: { id: block.id, content_block_id: block.id, status, completed_at: status === 'completed' ? new Date().toISOString() : null } }) : (videoSource ? api.updateProgress(block.id, status, cohortId, videoSource) : api.updateProgress(block.id, status, cohortId));
     },
     onSuccess: (_result, status) => {
@@ -207,7 +214,7 @@ export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = fal
   const knowledgeCheckMutation = useMutation({
     mutationFn: () => {
       if (writesPaused) throw new Error(pauseMessage);
-      if (readOnly) throw new Error('Past course · review only');
+      if (readOnly) throw new Error(pastCourse);
       if (!knowledgeCheck || selectedCheckOption === null) throw new Error('Choose an answer first.');
       return api.attemptKnowledgeCheck(knowledgeCheck.id, selectedCheckOption, cohortId);
     },
@@ -226,7 +233,7 @@ export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = fal
   const submissionMutation = useMutation({
     mutationFn: async () => {
       if (writesPaused) throw new Error(pauseMessage);
-      if (readOnly) throw new Error('Past course · review only');
+      if (readOnly) throw new Error(pastCourse);
       const input = buildSubmissionInput(block.id, submissionType, { text, repoUrl, liveUrl, prUrl, branch, commitSha, notes });
       if (auth.demo) return { submission: demoSubmission(block, lesson, user, input, latest) };
       if (editable && latest) return api.updateSubmission(latest.id, withoutContentBlock(input), cohortId);
@@ -248,7 +255,11 @@ export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = fal
         module_id: lesson.module_id, lesson_id: lesson.id, content_block_id: block.id, block_type: block.block_type, source: 'submission',
       });
       haptic('success');
-      setMessage({ body: editable ? 'Submission updated · waiting for review.' : redo ? 'Redo submitted · waiting for review.' : 'Submitted · your instructor will review it.', success: true });
+      const confirmation = editable ? 'Updated.' : redo ? 'Resubmitted.' : 'Submitted.';
+      const body = reviewMode === 'legacy'
+        ? editable ? 'Submission updated · waiting for review.' : redo ? 'Redo submitted · waiting for review.' : 'Submitted · your instructor will review it.'
+        : [confirmation, submittedPromise].filter(Boolean).join(' ');
+      setMessage({ body, success: true });
       if (auth.demo) updateDemoBlock((current) => ({ ...current, progress: { video_last_position: null, video_total_watched: null, status: 'completed', completed_at: result.submission.created_at }, submissions: [result.submission] }));
       await refresh();
     },
@@ -297,8 +308,8 @@ export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = fal
   if (studentMode && isEmptyVideoStep(block)) return null;
 
   return <View style={styles.card} testID={`lesson-block-${block.id}`}>
-    <View style={styles.header}><View style={styles.icon}><Icon color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.kicker}>{blockKicker(block.block_type, isCheckpointWork)}</Text>{(showBlockTitle || !blockTitle) && <Text style={styles.title}>{blockTitle || blockLabel(block.block_type)}</Text>}</View>{!hideProgress && studentMode && completed && (!reviewedWork || (submissionType === 'prework_github_sync' && !latest)) && <StatusBadge status="done" short />}</View>
-    {!hideProgress && latest && <SubmissionStatus submission={latest} readOnly={readOnly} canResubmit={reviewedWork && submissionType !== 'prework_github_sync'} submissionType={submissionType} filename={block.filename} />}
+    <View style={styles.header}><View style={styles.icon}><Icon color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.kicker}>{blockKicker(block.block_type, isCheckpointWork && (reviewMode === 'legacy' || showPromise))}</Text>{(showBlockTitle || !blockTitle) && <Text style={styles.title}>{blockTitle || blockLabel(block.block_type)}</Text>}</View>{!hideProgress && studentMode && completed && (!reviewedWork || (submissionType === 'prework_github_sync' && !latest)) && <StatusBadge status="done" short />}</View>
+    {!hideProgress && latest && <SubmissionStatus submission={latest} unreviewed={unreviewed} promise={submittedPromise} readOnly={reviewMode === 'legacy' ? readOnly : locked} canResubmit={reviewedWork && submissionType !== 'prework_github_sync'} submissionType={submissionType} filename={block.filename} />}
     {block.body && <View style={styles.body}><AuthoredContent body={block.body} starterLinks={starterLinks} /></View>}
     {!studentMode && block.solution && <View style={styles.solution}><Pressable accessibilityRole="button" accessibilityState={{ expanded: showSolution }} onPress={() => setShowSolution((value) => !value)} style={styles.solutionButton}><Text style={styles.solutionButtonText}>Instructor solution</Text>{showSolution ? <ChevronUp color={c.text.body} size={18} /> : <ChevronDown color={c.text.body} size={18} />}</Pressable>{showSolution && <View style={styles.solutionBody}><LessonMarkdown body={block.solution} /></View>}</View>}
     {knowledgeCheck && <View accessibilityLabel="Quick retrieval check" style={styles.checkCard}>
@@ -324,14 +335,15 @@ export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = fal
 
     {writesPaused && <Text accessibilityRole="alert" style={styles.lockedCopy}>{pauseMessage}</Text>}
     {refreshingCapabilities && <Text accessibilityLiveRegion="polite" style={styles.lockedCopy}>Refreshing…</Text>}
-    {locked && !writesPaused && !refreshingCapabilities && <View style={styles.locked}><Lock color={c.status.warning.fg} size={17} /><View style={styles.flex}><Text style={styles.lockedTitle}>{readOnly ? 'Past course · review only' : 'Submissions are closed'}</Text><Text style={styles.lockedCopy}>You can review this lesson and existing feedback.</Text></View></View>}
-    {studentMode && isExercise && submissionType === 'prework_github_sync' && <View style={styles.sync}><GitBranch color={c.text.body} size={18} /><View style={styles.flex}><Text style={styles.syncTitle}>Reviewed through GitHub</Text><Text style={styles.syncCopy}>{lesson.repository_name ? `Your work syncs from ${lesson.repository_name}.` : 'Your linked class repository is the source of truth.'}</Text></View></View>}
+    {locked && !writesPaused && !refreshingCapabilities && <View style={styles.locked}><Lock color={c.status.warning.fg} size={17} /><View style={styles.flex}><Text style={styles.lockedTitle}>{readOnly ? pastCourse : 'Submissions are closed'}</Text><Text style={styles.lockedCopy}>You can review this lesson and existing feedback.</Text></View></View>}
+    {showPromise && <Text style={styles.statusCopy}>{promise}</Text>}
+    {studentMode && isExercise && submissionType === 'prework_github_sync' && <View style={styles.sync}><GitBranch color={c.text.body} size={18} /><View style={styles.flex}><Text style={styles.syncTitle}>{reviewMode === 'legacy' ? 'Reviewed through GitHub' : 'Submit via GitHub'}</Text><Text style={styles.syncCopy}>{lesson.repository_name ? `Your work syncs from ${lesson.repository_name}.` : 'Your linked class repository is the source of truth.'}</Text></View></View>}
     {studentMode && !readOnly && (usesTextSubmission || usesRepoSubmission) && !passed && <View style={styles.form}>
       {usesTextSubmission ? <CodeField inputAccessoryViewID={keyboardBarFor('text')} editable={!locked && !submissionMutation.isPending} label={editable ? 'Update your response' : redo ? 'Submit your redo' : 'Your response'} hint="Paste your code and your answers. Line breaks and spaces are kept exactly." value={text} onChangeText={(value) => { studentEditedRef.current = true; setText(value); setDraftNotice('Saving draft on this device…'); setMessage(null); }} placeholder="Paste your code here…" /> : <>
         <Field inputAccessoryViewID={keyboardBarFor('repo_url')} editable={!locked && !submissionMutation.isPending} label="Repository URL" value={repoUrl} onChangeText={(value) => { studentEditedRef.current = true; setRepoUrl(value); setMessage(null); }} placeholder="https://github.com/…" keyboardType="url" />
         {submissionType === 'repo_and_live_url_submission' && <Field inputAccessoryViewID={keyboardBarFor('live_url')} editable={!locked && !submissionMutation.isPending} label="Live site URL" value={liveUrl} onChangeText={(value) => { studentEditedRef.current = true; setLiveUrl(value); setMessage(null); }} placeholder="https://…" keyboardType="url" />}
         <Button accessibilityRole="button" onPress={() => setShowDetails((value) => !value)} style={styles.detailsButton} variant="secondary" label={showDetails ? 'Hide optional details' : 'Add PR, branch, commit, or notes'} textStyle={styles.detailsText} />
-        {showDetails && <><Field inputAccessoryViewID={keyboardBarFor('pr_url')} editable={!locked && !submissionMutation.isPending} label="Pull request URL" value={prUrl} onChangeText={(value) => { studentEditedRef.current = true; setPrUrl(value); }} placeholder="https://github.com/…/pull/…" keyboardType="url" /><Field inputAccessoryViewID={keyboardBarFor('branch')} editable={!locked && !submissionMutation.isPending} label="Branch" value={branch} onChangeText={(value) => { studentEditedRef.current = true; setBranch(value); }} placeholder="feature/my-work" /><Field inputAccessoryViewID={keyboardBarFor('commit_sha')} editable={!locked && !submissionMutation.isPending} label="Commit" value={commitSha} onChangeText={(value) => { studentEditedRef.current = true; setCommitSha(value); }} placeholder="Commit SHA" /><Field inputAccessoryViewID={keyboardBarFor('notes')} editable={!locked && !submissionMutation.isPending} label="Notes" value={notes} onChangeText={(value) => { studentEditedRef.current = true; setNotes(value); }} multiline placeholder="Anything your instructor should know…" /></>}
+        {showDetails && <><Field inputAccessoryViewID={keyboardBarFor('pr_url')} editable={!locked && !submissionMutation.isPending} label="Pull request URL" value={prUrl} onChangeText={(value) => { studentEditedRef.current = true; setPrUrl(value); }} placeholder="https://github.com/…/pull/…" keyboardType="url" /><Field inputAccessoryViewID={keyboardBarFor('branch')} editable={!locked && !submissionMutation.isPending} label="Branch" value={branch} onChangeText={(value) => { studentEditedRef.current = true; setBranch(value); }} placeholder="feature/my-work" /><Field inputAccessoryViewID={keyboardBarFor('commit_sha')} editable={!locked && !submissionMutation.isPending} label="Commit" value={commitSha} onChangeText={(value) => { studentEditedRef.current = true; setCommitSha(value); }} placeholder="Commit SHA" /><Field inputAccessoryViewID={keyboardBarFor('notes')} editable={!locked && !submissionMutation.isPending} label="Notes" value={notes} onChangeText={(value) => { studentEditedRef.current = true; setNotes(value); }} multiline placeholder={unreviewed ? 'Optional notes about your submission.' : 'Anything your instructor should know…'} /></>}
       </>}
       {olderDraft && <Pressable accessibilityRole="button" disabled={submissionMutation.isPending} onPress={() => { studentEditedRef.current = true; restoreFields(olderDraft); setShowDetails(Boolean(olderDraft.pr_url || olderDraft.branch || olderDraft.commit_sha || olderDraft.notes)); setOlderDraft(null); setDraftNotice('Older draft restored · not submitted'); }} style={styles.restoreDraft}><RotateCcw color={c.text.body} size={15} /><Text style={styles.restoreDraftText}>Restore older device draft</Text></Pressable>}
       {(olderDraft || Object.values(fields).some(Boolean)) && <Button variant="secondary" label="Discard device draft" accessibilityLabel="Discard device draft" disabled={submissionMutation.isPending} onPress={() => {
@@ -345,7 +357,7 @@ export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = fal
       <Button variant="primary" accessibilityRole="button" accessibilityLabel={submitLabel} disabled={!canSubmit} onPress={() => submissionMutation.mutate()} style={[styles.primaryButton, !canSubmit && styles.buttonDisabled]}>{submissionMutation.isPending ? <ActivityIndicator color={c.text.strong} /> : <><Send color={c.text.strong} size={17} /><Text style={styles.primaryText}>{submitLabel}</Text></>}</Button>
       {Platform.OS === 'ios' && keyboardFields.map((field) => <InputAccessoryView key={field} nativeID={keyboardBarFor(field)} backgroundColor={c.surface.raised}><View style={styles.keyboardBar}><Button variant="quiet" accessibilityLabel="Hide keyboard" onPress={() => Keyboard.dismiss()} style={styles.keyboardBarButton} textStyle={styles.keyboardBarText}><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.utility}>Hide keyboard</Text></Button><Button variant="primary" accessibilityLabel={`${submitLabel}, above keyboard`} disabled={!canSubmit} onPress={() => { Keyboard.dismiss(); submissionMutation.mutate(); }} style={[styles.keyboardBarButton, !canSubmit && styles.buttonDisabled]}><Send color={c.text.onAction} size={15} /><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.keyboardBarText}>{editable ? 'Update' : 'Submit'}</Text></Button></View></InputAccessoryView>)}
     </View>}
-    {(reviewedWork || submissions.some((submission) => submission.grade)) && <SubmissionHistory hideProgress={hideProgress} submissions={submissions} latestId={latest?.id ?? null} showLatest={!(studentMode && editable && !locked)} />}
+    {(reviewedWork || submissions.some((submission) => submission.grade)) && <SubmissionHistory unreviewed={unreviewed} hideProgress={hideProgress} submissions={submissions} latestId={latest?.id ?? null} showLatest={!(studentMode && editable && !locked)} />}
     {showMarkComplete ? <>{markCompleteCopy && !completed && <Text style={styles.markCompleteCopy}>{markCompleteCopy}</Text>}<Button variant={completed ? "success" : "primary"} accessibilityRole="button" accessibilityLabel={completed ? 'Mark not done' : 'Mark complete'} disabled={locked || progressMutation.isPending} onPress={() => progressMutation.mutate(completed ? 'not_started' : 'completed')} style={[styles.completeButton, completed && styles.completeButtonDone, (locked || progressMutation.isPending) && styles.buttonDisabled]}>{progressMutation.isPending ? <ActivityIndicator color={c.text.strong} /> : <>{completed ? <Check color={c.status.success.fg} size={18} /> : <Circle color={c.text.body} size={18} />}<Text style={[styles.completeButtonText, completed && styles.completeButtonTextDone]}>{completed ? 'Done · tap to undo' : 'Mark complete'}</Text></>}</Button></> : null}
   </View>;
 }
@@ -593,17 +605,33 @@ function LessonVideoPlayer({
 }
 
 /** The latest review: one card with the status and the instructor's formatted feedback. */
-function SubmissionStatus({ submission, readOnly, canResubmit, submissionType, filename }: { submission: SubmissionBrief; readOnly: boolean; canResubmit: boolean; submissionType: string; filename?: string | null }) {
+function SubmissionStatus({ submission, promise, unreviewed, readOnly, canResubmit, submissionType, filename }: { submission: SubmissionBrief; promise: string; unreviewed: boolean; readOnly: boolean; canResubmit: boolean; submissionType: string; filename?: string | null }) {
   const styles = useStyles();
   const { colors: c, statusTones } = useTheme();
-  const status = submissionStatus(submission);
-  if (status === 'awaiting_review') return <View accessibilityRole="summary" style={[styles.status, styles.statusPending]} testID="submission-status"><Clock3 color={statusTones.pending.text} size={18} /><View style={styles.flex}><Text style={styles.statusTitle}>Submitted · waiting for review</Text><Text style={styles.statusCopy}>{readOnly || !canResubmit ? 'Your submitted work remains available for review.' : 'Your instructor will reply here. You can still revise and resubmit before they review it.'}</Text><Text style={styles.statusMeta}>Attempt {submission.num_submissions || 1} · {formatCourseDateTime(submission.created_at, { fallback: submission.created_at })}</Text></View></View>;
+  const status = submissionStatus(submission, unreviewed);
+  if (status === 'submitted' || status === 'awaiting_review') {
+    const canUpdate = !readOnly && canResubmit;
+    const heading = unreviewed ? 'Submitted.' : promise ? 'Waiting for review.' : 'Submitted · waiting for review';
+    const body = unreviewed
+      ? canUpdate ? 'You can still update this submission.' : ''
+      : promise
+        ? promise + (canUpdate ? ' You can still update this submission before they review it.' : '')
+        : canUpdate ? 'Your instructor will reply here. You can still revise and resubmit before they review it.' : 'Your submitted work remains available for review.';
+    return <View accessibilityRole="summary" style={[styles.status, unreviewed ? styles.statusPassed : styles.statusPending]} testID="submission-status">
+      {unreviewed ? <Check color={statusTones.success.text} size={18} /> : <Clock3 color={statusTones.pending.text} size={18} />}
+      <View style={styles.flex}>
+        <Text style={styles.statusTitle}>{heading}</Text>
+        {!!body && <Text style={styles.statusCopy}>{body}</Text>}
+        <Text style={styles.statusMeta}>Attempt {submission.num_submissions || 1} · {formatCourseDateTime(submission.created_at, { fallback: submission.created_at })}</Text>
+      </View>
+    </View>;
+  }
   const redo = status === 'redo';
   return <View accessibilityRole="summary" style={[styles.status, redo ? styles.statusRedo : styles.statusPassed]} testID="submission-status">{redo ? <RotateCcw color={c.status.warning.fg} size={18} /> : <BadgeCheck color={c.status.success.fg} size={18} />}<View style={styles.flex}><Text style={styles.statusTitle}>{redo ? !canResubmit ? submissionType === 'prework_github_sync' ? `Redo requested. Fix ${filename || 'your file'}, then commit and push again. Your new attempt appears here within an hour.` : 'Redo requested. Read the feedback from your instructor.' : readOnly ? 'Redo requested — review your feedback below.' : 'Redo requested — read the feedback, then resubmit below.' : `Reviewed by your instructor${submission.grade ? ` · ${gradeLabel(submission.grade)}` : ''}`}</Text>{redo && githubIssueUrl(submission.github_issue_url) && <Button variant="secondary" label="View GitHub issue" onPress={() => void openExternalPage(githubIssueUrl(submission.github_issue_url)).catch(() => Alert.alert('Could not open GitHub issue'))} />}{submission.feedback ? <View style={styles.feedbackBody} testID="submission-feedback"><AuthoredContent body={submission.feedback} compact written /></View> : redo ? <Text style={styles.statusCopy}>Review the instructions and try again. Message your instructor if you are not sure what to change.</Text> : null}<Text style={styles.statusMeta}>Attempt {submission.num_submissions || 1} · {formatCourseDateTime(submission.graded_at || submission.created_at, { fallback: submission.created_at })}</Text></View></View>;
 }
 
 /** Every attempt the learner sent, newest first, with its exact text. Earlier attempts stay folded. */
-function SubmissionHistory({ submissions, latestId, showLatest, hideProgress }: { hideProgress: boolean; submissions: SubmissionBrief[]; latestId: number | null; showLatest: boolean }) {
+function SubmissionHistory({ submissions, latestId, showLatest, hideProgress, unreviewed }: { unreviewed: boolean; hideProgress: boolean; submissions: SubmissionBrief[]; latestId: number | null; showLatest: boolean }) {
   const styles = useStyles();
   const [showEarlier, setShowEarlier] = useState(false);
   const ordered = useMemo(() => [...submissions].sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0) || b.id - a.id), [submissions]);
@@ -615,7 +643,7 @@ function SubmissionHistory({ submissions, latestId, showLatest, hideProgress }: 
   return <View style={styles.history} testID="submission-history">
     {(latestItems.length > 0 || showEarlier) && <Text style={styles.historyTitle}>{ordered.length === 1 ? 'Your submission' : `Your submissions (${ordered.length})`}</Text>}
     {visible.map((item) => {
-      const status = submissionStatus(item);
+      const status = submissionStatus(item, unreviewed);
       return <View key={item.id} style={styles.historyItem}>
         <View style={styles.historyMeta}><Text style={styles.historyMetaText}>Attempt {item.num_submissions || 1} · {formatCourseDateTime(item.created_at, { fallback: item.created_at })}</Text>{!hideProgress && status && <StatusBadge status={status} short />}</View>
         {item.text ? <MessageCodeBlock code={item.text} language="Submitted" surface="lesson" testID="submitted-text" /> : null}

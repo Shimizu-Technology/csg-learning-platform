@@ -6,9 +6,9 @@ class CoursePurchaseTest < ModelCoverageTestCase
     assert_equal course.self_paced_access_months, purchase.access_months
     assert_equal course.self_paced_support_weeks, purchase.support_weeks
     assert_equal "starting", purchase.checkout_state
-    purchase.checkout_attempt = { "requested_at" => 22.hours.ago.iso8601 }
+    purchase.checkout_attempt = { "key" => "original", "params" => { "mode" => "payment" }, "requested_at" => 22.hours.ago.iso8601 }
     assert purchase.checkout_resumable?
-    purchase.checkout_attempt = { "requested_at" => 23.hours.ago.iso8601 }
+    purchase.checkout_attempt["requested_at"] = 23.hours.ago.iso8601
     assert_not purchase.checkout_resumable?
     purchase.status = "failed"
     assert_equal "setup_failed", purchase.checkout_state

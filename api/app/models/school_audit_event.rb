@@ -10,6 +10,7 @@ class SchoolAuditEvent < ApplicationRecord
     school.created school.brand_updated school.policy_updated school.settings_updated
     feature_switches.updated feature_switches.cohort_updated cohort.settings_updated
     observer_acknowledgement.accepted attendance.recorded attendance.changed attendance.enrollment_status_changed
+    course_payment.checked
     cohort_email.enabled cohort_email.disabled cohort_email.reply_to_updated
     cohort_email.defaults_updated cohort_email.template_saved cohort_email.template_archived cohort_email.config_updated cohort_email.signers_updated
     cohort_email.schedule_approved cohort_email.paused cohort_email.resumed cohort_email.attention_resolved

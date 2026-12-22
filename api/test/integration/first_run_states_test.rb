@@ -82,6 +82,10 @@ class FirstRunStatesTest < ActionDispatch::IntegrationTest
     end
     get "/api/v1/profile", headers: headers
     assert_equal purchase.id, response.parsed_body["enrollments"].sole["purchase_id"]
+    # A later purchase that only collected an extra payment never replaces the one giving access.
+    CoursePurchase.create!(user: @student, cohort: @cohort, status: "paid", stripe_price_id: "price_synthetic", price_cents: 14900)
+    get "/api/v1/profile", headers: headers
+    assert_equal purchase.id, response.parsed_body["enrollments"].sole["purchase_id"]
     other = User.create!(clerk_id: "first_run_other", email: "first-run-other@example.invalid", role: :student)
     get "/api/v1/course_checkouts/#{purchase.id}/receipt", headers: { "Authorization" => "Bearer test_token_#{other.id}" }
     assert_response :not_found

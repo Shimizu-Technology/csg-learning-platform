@@ -25,9 +25,9 @@ if ENV['QA_STUB_STRIPE_CHECKOUT'] == '1'
     sessions.define_singleton_method(:retrieve) do |session_id|
       purchase = CoursePurchase.find_by(stripe_session_id: session_id)
       if purchase&.status == 'expired'
-        OpenStruct.new(status: 'expired', payment_status: 'unpaid', url: nil)
+        OpenStruct.new(id: session_id, status: 'expired', payment_status: 'unpaid', url: nil)
       else
-        OpenStruct.new(status: 'open', payment_status: 'unpaid', url: purchase&.checkout_url || "https://checkout.stripe.test/#{session_id}")
+        OpenStruct.new(id: session_id, status: 'open', payment_status: 'unpaid', url: purchase&.checkout_url || "https://checkout.stripe.test/#{session_id}")
       end
     end
     sessions.define_singleton_method(:create) do |params, _opts|

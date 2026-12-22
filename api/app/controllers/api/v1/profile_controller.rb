@@ -21,7 +21,8 @@ module Api
         enrollments = own_enrollments.includes(:active_certificate, cohort: curriculum_associations)
         purchases = current_user.course_purchases.where(status: "paid")
         purchases = purchases.where(cohort_id: own_enrollments.select(:cohort_id)) if scoped
-        purchases = purchases.order(:id).index_by(&:cohort_id)
+        # The purchase that records the payment giving access wins over one that only collected an extra payment.
+        purchases = purchases.order(Arel.sql("course_purchases.stripe_payment_intent_id IS NOT NULL"), :id).index_by(&:cohort_id)
         readable_ids = own_enrollments.with_read_access.pluck(:id).to_set
         school = if scoped
           FeatureSwitches.for_setting(current_school_setting)

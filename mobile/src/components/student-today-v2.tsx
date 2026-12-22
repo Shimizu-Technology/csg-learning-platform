@@ -17,7 +17,7 @@ import {
   Target,
 } from 'lucide-react-native';
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Avatar } from './avatar';
 import { ClosedWorkRecovery } from './closed-work-recovery';
 import { LearningCard, ProgressBar, SectionHeading } from './learning-ui';
@@ -31,6 +31,7 @@ import { resolveSchoolScope } from '@/lib/school-context';
 import { formatCourseDate, formatCourseDateTime, formatViewerDateTime, formatSubmissionDeadline } from '@/lib/course-time';
 import { openExternalPage, openWebTask } from '@/lib/external-links';
 import { haptic } from '@/lib/haptics';
+import { courseReviewMode, homeReviewPromise, waitsForReview } from '@/lib/review-copy';
 import { markdownExcerpt } from '@/lib/plain-text';
 import type { StudentDashboard } from '@/lib/types';
 import { useSession } from '@/providers/session-provider';
@@ -41,6 +42,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
   const { api, enrollments, user, school } = useSession();
   const { colors: c } = useTheme();
   const styles = useStyles();
+  const largeText = useWindowDimensions().fontScale >= 1.5;
   const today = dashboard.student_today!;
   const cohortId = dashboard.cohort!.id;
   const enrollmentId = enrollments?.find((item) => item.cohort.id === cohortId)?.id;
@@ -89,13 +91,22 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
   const [showAllCatchUp, setShowAllCatchUp] = useState(false);
   const [showAllQuestions, setShowAllQuestions] = useState(false);
   const needsYouItems = today.needs_you?.items ?? [];
-  const waitingItems = today.waiting?.items ?? [];
+  const course = today.review_offer === undefined ? dashboard : today;
+  const legacy = course.review_offer == null;
+  const rows = today.waiting?.items ?? [];
+  const waitingItems = rows.filter(item => waitsForReview(course, item));
+  // Today lists at most five items. Keep the server total for the other pages.
+  const waitingCount = courseReviewMode(course) === 'unreviewed' || (!legacy && !waitingItems.length) ? 0
+    : Math.max((today.waiting?.count ?? 0) - rows.length, 0) + waitingItems.length;
+  const workCopy = legacy ? 'Submissions, redos, and instructor feedback'
+    : today.submitted_count ? `Submitted (${today.submitted_count})` : 'Open My work to see what you’ve submitted.';
   const questionItems = today.questions?.items ?? [];
   const catchUp = today.catch_up_plan;
   const visibleCatchUpItems = catchUp ? (showAllCatchUp ? catchUp.items : catchUp.items.slice(0, 5)) : [];
   const visibleQuestionItems = showAllQuestions ? questionItems : questionItems.slice(0, 5);
   const thisWeek = today.this_week;
   const nextSession = today.next_session;
+  const promise = homeReviewPromise(course);
   const instructor = today.contact || today.reviewer;
 
   return (
@@ -111,7 +122,8 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
             </View>
           </View>
           <Text style={styles.body}>
-            Start in Learn, hand in your work as you go, and return here for feedback and your next lesson.
+            {legacy ? 'Start in Learn, hand in your work as you go, and return here for feedback and your next lesson.'
+              : homeReviewPromise(course, today.reviewer?.full_name) || 'Open My work to see what you’ve submitted.'}
           </Text>
           {githubApp && !binding.isSuccess && (
             <Text style={styles.meta}>
@@ -170,11 +182,11 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
             </View>
             <View style={styles.flex}>
               <SectionHeading title={completion.course_completed ? 'Course completed' : 'All work handed in'} />
-              <Text style={styles.meta}>
+              {legacy && <Text style={styles.meta}>
                 {completion.course_completed
                   ? 'Every required lesson is complete and reviewed.'
                   : 'Your instructor is finishing the last review.'}
-              </Text>
+              </Text>}
             </View>
           </View>
           {completion.certificate && !completion.certificate.revoked && (
@@ -216,9 +228,9 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
           {nextDeadline && <Text style={styles.meta}>{nextDeadline}</Text>}
           {coursePercent !== null && counts && (
             <View style={styles.progressBlock}>
-              <View style={styles.progressHeader}>
-                <Text style={styles.meta}>
-                  {counts.completed_lessons} of {counts.total_lessons} lessons completed
+              <View style={[styles.progressHeader, largeText && styles.progressHeaderStacked]}>
+                <Text style={[styles.meta, !largeText && styles.flex]}>
+                  {counts.completed_lessons} of {counts.total_lessons} lessons {legacy ? 'completed' : 'done or submitted'}
                 </Text>
                 <Text style={styles.progressPercent}>{coursePercent}%</Text>
               </View>
@@ -267,12 +279,13 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
                   key={item.lesson_id}
                   disabled={!item.available}
                   accessibilityRole="button"
-                  accessibilityLabel={`Open ${item.title}`}
+                  accessibilityLabel={`Open ${item.title}${item.submitted_without_review ? ', Submitted' : ''}`}
                   onPress={() => openLesson(item.lesson_id)}
                   style={[styles.listRow, idx > 0 && styles.rowDivider]}
                 >
                   <View style={styles.flex}>
                     <Text style={styles.rowTitle}>{item.title}</Text>
+                    {item.submitted_without_review && <Badge label="Submitted" tone="success" />}
                     {!!item.due_on && (
                       <Text style={styles.meta}>
                         Target {formatCourseDate(item.due_on, { withYear: false, weekday: true })}
@@ -422,38 +435,40 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
         </LearningCard>
       )}
 
-      {today.waiting.count > 0 && (
+      {waitingCount > 0 && (
         <LearningCard>
           <View style={styles.cardHeadingRow}>
             <View style={styles.flex}><SectionHeading title="Waiting on your instructor" /></View>
-            <Badge label={String(today.waiting.count)} tone="pending" />
+            <Badge label={String(waitingCount)} tone="pending" />
           </View>
           <Text style={styles.meta}>
-            {today.waiting.count} waiting for review{today.review_response_time ? ` · ${today.review_response_time}` : ''}
+            {legacy ? `${waitingCount} waiting for review${today.review_response_time ? ` · ${today.review_response_time}` : ''}`
+              : homeReviewPromise(course, today.reviewer?.full_name?.trim().split(/\s+/)[0])}
           </Text>
           <View style={styles.list}>
-            {waitingItems.map((item, idx) => (
-              <PressableScale
-                key={item.submission_id}
-                accessibilityRole="button"
-                accessibilityLabel={item.lesson_title}
-                onPress={() => openLesson(item.lesson_id, item.content_block_id)}
-                style={[styles.listRow, idx > 0 && styles.rowDivider]}
-              >
-                <View style={styles.smallIcon}>
-                  <Clock3 color={c.text.body} size={16} />
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.rowTitle}>{item.lesson_title}</Text>
-                  <Text style={styles.meta}>
-                    {item.expected_review_on
-                      ? `Feedback expected by ${formatCourseDate(item.expected_review_on, { withYear: false, weekday: true })}`
-                      : item.block_title}
-                  </Text>
-                </View>
-                <ChevronRight color={c.text.muted} size={18} />
-              </PressableScale>
-            ))}
+            {waitingItems.map((item, idx) => {
+              const detail = item.expected_review_on
+                ? `Feedback expected by ${formatCourseDate(item.expected_review_on, { withYear: false, weekday: true })}`
+                : item.block_title;
+              return (
+                <PressableScale
+                  key={item.submission_id}
+                  accessibilityRole="button"
+                  accessibilityLabel={legacy ? item.lesson_title : `${item.lesson_title}, ${detail}`}
+                  onPress={() => openLesson(item.lesson_id, item.content_block_id)}
+                  style={[styles.listRow, idx > 0 && styles.rowDivider]}
+                >
+                  <View style={styles.smallIcon}>
+                    <Clock3 color={c.text.body} size={16} />
+                  </View>
+                  <View style={styles.flex}>
+                    <Text style={styles.rowTitle}>{item.lesson_title}</Text>
+                    <Text style={styles.meta}>{detail}</Text>
+                  </View>
+                  <ChevronRight color={c.text.muted} size={18} />
+                </PressableScale>
+              );
+            })}
           </View>
         </LearningCard>
       )}
@@ -501,14 +516,14 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
         </LearningCard>
       )}
 
-      <LearningCard onPress={() => router.push(`/my-work?cohort_id=${cohortId}` as Href)} label="My work">
+      <LearningCard onPress={() => router.push(`/my-work?cohort_id=${cohortId}` as Href)} label={legacy ? 'My work' : `My work, ${workCopy}`}>
         <View style={styles.rowHeader}>
           <View style={styles.iconTile}>
             <ClipboardCheck color={c.text.strong} size={18} />
           </View>
           <View style={styles.flex}>
             <Text style={styles.rowTitle}>My work</Text>
-            <Text style={styles.meta}>Submissions, redos, and instructor feedback</Text>
+            <Text style={styles.meta}>{workCopy}</Text>
           </View>
           <ChevronRight color={c.text.muted} size={18} />
         </View>
@@ -523,6 +538,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
               <Text style={styles.rowTitle}>{instructor.full_name}</Text>
             </View>
           </View>
+          {!today.first_run && !waitingCount && !!promise && <Text style={styles.meta}>{promise}</Text>}
           {today.contact && (
             <Button variant="secondary" size="sm" label="Message your instructor" onPress={() => void messageInstructor()} />
           )}
@@ -551,6 +567,8 @@ const useStyles = makeStyles(({ colors: c, radius }) => StyleSheet.create({
   infoTile: { backgroundColor: c.status.info.bg },
   progressBlock: { gap: 6 },
   progressHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  // At large text sizes the percentage goes under the count, so neither the words nor the number are cut.
+  progressHeaderStacked: { flexDirection: 'column', alignItems: 'flex-start', gap: 2 },
   progressPercent: { ...tabularNums, color: c.text.strong, fontFamily: fonts.bold, fontSize: 13 },
   choiceList: { gap: 8 },
   list: { marginTop: 2 },

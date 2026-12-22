@@ -27,7 +27,7 @@ import { demoStaffCurriculum } from '@/lib/demo-staff';
 import { learnerModuleTypeLabel, loadStaffCurriculumDetails } from '@/lib/curriculum';
 import { openAuthenticatedWebPage } from '@/lib/external-links';
 import { isAlumniOnlyEnrollment } from '@/lib/enrollments';
-import { lessonStatus } from '@/lib/learning-status';
+import { displayStatus, lessonStatus, reviewStatusSuffix } from '@/lib/learning-status';
 import { formatCourseDate, formatSubmissionDeadline } from '@/lib/course-time';
 import { isStudentDashboard, learningKeys } from '@/lib/learning';
 import { useCsgAuth } from '@/providers/auth-provider';
@@ -178,7 +178,7 @@ export default function LearnScreen() {
         <ArrowRight color={c.selection.indicator} size={18} />
       </Pressable>
     )}
-    {student?.student_today && Boolean(selectedCohortId) && !isAlumniOnly && <ResourceButton title="My work" copy="See your submissions and instructor feedback" icon={<BookMarked color={c.text.body} size={20} />} onPress={() => router.push(`/my-work?cohort_id=${selectedCohortId}` as Href)} />}
+    {student?.student_today && Boolean(selectedCohortId) && !isAlumniOnly && <ResourceButton title="My work" copy={student.review_offer != null ? 'Open My work to see what you’ve submitted.' : 'See your submissions and instructor feedback'} icon={<BookMarked color={c.text.body} size={20} />} onPress={() => router.push(`/my-work?cohort_id=${selectedCohortId}` as Href)} />}
     {isStaff ? <>
       {Boolean(curriculumQuery.data?.failedCount) && <View accessibilityRole="alert" style={styles.partialWarning}><AlertTriangle color={c.status.warning.fg} size={19} /><Text style={styles.partialWarningText}>Some curricula could not be refreshed. Everything that loaded is still available below.</Text></View>}
       <StaffCurriculumLibrary curricula={curriculumQuery.data?.curricula || []} filter={filter} onFilterChange={setFilter} onOpenCurriculum={(id) => router.push(`/staff/curriculum/${id}` as Href)} onOpenLesson={(id) => router.push(`/lesson/${id}`)} />
@@ -195,8 +195,8 @@ export default function LearnScreen() {
         <SectionHeading eyebrow={`${matches.length} ${matches.length === 1 ? 'lesson' : 'lessons'}`} title="Search results" />
         <View style={styles.stack}>{matches.map(({ module, lesson }) => {
           const locked = !lesson.available;
-          const status = lessonStatus(lesson);
-          return <LearningCard key={lesson.id} label={locked ? `${lesson.title} is locked` : `Open ${lesson.title}`} onPress={locked ? undefined : () => openLesson(lesson.id)}>
+          const status = lessonStatus(lesson, student);
+          return <LearningCard key={lesson.id} label={locked ? `${lesson.title} is locked` : `Open ${lesson.title}${isAlumniOnly ? '' : reviewStatusSuffix(status, student)}`} onPress={locked ? undefined : () => openLesson(lesson.id)}>
             <View style={styles.moduleTop}><View style={styles.flex}><Text style={styles.moduleType}>{module.name}</Text><Text style={styles.moduleName}>{lesson.title}</Text><Text style={styles.moduleMeta}>{locked ? lesson.unlock_date ? `Opens ${formatCourseDate(lesson.unlock_date, { weekday: true })}` : 'Locked' : 'Available to open'}</Text></View>{!isAlumniOnly && <StatusBadge status={status} short />}</View>
           </LearningCard>;
         })}</View>
@@ -283,6 +283,7 @@ export default function LearnScreen() {
                       )}
                       {isOpen && group.lessons.map((lesson, idx) => {
                         const locked = !lesson.available;
+                        const status = displayStatus(lesson.status, lesson.submitted_without_review, outline);
                         const deadline = outline.mode === 'program' && !locked && lesson.status !== 'done' && lesson.status !== 'awaiting_review'
                           ? formatSubmissionDeadline(lesson.submission_window)
                           : null;
@@ -290,7 +291,7 @@ export default function LearnScreen() {
                           <Pressable
                             key={lesson.id}
                             accessibilityRole="button"
-                            accessibilityLabel={locked ? `${lesson.title} is locked` : `Open ${lesson.title}`}
+                            accessibilityLabel={locked ? `${lesson.title} is locked` : `Open ${lesson.title}${reviewStatusSuffix(status, outline)}`}
                             disabled={locked}
                             onPress={locked ? undefined : () => openLesson(lesson.id, lesson.redo_block_id)}
                             style={[styles.outlineRow, (idx > 0 || Boolean(group.label)) && styles.outlineRowDivider]}
@@ -306,7 +307,7 @@ export default function LearnScreen() {
                                 <Text style={styles.outlineLessonMeta}>Due {formatCourseDate(lesson.due_on, { weekday: true })}</Text>
                               ) : null}
                             </View>
-                            <StatusBadge status={lesson.status} short />
+                            <StatusBadge status={status} short />
                           </Pressable>
                         );
                       })}

@@ -60,6 +60,7 @@ export default function CohortHomeScreen() {
     enabled: Boolean(user && Number.isInteger(cohortId) && cohortId > 0),
   });
   const home = query.data?.home;
+  const reviewOffer = enrollments?.find((entry) => entry.cohort.id === cohortId)?.cohort.review_offer;
   const scopedWorkspace = workspaces.find((workspace) => workspace.cohort_id === cohortId);
   useEffect(() => {
     if (!home || syncedRouteId.current === cohortId || !cohorts.some((cohort) => cohort.id === cohortId)) return;
@@ -108,7 +109,7 @@ export default function CohortHomeScreen() {
           <StaffAttention students={attention} cohortId={cohortId} />
         </View>
       </> : <>
-        <View style={styles.studentProgress}><Text style={styles.sectionLabel}>YOUR PROGRESS</Text><Text style={styles.studentPercent}>{Math.round(home.own_progress_percentage || 0)}%</Text><Text style={styles.supportText}>Keep going at your own pace. Your lessons and feedback live in this cohort.</Text></View>
+        <View style={styles.studentProgress}><Text style={styles.sectionLabel}>YOUR PROGRESS</Text><Text style={styles.studentPercent}>{Math.round(home.own_progress_percentage || 0)}%</Text><Text style={styles.supportText}>{reviewOffer == null ? 'Keep going at your own pace. Your lessons and feedback live in this cohort.' : 'Pick up where you left off in the curriculum.'}</Text></View>
         <View style={styles.actionStack}><Action label="Continue learning" icon={BookOpen} onPress={() => router.dismissTo('/learn')} /><Action label="Class messages" icon={MessageSquare} onPress={openMessages} /><Action label="Updates" icon={Bell} onPress={() => router.dismissTo('/updates')} /></View>
       </>}
 

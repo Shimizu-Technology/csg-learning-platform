@@ -70,7 +70,7 @@ class SchoolRequestResolutionTest < ActionDispatch::IntegrationTest
   # request and the admin alert it raises inline.
   def with_fulfillment_alert
     original = CoursePurchaseFulfillment.method(:fulfill!)
-    CoursePurchaseFulfillment.define_singleton_method(:fulfill!) do |session|
+    CoursePurchaseFulfillment.define_singleton_method(:fulfill!) do |session, event:|
       NotificationDeliveryService.admin_alert(CoursePurchase.find_by!(stripe_session_id: session.id), push: false)
     end
     ready = CourseCheckout.method(:webhook_ready?)

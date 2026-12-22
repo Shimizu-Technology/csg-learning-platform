@@ -2,6 +2,7 @@ export interface SchoolTimeConfig { features?: Record<string, boolean>; public_c
 
 const LEGACY_SCHOOL_TIME_ZONE = 'Pacific/Guam'
 
+export { LEGACY_SCHOOL_TIME_ZONE as csgTimeZone }
 export let schoolTimeZone = LEGACY_SCHOOL_TIME_ZONE
 export let schoolTimeZoneLabel = 'ChST'
 

@@ -84,6 +84,8 @@ class Notification < ApplicationRecord
     unscoped_alerts.where(notifiable_type: "DataDeletionRequest", notification_type: :data_deletion_request)
       .or(unscoped_alerts.where(notifiable_type: "CoursePurchase", notification_type: :course_purchase,
         notifiable_id: CoursePurchase.needs_fulfillment_attention.where(school_id: nil).select(:id)))
+      .or(unscoped_alerts.where(notifiable_type: "CoursePaymentEvent", notification_type: :course_purchase,
+        notifiable_id: CoursePaymentEvent.where(school_id: nil).select(:id)))
       .or(unscoped_alerts.where(notifiable_type: "StudyHelperFlag", notification_type: :study_helper_alert))
   end
 
@@ -125,8 +127,6 @@ class Notification < ApplicationRecord
   scope :unread, -> { where(read_at: nil) }
   scope :visible_to, lambda { |user, context: SchoolContext.current|
     visible = where.not(notifiable_type: "School").or(where(notifiable_type: "School").where.not("path LIKE ?", "#{LearnerWorkExport::PENDING_PREFIX}%"))
-    # A newer release saves these, and this one can't open them after a rollback.
-    visible = visible.where.not(notifiable_type: "CoursePaymentEvent")
     if SchoolContext.enabled?
       context = SchoolContext.required(context, "Notification.visible_to")
       next none unless context&.for_user?(user) && !context.observer?
@@ -174,6 +174,7 @@ class Notification < ApplicationRecord
       if PlatformOwner.granted_to?(user)
         scope = scope.or(where(school_id: nil, user_id: user.id, notifiable_type: "AiSpendLedger"))
           .or(where(school_id: nil, user_id: user.id, notifiable_type: "StudyHelperFlag", notification_type: :study_helper_alert))
+          .or(where(school_id: nil, user_id: user.id, notifiable_type: %w[CoursePurchase CoursePaymentEvent], notification_type: :course_purchase))
       end
       next scope
     end
