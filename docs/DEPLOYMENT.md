@@ -980,11 +980,65 @@ DNS for `learn.codeschoolofguam.com` should point to Netlify (CNAME or Netlify D
 
 ### Deploy Process
 
-1. Push to `main` triggers auto-deploy
-2. Netlify loads `/netlify.toml` and evaluates the ignore command
-3. Relevant changes run `npm run build` from the `web/` directory
-4. TypeScript project compilation (`tsc -b`) runs before the Vite build
-5. Static files from `web/dist/` are deployed to the CDN
+**A merge to `main` does not publish the web app.** Since Dec 8, 2026, the
+Netlify site `csg-learn` has `build_settings.stop_builds: true`, so Netlify
+builds nothing from Git, and `prevent_non_git_prod_deploys: false` so a CLI
+publish is accepted. Render still deploys the API and cron from `main` on its
+own. Production deploys are limited, so each one is deliberate.
+
+Publishing the web app is a deliberate step:
+
+- Only the lane's merge owner (the lead or the named merge owner) publishes.
+  Workers never publish.
+- Publish at most once per ChST day, batching the day's web merges, and only
+  after the API post-deploy checks for the same merge pass (Render live on the
+  commit, `/health` and `/api/v1/ready` 200), because the new web build may call
+  new API routes.
+- Build the exact `main` commit in a new detached worktree, then upload it
+  with the pinned CLI (`27.17.0` fails with "Project not found"). Set
+  `NETLIFY_SITE_ID` to the `csg-learn` site's ID from Netlify (Site
+  configuration → General); it is not kept in this repo. Set `LIVE` to the
+  commit named in the current production deploy's message (Netlify →
+  Deploys), so the script refuses a commit older than what is live; a
+  rollback goes through Netlify → Deploys instead. Run the steps as a script,
+  not pasted into a shell, so any failed step stops it before the upload:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+SHA=<full 40-character main commit>
+LIVE=<commit named in the current production deploy's message>
+: "${NETLIFY_SITE_ID:?set NETLIFY_SITE_ID to the csg-learn site ID}"
+export NETLIFY_SITE_ID
+NL="npx --yes netlify-cli@27.16.2"
+DIR="/tmp/csg-learn-publish-${SHA:0:9}"
+git fetch origin main
+git merge-base --is-ancestor "$SHA" origin/main
+if ! git merge-base --is-ancestor "$LIVE" "$SHA"; then
+  echo "$SHA is older than the live deploy $LIVE; roll back in Netlify instead" >&2
+  exit 1
+fi
+if [ -e "$DIR" ]; then
+  echo "$DIR exists from an earlier attempt; run: git worktree remove --force $DIR" >&2
+  exit 1
+fi
+git worktree add --detach "$DIR" "$SHA"
+cd "$DIR"
+(cd web && npm ci)
+$NL build --context production
+$NL deploy --prod --no-build --dir web/dist --message "$SHA"
+```
+
+- Run `deploy --prod` once. Never retry it in a loop or use it to test; a
+  failed upload is investigated before any second attempt.
+- Check that the live entry `assets/index-*.js` matches the local build and
+  that `/`, `/sign-in` and `/privacy` return 200. Then remove the publish
+  worktree with `git worktree remove "$DIR"`.
+- The lead's release log (`release-status.md`, "Web publishing (manual)") holds
+  the shared publish lock and each publish record.
+
+The ignore command above still applies if Git builds are ever turned back on.
+Rollback: publish the last good deploy in Netlify → Deploys.
 
 Validate a configuration change before merging:
 
