@@ -1,5 +1,6 @@
 {
   "advisories": {
-    "https://github.com/advisories/GHSA-fc5q-39xc-vjpf": "No patched picomatch release exists (every version through 4.0.7 is affected). It is a dev-only dependency of Vite, Vitest, tinyglobby and fdir, used for build and test file matching with repository-controlled patterns; it is not bundled into the web app and never receives user-supplied globs. Remove this exception when a patched picomatch is published and the Vite/Vitest graph adopts it."
+    "https://github.com/advisories/GHSA-fc5q-39xc-vjpf": "No patched picomatch release exists (every version through 4.0.7 is affected). It is a dev-only dependency of Vite, Vitest, tinyglobby and fdir, used for build and test file matching with repository-controlled patterns; it is not bundled into the web app and never receives user-supplied globs. Remove this exception when a patched picomatch is published and the Vite/Vitest graph adopts it.",
+    "https://github.com/advisories/GHSA-wp8c-jm64-5g84": "parse5 7.3.0 is reached only through jsdom 26, the Vitest test environment, which parses repository-controlled test markup during local or CI tests; it is a dev-only dependency and is not bundled into the web app. The patched parse5 8.1.1 needs jsdom 27 or newer, whose selector engine breaks existing web tests, and jsdom 31 needs Node 22. Review by 2027-01-21 and remove this exception when the web tests move to a jsdom that uses parse5 8.1.1 or newer."
   }
 }
