@@ -6,14 +6,15 @@ import { MemoryRouter } from 'react-router-dom'
 import { expect, it, vi } from 'vitest'
 import { PostHogPageView } from './PostHogProvider'
 
-const { auth, setIdentity, capture } = vi.hoisted(() => ({
+const { auth, setIdentity, capture, setDestination } = vi.hoisted(() => ({
   auth: { isLoading: true, isSignedIn: false, schoolSlug: '' },
   setIdentity: vi.fn(),
   capture: vi.fn(),
+  setDestination: vi.fn(),
 }))
 vi.mock('../contexts/AuthContext', () => ({ useAuthContext: () => auth }))
 vi.mock('../lib/posthogClient', () => ({
-  isPostHogEnabled: true, setPostHogIdentity: setIdentity, withPostHog: capture,
+  setPostHogDestinationAllowed: setDestination, isPostHogEnabled: true, setPostHogIdentity: setIdentity, withPostHog: capture,
 }))
 
 it('waits for signed-out confirmation and revokes public analytics on sign-in', async () => {
@@ -32,6 +33,31 @@ it('waits for signed-out confirmation and revokes public analytics on sign-in', 
     expect(setIdentity).toHaveBeenLastCalledWith(null)
     auth.schoolSlug = 'actualize'
     await render()
+    expect(capture).toHaveBeenCalledOnce()
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+
+it.each(['redirect_url', 'redirect'])('blocks anonymous identity and pageviews for a second school inside %s', async key => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.clearAllMocks()
+  Object.assign(auth, { isLoading: false, isSignedIn: false, schoolSlug: '' })
+  const root = createRoot(document.createElement('div'))
+  const render = (slug: string) => act(async () => {
+    const params = new URLSearchParams({ [key]: `/messages/dm/6?school_slug=${slug}` })
+    root.render(<MemoryRouter key={slug} initialEntries={[`/sign-in?${params}`]}><PostHogPageView /></MemoryRouter>)
+  })
+  try {
+    await render('actualize')
+    expect(setDestination).toHaveBeenLastCalledWith(false)
+    expect(setIdentity).not.toHaveBeenCalled()
+    expect(capture).not.toHaveBeenCalled()
+    await render('csg')
+    expect(setDestination).toHaveBeenLastCalledWith(true)
+    expect(setIdentity).toHaveBeenCalledWith({ kind: 'anonymous' })
     expect(capture).toHaveBeenCalledOnce()
   } finally {
     act(() => root.unmount())

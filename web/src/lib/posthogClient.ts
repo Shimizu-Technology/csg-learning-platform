@@ -29,6 +29,8 @@ export type AnalyticsIdentity =
   | { kind: 'anonymous' }
   | { kind: 'user'; id: string; properties: Record<string, string | number> }
 
+let destinationAllowed = true
+let sessionIdentity: AnalyticsIdentity | null = null
 let identity: AnalyticsIdentity | null = null
 let appliedIdentityKey: string | null = null
 let recordingStarted = false
@@ -56,6 +58,19 @@ function applyIdentity(ph: PostHog, next: AnalyticsIdentity) {
 
 /** Revoke synchronously before rendering another school or account. */
 export function setPostHogIdentity(next: AnalyticsIdentity | null) {
+  sessionIdentity = next
+  syncIdentity()
+}
+
+// A notification may target another school while the remembered CSG session
+// is resolving. Neither the route nor the session can authorize capture alone.
+export function setPostHogDestinationAllowed(allowed: boolean) {
+  destinationAllowed = allowed
+  syncIdentity()
+}
+
+function syncIdentity() {
+  const next = destinationAllowed ? sessionIdentity : null
   if (!isPostHogEnabled) return
   if (!next) {
     identity = null
@@ -208,6 +223,8 @@ export const __testing = {
     loading = null
     scheduled = false
     queue.length = 0
+    destinationAllowed = true
+    sessionIdentity = null
     identity = null
     appliedIdentityKey = null
     recordingStarted = false

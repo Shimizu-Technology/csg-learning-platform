@@ -9,6 +9,7 @@ const mockIdentify = jest.fn();
 const mockReset = jest.fn();
 const mockOptOut = jest.fn();
 const mockCapture = jest.fn();
+const mockFetch = jest.fn().mockResolvedValue({ status: 200 });
 const mockInit = jest.fn();
 
 jest.mock('../session-provider', () => ({ useSession: () => mockSession }));
@@ -17,6 +18,7 @@ jest.mock('posthog-react-native', () => ({
   PostHogPersistedProperty: { Queue: 'queue' },
   default: class {
     constructor(...args: unknown[]) { mockInit(...args); }
+    fetch(...args: unknown[]) { return mockFetch(...args); }
     identify = mockIdentify;
     capture = mockCapture;
     reset = mockReset;
@@ -39,6 +41,9 @@ it('creates the native client only for CSG and stops direct and automatic events
     expect(mockInit).not.toHaveBeenCalled();
     mockSession.school.slug = 'csg';
     await screen.rerender(app());
+    const retained = analytics.analyticsClient!;
+    const request = () => retained.fetch('https://example.test/', { method: 'GET', headers: {} });
+    expect(mockInit.mock.calls[0][1].enableSessionReplay).toBe(false);
     expect(mockIdentify).toHaveBeenCalledWith('41', { role: 'student' });
     const capture = () => analytics.captureProductEvent('code_block_scrolled', { surface: 'lesson', overflow_bucket: 'short' });
     expect(capture()).toBe(true);
@@ -48,10 +53,15 @@ it('creates the native client only for CSG and stops direct and automatic events
     expect(mockReset).toHaveBeenCalled();
     expect(mockOptOut).toHaveBeenCalled();
     expect(capture()).toBe(false);
+    expect(mockIdentify).toHaveBeenCalledTimes(1);
+    expect((await request()).status).toBe(204);
+    expect(mockFetch).not.toHaveBeenCalled();
     expect(mockInit.mock.calls[0][1].before_send({ event: '$exception' })).toBeNull();
     mockSession.school.slug = 'csg';
     await screen.rerender(app());
     expect(capture()).toBe(true);
+    expect((await request()).status).toBe(200);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(mockInit).toHaveBeenCalledTimes(1);
     expect(mockCapture).toHaveBeenCalledTimes(2);
     await screen.unmount();

@@ -820,6 +820,26 @@ describe('AuthProvider grading drafts', () => {
     expect(gradingKeys()).toEqual([])
   })
 
+  it.each([false, true])('restores CSG after rejected sign-out only for the same session (changed=%s)', async changed => {
+    createSession.mockResolvedValue({ data: { ...session(41).data, school: { slug: 'csg' } } })
+    root = createRoot(document.createElement('div'))
+    let reject!: (error: Error) => void
+    authState.signOut = () => new Promise<void>((_, fail) => { reject = fail })
+    await render()
+    const pending = signOutProbe?.()
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
+    if (changed) {
+      authState.clerkUserId = 'other-account'
+      createSession.mockResolvedValue({ data: { ...session(77).data, school: { slug: 'actualize' } } })
+      await render()
+    }
+    await act(async () => {
+      reject(new Error('Clerk unavailable'))
+      await expect(pending).rejects.toThrow('Clerk unavailable')
+    })
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(changed ? null : expect.objectContaining({ kind: 'user', id: '41' }))
+  })
+
   it('allows new draft writes after rejected sign-out while keeping all speeds cleared', async () => {
     createSession.mockResolvedValue(session(41))
     container = document.createElement('div')

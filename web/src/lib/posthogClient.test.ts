@@ -147,6 +147,25 @@ describe('lazy PostHog client', () => {
       'identify:42', 'startSessionRecording', 'capture:allowed'])
   })
 
+  it('blocks a remembered CSG identity and replay while signing in for another school', async () => {
+    vi.stubEnv('VITE_PUBLIC_POSTHOG_KEY', 'phc_test')
+    vi.stubEnv('DEV', false)
+    const module = await import('./posthogClient')
+    const order: string[] = []
+    const fake = fakePostHog(order)
+    module.__testing.reset(async () => ({ default: fake as never }))
+    module.setPostHogIdentity({ kind: 'anonymous' })
+    await module.loadPostHog()
+    module.setPostHogDestinationAllowed(false)
+    module.setPostHogIdentity({ kind: 'user', id: '42', properties: {} })
+    expect(module.withPostHog(ph => ph.capture('blocked'))).toBe(false)
+    expect(order).toEqual(['init', 'reset', 'startSessionRecording', 'stop', 'reset'])
+    module.setPostHogIdentity(null)
+    module.setPostHogDestinationAllowed(true)
+    expect(fake.identify).not.toHaveBeenCalled()
+    expect(fake.startSessionRecording).toHaveBeenCalledOnce()
+  })
+
   it('bounds the queue while analytics is still loading', async () => {
     vi.stubEnv('VITE_PUBLIC_POSTHOG_KEY', 'phc_test')
     vi.stubGlobal('requestIdleCallback', () => 1)

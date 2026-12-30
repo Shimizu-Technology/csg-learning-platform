@@ -450,11 +450,23 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     if (!clerkSignOut) return
     setPostHogIdentity(null)
     sessionRequestRef.current?.abort()
+    const attempt = new AbortController()
+    sessionRequestRef.current = attempt
     inviteRequestRef.current = null
     if (clerkScopeRef.current) clearApiCacheForAccount(clerkScopeRef.current.slice('clerk:'.length))
-    await signOutViewer(clerkSignOut)
-    resetRealtimeConnection()
-  }, [clerkSignOut])
+    try {
+      await signOutViewer(clerkSignOut)
+      resetRealtimeConnection()
+    } catch (error) {
+      // Any new sync, switch or Clerk session invalidates the pending attempt.
+      if (!attempt.signal.aborted && resolvedSchoolRef.current === 'csg' && user && applicationUserIdRef.current === user.id) {
+        identifyCsgUser(user, enrollments)
+      }
+      throw error
+    } finally {
+      if (sessionRequestRef.current === attempt) sessionRequestRef.current = null
+    }
+  }, [clerkSignOut, user, enrollments])
 
   const saveTimeZone = useCallback(async (zone: string | null, source: 'auto' | 'manual', explicit: boolean, signal: AbortSignal) => {
     const response = await api.updateTimeZone({ time_zone: zone, time_zone_source: source, explicit }, signal)
