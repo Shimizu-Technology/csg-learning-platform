@@ -96,7 +96,7 @@
       "/src/app/"
     ],
     "transformIgnorePatterns": [
-      "node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|lucide-react-native|marked|standard-navigation|react-native-svg))"
+      "node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|lucide-react-native|marked|domutils|domhandler|dom-serializer|domelementtype|entities|standard-navigation|react-native-svg))"
     ],
     "setupFilesAfterEnv": [
       "<rootDir>/jest.setup.js"
@@ -104,6 +104,8 @@
   },
   "private": true,
   "overrides": {
-    "decode-uri-component": "$decode-uri-component"
+    "decode-uri-component": "$decode-uri-component",
+    "domutils": "4.1.2",
+    "node-forge": "1.6.0"
   }
 }
