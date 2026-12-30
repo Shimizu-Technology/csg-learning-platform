@@ -23,23 +23,15 @@ let loading: Promise<PostHog | null> | null = null
 let scheduled = false
 const queue: PostHogTask[] = []
 
-/**
- * Who analytics should attribute events to. PostHog persists the last
- * identified user in the browser, so queued events must not flush until the
- * current identity is applied: identify the signed-in user, or reset to an
- * anonymous id for a signed-out visitor. If the app never reports an identity
- * (for example Clerk fails to load), the queue flushes after a short wait.
- */
+// No identity means no SDK load, no queue and no replay. There is no timeout
+// fallback: an unresolved session may belong to a different school.
 export type AnalyticsIdentity =
   | { kind: 'anonymous' }
   | { kind: 'user'; id: string; properties: Record<string, string | number> }
 
-export const IDENTITY_WAIT_MS = 10_000
-
 let identity: AnalyticsIdentity | null = null
 let appliedIdentityKey: string | null = null
 let recordingStarted = false
-let identityWaiters: Array<() => void> = []
 
 function identityKey(next: AnalyticsIdentity) {
   return next.kind === 'user' ? `user:${next.id}:${JSON.stringify(next.properties)}` : 'anonymous'
@@ -50,6 +42,7 @@ function applyIdentity(ph: PostHog, next: AnalyticsIdentity) {
   if (key === appliedIdentityKey) return
   appliedIdentityKey = key
   try {
+    if (ph.config?.advanced_disable_feature_flags) ph.set_config({ advanced_disable_feature_flags: false })
     if (next.kind === 'user') ph.identify(next.id, next.properties)
     else ph.reset()
     if (!import.meta.env.DEV && !recordingStarted) {
@@ -61,23 +54,27 @@ function applyIdentity(ph: PostHog, next: AnalyticsIdentity) {
   }
 }
 
-/** Record the current identity. Never triggers a load by itself. */
-export function setPostHogIdentity(next: AnalyticsIdentity) {
+/** Revoke synchronously before rendering another school or account. */
+export function setPostHogIdentity(next: AnalyticsIdentity | null) {
   if (!isPostHogEnabled) return
+  if (!next) {
+    identity = null
+    queue.length = 0
+    if (!client || !appliedIdentityKey) return
+    appliedIdentityKey = null
+    recordingStarted = false
+    try {
+      client.stopSessionRecording()
+      // reset() normally schedules a flags request for the new anonymous id.
+      client.set_config({ advanced_disable_feature_flags: true })
+      client.reset(true)
+    } catch {
+      // The app gate and before_send remain closed even if the SDK fails.
+    }
+    return
+  }
   identity = next
-  identityWaiters.splice(0).forEach((resolve) => resolve())
   if (client) applyIdentity(client, next)
-}
-
-function waitForIdentity(): Promise<void> {
-  if (identity) return Promise.resolve()
-  return new Promise((resolve) => {
-    const timer = globalThis.setTimeout(resolve, IDENTITY_WAIT_MS)
-    identityWaiters.push(() => {
-      globalThis.clearTimeout(timer)
-      resolve()
-    })
-  })
 }
 
 /**
@@ -127,14 +124,22 @@ function flush(ready: PostHog) {
 }
 
 export function loadPostHog(): Promise<PostHog | null> {
-  if (!isPostHogEnabled || typeof window === 'undefined') return Promise.resolve(null)
+  if (!isPostHogEnabled || !identity || typeof window === 'undefined') return Promise.resolve(null)
   if (client) return Promise.resolve(client)
   if (!loading) {
     loading = importPostHog()
-      .then(async ({ default: posthog }) => {
+      .then(({ default: posthog }) => {
+        // A switch can finish while the dynamic import is in flight.
+        if (!identity) {
+          loading = null
+          scheduled = false
+          return null
+        }
         posthog.init(POSTHOG_KEY, {
           api_host: POSTHOG_HOST,
-          before_send: (event) => (event ? withoutHintHandoff(event) : event),
+          before_send: (event) => (identity && event ? withoutHintHandoff(event) : null),
+          // Don't leave a batch waiting to be sent from another school.
+          request_batching: false,
           capture_pageview: false,
           autocapture: false,
           // Keep replay disabled until applyIdentity() runs so shared browsers
@@ -148,8 +153,7 @@ export function loadPostHog(): Promise<PostHog | null> {
             if (import.meta.env.DEV) ph.opt_out_capturing()
           },
         })
-        await waitForIdentity()
-        if (identity) applyIdentity(posthog, identity)
+        applyIdentity(posthog, identity)
         client = posthog
         flush(posthog)
         return posthog
@@ -168,7 +172,7 @@ export function loadPostHog(): Promise<PostHog | null> {
 function scheduleLoad() {
   if (scheduled) return
   scheduled = true
-  const start = () => { void loadPostHog() }
+  const start = () => { scheduled = false; void loadPostHog() }
   if ('requestIdleCallback' in window) {
     window.requestIdleCallback(start, { timeout: IDLE_TIMEOUT_MS })
   } else {
@@ -182,7 +186,7 @@ export function isPostHogLoaded() {
 
 /** Run `task` with the PostHog client once it is loaded. No-op when analytics is disabled. */
 export function withPostHog(task: PostHogTask): boolean {
-  if (!isPostHogEnabled || typeof window === 'undefined') return false
+  if (!isPostHogEnabled || !identity || typeof window === 'undefined') return false
   if (client) {
     try {
       task(client)
@@ -207,7 +211,6 @@ export const __testing = {
     identity = null
     appliedIdentityKey = null
     recordingStarted = false
-    identityWaiters = []
     importPostHog = importer || (() => import('posthog-js'))
   },
   queued: () => queue.length,

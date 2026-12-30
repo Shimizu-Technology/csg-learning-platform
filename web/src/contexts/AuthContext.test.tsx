@@ -574,11 +574,12 @@ describe('AuthProvider analytics identity', () => {
     })
   }
 
-  const userIdentities = () => setPostHogIdentity.mock.calls.map(([identity]) => identity).filter((identity) => identity.kind === 'user')
+  const userIdentities = () => setPostHogIdentity.mock.calls.map(([identity]) => identity).filter((identity) => identity?.kind === 'user')
 
   it('reports the signed-in application user with role and active cohort', async () => {
     createSession.mockResolvedValue({
       data: {
+        school: { slug: 'csg' },
         user: { id: 41, role: 'student' },
         enrollments: [{ id: 17, cohort: { id: 9, name: 'Pilot', cohort_type: 'workshop', start_date: '2026-12-01', status: 'active' }, status: 'active', enrolled_at: '2026-12-01T00:00:00Z' }],
       },
@@ -588,12 +589,55 @@ describe('AuthProvider analytics identity', () => {
     expect(setPostHogIdentity).toHaveBeenCalledWith({ kind: 'user', id: '41', properties: { role: 'student', cohort_id: 9 } })
   })
 
-  it('reports an anonymous identity when Clerk is signed out', async () => {
+  it('leaves anonymous analytics to the public route when Clerk is signed out', async () => {
     authState.isSignedIn = false
     authState.clerkUserId = ''
     await renderProvider()
-    expect(setPostHogIdentity).toHaveBeenCalledWith({ kind: 'anonymous' })
+    expect(setPostHogIdentity).not.toHaveBeenCalledWith({ kind: 'anonymous' })
     expect(createSession).not.toHaveBeenCalled()
+  })
+
+  it.each(['actualize', undefined])('keeps analytics off for school %s even with a CSG membership', async (slug) => {
+    createSession.mockResolvedValue({ data: {
+      user: { id: 41, role: 'student' }, enrollments: [], school: { slug }, schools: [{ slug: 'csg' }],
+    } })
+    await renderProvider()
+    expect(userIdentities()).toEqual([])
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
+  })
+
+  it('tracks only the selected school for a dual member and clears on sign-out', async () => {
+    const schools = [{ slug: 'csg' }, { slug: 'actualize' }]
+    const session = (slug: string) => ({ data: {
+      user: { id: 41, role: 'student' }, enrollments: [], schools, school: { slug },
+    } })
+    createSession.mockResolvedValueOnce({ status: 403, errorCode: 'school_selection_required', schools })
+      .mockResolvedValueOnce(session('csg')).mockResolvedValueOnce(session('actualize')).mockResolvedValueOnce(session('csg'))
+    let select: ReturnType<typeof useAuthContext>['selectSchool']
+    function Probe() {
+      const { selectSchool } = useAuthContext()
+      useEffect(() => { select = selectSchool }, [selectSchool])
+      return null
+    }
+    root = createRoot(document.createElement('div'))
+    const render = () => act(async () => root?.render(<AuthProvider><Probe /></AuthProvider>))
+    await render()
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
+    await act(async () => { await select?.('csg') })
+    expect(userIdentities()).toHaveLength(1)
+    await act(async () => {
+      const switching = select?.('actualize')
+      // The picker navigates before the session response arrives.
+      expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
+      await switching
+    })
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
+    expect(userIdentities()).toHaveLength(1)
+    await act(async () => { await select?.('csg') })
+    expect(userIdentities()).toHaveLength(2)
+    authState.isSignedIn = false
+    await render()
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
   })
 
   it('does not report a user identity when the session request fails', async () => {

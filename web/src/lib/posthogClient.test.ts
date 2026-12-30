@@ -26,6 +26,7 @@ describe('lazy PostHog client', () => {
     const fake = { init: vi.fn(), capture: vi.fn(), reset: vi.fn(), startSessionRecording: vi.fn(), opt_out_capturing: vi.fn() }
     const importer = vi.fn(async () => ({ default: fake as never }))
     module.__testing.reset(importer)
+    module.setPostHogIdentity({ kind: 'anonymous' })
 
     expect(module.withPostHog((ph) => ph.capture('$pageview'))).toBe(true)
     module.withPostHog((ph) => ph.capture('second'))
@@ -33,7 +34,6 @@ describe('lazy PostHog client', () => {
     expect(module.__testing.queued()).toBe(2)
 
     idle.forEach((cb) => cb())
-    module.setPostHogIdentity({ kind: 'anonymous' })
     await module.loadPostHog()
     expect(importer).toHaveBeenCalledTimes(1)
     expect(fake.init).toHaveBeenCalledWith(
@@ -59,6 +59,8 @@ describe('lazy PostHog client', () => {
       reset: vi.fn(() => order.push('reset')),
       startSessionRecording: vi.fn(() => order.push('startSessionRecording')),
       capture: vi.fn((event: string) => order.push(`capture:${event}`)),
+      stopSessionRecording: vi.fn(() => order.push('stop')),
+      set_config: vi.fn(),
       opt_out_capturing: vi.fn(),
     }
   }
@@ -71,11 +73,9 @@ describe('lazy PostHog client', () => {
     const order: string[] = []
     module.__testing.reset(vi.fn(async () => ({ default: fakePostHog(order) as never })))
 
-    module.withPostHog((ph) => ph.capture('$pageview'))
-    const loading = module.loadPostHog()
-    await Promise.resolve()
     module.setPostHogIdentity({ kind: 'user', id: '42', properties: { role: 'student' } })
-    await loading
+    module.withPostHog((ph) => ph.capture('$pageview'))
+    await module.loadPostHog()
     expect(order).toEqual(['init', 'identify:42', 'startSessionRecording', 'capture:$pageview'])
     vi.unstubAllGlobals()
   })
@@ -88,8 +88,8 @@ describe('lazy PostHog client', () => {
     const order: string[] = []
     module.__testing.reset(vi.fn(async () => ({ default: fakePostHog(order) as never })))
 
-    module.withPostHog((ph) => ph.capture('$pageview'))
     module.setPostHogIdentity({ kind: 'anonymous' })
+    module.withPostHog((ph) => ph.capture('$pageview'))
     await module.loadPostHog()
     module.setPostHogIdentity({ kind: 'anonymous' })
     expect(order).toEqual(['init', 'reset', 'startSessionRecording', 'capture:$pageview'])
@@ -100,24 +100,51 @@ describe('lazy PostHog client', () => {
     vi.unstubAllGlobals()
   })
 
-  it('flushes after a bounded wait if the app never reports an identity without starting replay', async () => {
-    vi.useFakeTimers()
+  it('never imports for unresolved sessions and discards queued work during import', async () => {
     vi.stubEnv('VITE_PUBLIC_POSTHOG_KEY', 'phc_test')
-    vi.stubEnv('DEV', false)
     vi.stubGlobal('requestIdleCallback', () => 1)
     const module = await import('./posthogClient')
-    const order: string[] = []
-    module.__testing.reset(vi.fn(async () => ({ default: fakePostHog(order) as never })))
+    const fake = fakePostHog([])
+    const importer = vi.fn(async () => ({ default: fake as never }))
+    module.__testing.reset(importer)
+    const task = vi.fn()
+    expect(module.withPostHog(task)).toBe(false)
+    expect(await module.loadPostHog()).toBeNull()
+    expect(importer).not.toHaveBeenCalled()
 
-    module.withPostHog((ph) => ph.capture('$pageview'))
+    module.setPostHogIdentity({ kind: 'anonymous' })
+    module.withPostHog(task)
     const loading = module.loadPostHog()
-    await vi.advanceTimersByTimeAsync(module.IDENTITY_WAIT_MS - 1)
-    expect(order).toEqual(['init'])
-    await vi.advanceTimersByTimeAsync(1)
-    await loading
-    expect(order).toEqual(['init', 'capture:$pageview'])
-    vi.useRealTimers()
+    module.setPostHogIdentity(null)
+    expect(await loading).toBeNull()
+    expect(fake.init).not.toHaveBeenCalled()
+    expect(module.__testing.queued()).toBe(0)
+    module.setPostHogIdentity({ kind: 'user', id: '42', properties: {} })
+    await module.loadPostHog()
+    expect(fake.identify).toHaveBeenCalledOnce()
+    expect(task).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
+  })
+
+  it('stops replay, clears identity and blocks direct and SDK events until CSG resumes', async () => {
+    vi.stubEnv('VITE_PUBLIC_POSTHOG_KEY', 'phc_test')
+    vi.stubEnv('DEV', false)
+    const module = await import('./posthogClient')
+    const order: string[] = []
+    const fake = fakePostHog(order)
+    module.__testing.reset(async () => ({ default: fake as never }))
+    const user = { kind: 'user' as const, id: '42', properties: { role: 'student' } }
+    module.setPostHogIdentity(user)
+    await module.loadPostHog()
+    const options = (fake.init.mock.calls[0] as unknown[])[1] as { before_send: (event: unknown) => unknown }
+    module.setPostHogIdentity(null)
+    expect(module.withPostHog(ph => ph.capture('blocked'))).toBe(false)
+    expect(options.before_send({ event: '$exception' })).toBeNull()
+    expect(await module.loadPostHog()).toBeNull()
+    module.setPostHogIdentity(user)
+    module.withPostHog(ph => ph.capture('allowed'))
+    expect(order).toEqual(['init', 'identify:42', 'startSessionRecording', 'stop', 'reset',
+      'identify:42', 'startSessionRecording', 'capture:allowed'])
   })
 
   it('bounds the queue while analytics is still loading', async () => {
@@ -125,6 +152,7 @@ describe('lazy PostHog client', () => {
     vi.stubGlobal('requestIdleCallback', () => 1)
     const module = await import('./posthogClient')
     module.__testing.reset(vi.fn())
+    module.setPostHogIdentity({ kind: 'anonymous' })
     for (let i = 0; i < module.MAX_QUEUED_ANALYTICS_CALLS + 10; i += 1) module.withPostHog(() => {})
     expect(module.__testing.queued()).toBe(module.MAX_QUEUED_ANALYTICS_CALLS)
     vi.unstubAllGlobals()
@@ -135,6 +163,7 @@ describe('lazy PostHog client', () => {
     vi.stubGlobal('requestIdleCallback', () => 1)
     const module = await import('./posthogClient')
     module.__testing.reset(vi.fn(async () => { throw new Error('blocked') }))
+    module.setPostHogIdentity({ kind: 'anonymous' })
     module.withPostHog(() => {})
     expect(await module.loadPostHog()).toBeNull()
     expect(module.__testing.queued()).toBe(0)
