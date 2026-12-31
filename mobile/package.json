@@ -106,6 +106,9 @@
   "overrides": {
     "decode-uri-component": "$decode-uri-component",
     "domutils": "4.1.2",
-    "node-forge": "1.6.0"
+    "node-forge": "1.6.0",
+    "viem": {
+      "ws": "8.23.4"
+    }
   }
 }
