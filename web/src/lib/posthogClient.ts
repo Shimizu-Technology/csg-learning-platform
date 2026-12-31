@@ -200,7 +200,8 @@ export function isPostHogLoaded() {
 }
 
 /** Run `task` with the PostHog client once it is loaded. No-op when analytics is disabled. */
-export function withPostHog(task: PostHogTask): boolean {
+export function withPostHog(task: PostHogTask, expectedViewerId?: string): boolean {
+  if (expectedViewerId && (identity?.kind !== 'user' || identity.id !== expectedViewerId)) return false
   if (!isPostHogEnabled || !identity || typeof window === 'undefined') return false
   if (client) {
     try {

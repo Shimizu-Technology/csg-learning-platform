@@ -2,25 +2,37 @@
 // @vitest-environment-options {"url":"https://learn.codeschoolofguam.com/"}
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter, MemoryRouter, RouterProvider } from 'react-router-dom'
-import { expect, it, vi } from 'vitest'
+import { createBrowserRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router-dom'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { AppErrorBoundary, RouteErrorBoundary } from '../components/shared/AppErrorBoundary'
-import { AuthProvider } from '../contexts/AuthContext'
+import { api } from '../lib/api'
+import { AuthProvider, useAuthContext } from '../contexts/AuthContext'
 import { __testing, loadPostHog, withPostHog } from '../lib/posthogClient'
 import { PostHogPageView } from './PostHogProvider'
 
 vi.hoisted(() => vi.stubEnv('VITE_PUBLIC_POSTHOG_KEY', 'phc_test'))
+const clerk = vi.hoisted(() => ({ isLoaded: true, isSignedIn: false, userId: 'viewer' }))
 vi.mock('@clerk/clerk-react', () => ({
-  useAuth: () => ({ isLoaded: true, isSignedIn: false }),
+  useAuth: () => clerk,
   useUser: () => ({ user: null }),
 }))
 
-it.each(['route', 'root', 'blocked redirect'])('gates anonymous errors at the %s boundary', async scenario => {
+const excluded = '/sign-in?redirect_url=%2Fmessages%3Fschool_slug%3Dactualize'
+
+async function mountPage({ school, failOn, rootBoundary = false }: {
+  school?: string
+  failOn?: 'session' | 'navigation'
+  rootBoundary?: boolean
+} = {}) {
+  clerk.isSignedIn = !!school
+  if (school) vi.spyOn(api, 'createSession').mockResolvedValue({ data: {
+    school: { slug: school }, user: { id: 41, role: 'student' }, enrollments: [],
+  } } as never)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('requestIdleCallback', () => 1)
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const sdk = {
-    init: vi.fn(), reset: vi.fn(), capture: vi.fn(), captureException: vi.fn(),
+    init: vi.fn(), identify: vi.fn(), reset: vi.fn(), capture: vi.fn(), captureException: vi.fn(),
     stopSessionRecording: vi.fn(), set_config: vi.fn(),
   }
   __testing.reset(async () => ({ default: sdk as never }))
@@ -29,7 +41,9 @@ it.each(['route', 'root', 'blocked redirect'])('gates anonymous errors at the %s
   function Page() {
     const [broken, setBroken] = useState(false)
     crash = () => setBroken(true)
-    if (broken) throw error
+    const { user } = useAuthContext()
+    const location = useLocation()
+    if (broken || (failOn === 'session' && user) || (failOn === 'navigation' && location.pathname !== '/')) throw error
     return <PostHogPageView />
   }
   const router = createBrowserRouter([{
@@ -39,37 +53,83 @@ it.each(['route', 'root', 'blocked redirect'])('gates anonymous errors at the %s
   }])
   const container = document.createElement('div')
   const root = createRoot(container)
-  try {
-    await act(async () => root.render(
-      <AppErrorBoundary>
-        <AuthProvider>
-          {scenario === 'root' ? <MemoryRouter><Page /></MemoryRouter> : <RouterProvider router={router} />}
-        </AuthProvider>
-      </AppErrorBoundary>,
-    ))
-    expect(__testing.queued()).toBe(1)
-    if (scenario === 'blocked redirect') {
-      window.history.pushState(null, '', '/sign-in?redirect_url=%2Fmessages%3Fschool_slug%3Dactualize')
-    }
-    act(() => crash())
-    expect(container.querySelector('#app-error-title')).toBeTruthy()
-    await loadPostHog()
-    if (scenario === 'blocked redirect') {
-      expect(sdk.init).not.toHaveBeenCalled()
-    } else {
-      expect(sdk.captureException).toHaveBeenCalledExactlyOnceWith(error, expect.objectContaining({ source: 'react_error_boundary' }))
-    }
-    if (scenario === 'route') {
-      await act(async () => { await router.navigate('/dashboard') })
-      expect(container.querySelector('#app-error-title')).toBeNull()
-      expect(withPostHog(() => {})).toBe(false)
-    }
-  } finally {
+  onTestFinished(() => {
     act(() => root.unmount())
     router.dispose()
     window.history.replaceState(null, '', '/')
     __testing.reset()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+  await act(async () => root.render(
+    <AppErrorBoundary>
+      <AuthProvider>
+        {rootBoundary ? <MemoryRouter><Page /></MemoryRouter> : <RouterProvider router={router} />}
+      </AuthProvider>
+    </AppErrorBoundary>,
+  ))
+  return {
+    sdk, error,
+    crash: () => act(() => crash()),
+    navigate: (url: string) => act(async () => { await router.navigate(url) }),
+    fallback: () => container.querySelector('#app-error-title'),
   }
+}
+
+it.each(['route', 'root', 'blocked redirect'])('gates anonymous errors at the %s boundary', async scenario => {
+  const { sdk, error, crash, navigate, fallback } = await mountPage({ rootBoundary: scenario === 'root' })
+  expect(__testing.queued()).toBe(1)
+  if (scenario === 'blocked redirect') window.history.pushState(null, '', excluded)
+  crash()
+  expect(fallback()).toBeTruthy()
+  await loadPostHog()
+  if (scenario === 'blocked redirect') {
+    expect(sdk.init).not.toHaveBeenCalled()
+  } else {
+    expect(sdk.captureException).toHaveBeenCalledExactlyOnceWith(error, expect.objectContaining({ source: 'react_error_boundary' }))
+  }
+  if (scenario === 'route') {
+    await navigate('/dashboard')
+    expect(fallback()).toBeNull()
+    expect(withPostHog(() => {})).toBe(false)
+  }
+})
+
+it('reports a first-commit CSG route failure once, after identification', async () => {
+  const { sdk, error, fallback } = await mountPage({ school: 'csg', failOn: 'session' })
+  expect(fallback()).toBeTruthy()
+  expect(__testing.queued()).toBe(1)
+  await loadPostHog()
+  expect(sdk.identify).toHaveBeenCalledWith('41', { role: 'student' })
+  expect(sdk.captureException).toHaveBeenCalledExactlyOnceWith(error, expect.anything())
+  expect(sdk.identify).toHaveBeenCalledBefore(sdk.captureException)
+})
+
+it('drops a first-commit failure for a different school', async () => {
+  const { sdk, fallback } = await mountPage({ school: 'actualize', failOn: 'session' })
+  expect(fallback()).toBeTruthy()
+  expect(__testing.queued()).toBe(0)
+  await loadPostHog()
+  expect(sdk.init).not.toHaveBeenCalled()
+})
+
+it.each([
+  { from: 'CSG', school: 'csg', destination: excluded, allowed: false },
+  { from: 'CSG', school: 'csg', destination: '/terms', allowed: true },
+  { from: 'anonymous fallback', destination: excluded, allowed: false },
+  { from: 'anonymous fallback', destination: '/terms', allowed: true },
+  { from: 'anonymous fallback', destination: '/dashboard', allowed: false },
+])('checks a failed navigation from $from to $destination', async ({ school, destination, allowed }) => {
+  const { sdk, crash, navigate, fallback } = await mountPage({ school, failOn: 'navigation' })
+  await loadPostHog()
+  if (!school) {
+    crash()
+    expect(sdk.captureException).toHaveBeenCalledOnce()
+    sdk.captureException.mockClear()
+  }
+  await navigate(destination)
+  expect(fallback()).toBeTruthy()
+  expect(sdk.captureException).toHaveBeenCalledTimes(allowed ? 1 : 0)
+  expect(withPostHog(() => {})).toBe(allowed)
+  if (!allowed) expect(sdk.stopSessionRecording).toHaveBeenCalledOnce()
 })
