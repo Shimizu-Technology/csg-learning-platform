@@ -615,11 +615,17 @@ describe('AuthProvider analytics identity', () => {
       .mockResolvedValueOnce(session('csg')).mockResolvedValueOnce(session('actualize')).mockResolvedValueOnce(session('csg'))
     let select: ReturnType<typeof useAuthContext>['selectSchool']
     function Probe() {
-      const { selectSchool } = useAuthContext()
+      const { selectSchool, schoolSlug } = useAuthContext()
       useEffect(() => { select = selectSchool }, [selectSchool])
-      return null
+      return <span>{schoolSlug}</span>
     }
-    root = createRoot(document.createElement('div'))
+    container = document.createElement('div')
+    root = createRoot(container)
+    const visibleWhenIdentified: string[] = []
+    setPostHogIdentity.mockImplementation(identity => {
+      // An already loaded SDK takes its first replay snapshot synchronously.
+      if (identity?.kind === 'user') visibleWhenIdentified.push(container?.textContent ?? '')
+    })
     const render = () => act(async () => root?.render(<AuthProvider><Probe /></AuthProvider>))
     await render()
     expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
@@ -635,6 +641,7 @@ describe('AuthProvider analytics identity', () => {
     expect(userIdentities()).toHaveLength(1)
     await act(async () => { await select?.('csg') })
     expect(userIdentities()).toHaveLength(2)
+    expect(visibleWhenIdentified).toEqual(['csg', 'csg'])
     authState.isSignedIn = false
     await render()
     expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)

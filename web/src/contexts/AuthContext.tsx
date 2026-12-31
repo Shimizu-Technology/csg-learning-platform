@@ -29,7 +29,7 @@ import type { SelectableSchool, SessionEnrollment, User } from '../types/api'
 
 type UserData = User
 
-function identifyCsgUser(user: User, enrollments: SessionEnrollment[]) {
+function identifyCsgUser(user: Pick<User, 'id' | 'role'>, enrollments: SessionEnrollment[]) {
   if (!isPostHogEnabled) return
   const activeCohortId = enrollments.find((enrollment) => enrollment.status === 'active')?.cohort.id
   setPostHogIdentity({
@@ -156,16 +156,29 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     setSchoolSlug(null)
     setSchools([])
     setSchoolSelectionRequired(false)
+    // A public error screen may have replaced the pageview component.
+    // Revoke its anonymous session whenever Clerk leaves signed-out state.
+    if (isSignedIn !== false) setPostHogIdentity(null)
     if (isSignedIn) {
       awaitSchoolBrandSession(clerkUserId)
       setIsLoading(true)
     }
     return () => {
-      setPostHogIdentity(null)
+      if (isSignedIn) setPostHogIdentity(null)
       sessionRequestRef.current?.abort()
       sessionRequestRef.current = null
     }
   }, [clerkUserId, isSignedIn, sessionId])
+
+  // A loaded recorder snapshots the DOM synchronously. Only identify after
+  // React has committed the school change and removed the previous school.
+  const viewerId = user?.id
+  const viewerRole = user?.role
+  useLayoutEffect(() => {
+    if (!isLoaded || !isSignedIn || isLoading || schoolSlug !== 'csg' || resolvedSchoolRef.current !== 'csg') return
+    if (viewerId == null || !viewerRole || applicationUserIdRef.current !== viewerId) return
+    identifyCsgUser({ id: viewerId, role: viewerRole }, enrollments)
+  }, [isLoaded, isSignedIn, isLoading, schoolSlug, viewerId, viewerRole, enrollments])
 
   const runSessionSync = useCallback(async (clerkUserId: string, forceTokenRefresh: boolean, signal: AbortSignal, requestedSlug?: string, clerkSession?: string | null) => {
     try {
@@ -295,7 +308,6 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         setSessionError(null)
         setSessionErrorCode(null)
         setSessionSignupClosed(false)
-        if (resolvedSlug === 'csg') identifyCsgUser(res.data.user, res.data.enrollments)
         return true
       }
 

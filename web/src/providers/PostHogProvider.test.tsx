@@ -53,7 +53,8 @@ it.each(['redirect_url', 'redirect'])('blocks anonymous identity and pageviews f
   try {
     await render('actualize')
     expect(setDestination).toHaveBeenLastCalledWith(false)
-    expect(setIdentity).not.toHaveBeenCalled()
+    expect(setIdentity).toHaveBeenLastCalledWith(null)
+    expect(setIdentity).not.toHaveBeenCalledWith({ kind: 'anonymous' })
     expect(capture).not.toHaveBeenCalled()
     await render('csg')
     expect(setDestination).toHaveBeenLastCalledWith(true)
