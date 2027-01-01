@@ -467,6 +467,9 @@ Rails.application.routes.draw do
 
         # S3-backed recordings
         resources :recordings, only: [ :index, :show, :create, :update, :destroy ] do
+          resource :sharing, only: [ :show, :update ], controller: :recording_shares do
+            post :play
+          end
           get :lesson_options, on: :collection
           member do
             get :stream_url
@@ -480,6 +483,9 @@ Rails.application.routes.draw do
 
       # Enrollments with access overrides
       get "certificates/:code", to: "certificates#show"
+      post "public_recording/resolve", to: "public_recordings#resolve"
+      post "public_recording/play", to: "public_recordings#play"
+      get "public_recording/media", to: "public_recordings#media"
       get "calendar/feed.ics", to: "calendar_feeds#show", format: false
       resource :calendar_subscription, only: [ :show, :create, :destroy ], format: false do
         post :rotate

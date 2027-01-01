@@ -138,6 +138,10 @@ class S3Service
       nil
     end
 
+    def stream_range(key, first, last, &block)
+      s3_client.get_object(bucket: bucket_name, key: key, range: "bytes=#{first}-#{last}", &block)
+    end
+
     # Streams an object to the block in chunks, for building an archive
     # without holding it in memory. Raising from the block stops the
     # download. False when the object is missing.

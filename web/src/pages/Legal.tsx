@@ -104,6 +104,9 @@ export function PrivacyPolicyPage() {
 
       <AiFeatureDisclosureSection />
 
+      <h2>Shared recordings</h2>
+      <p>When a school enables recording links, teachers can share individual videos. Anyone with the link can watch and forward it. Course staff see student names and web play counts as learning records. We count public plays separately without linking them to an account, even if you are signed in. We use temporary codes derived from network addresses to limit traffic. Play records contain no IP addresses and are removed with the recording. Loading a YouTube player connects to YouTube, which processes information under its own privacy policy.</p>
+
       <h2>Security, retention, and deletion</h2>
       <p>Data is transmitted over encrypted connections and access is restricted by role. We retain active account and learning records for the educational program and retain limited records afterward when reasonably necessary for academic records, security, dispute resolution, legal obligations, or community safety. Retention may differ by record type.</p>
       <p>When your school uses cohort email, we keep named send records indefinitely as an audit history visible only to your school’s administrators. Each record stores the recipient, approved email template and occasion, send times, and delivery outcome. Short-lived replay data used to deliver a message is cleared once delivery settles or after the safe replay window.</p>

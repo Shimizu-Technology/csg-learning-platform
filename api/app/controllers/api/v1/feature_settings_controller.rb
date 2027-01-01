@@ -51,6 +51,9 @@ module Api
           raise ArgumentError, "School-only features cannot be overridden for a cohort"
         end
         context = current_school_context
+        if !context && features.key?("public_recording_links")
+          raise ArgumentError, "Recording links require an activated school"
+        end
         if !context && features.delete("calendar_subscriptions") == true
           raise ArgumentError, "School-only features require an activated school"
         end

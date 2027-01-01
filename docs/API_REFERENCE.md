@@ -395,6 +395,19 @@ States are `open`, `acknowledged`, `resolved`, and `canceled`. Terminal records 
 
 ## Hub Endpoints
 
+### Recording links and web plays
+
+The school-only `public_recording_links` switch defaults off. See [sharing and counting rules](specs/public-recording-links.md). All responses are private and uncached. Keep tokens out of logs.
+
+| Method | Path | Access | Result |
+|---|---|---|---|
+| GET | `/api/v1/cohorts/:cohort_id/recordings/:recording_id/sharing` | Teaching staff | Eligibility, revision, current token and counts. Page students with `after`. |
+| PATCH | Same path | Teaching staff | Send the revision and operation. Enable and replace require explicit confirmation. Stale revisions return 409. |
+| POST | Same path plus `/play` | Enrolled learner | Record one play per UUID. |
+| POST | `/api/v1/public_recording/resolve` | Link holder | Exchange the token for a playback session and either a media path or a YouTube ID. |
+| GET | `/api/v1/public_recording/media` | Temporary media ticket | Stream a private upload. Single byte ranges return 206. |
+| POST | `/api/v1/public_recording/play` | Link holder | Send the link token, session token and play UUID. No user attribution. |
+
 ### `GET /api/v1/recordings`
 
 Returns one normalized `items` list. Students receive published recordings across their active cohort enrollments; staff receive draft and published recordings across all active and upcoming cohorts. Each first-class item has a numeric `id`, stable `item_key`, cohort, status, recording date, media metadata, and `source` (`uploaded`, `youtube`, `vimeo`, `loom`, `direct`, or `external`). Students also receive their watch progress for every first-class source. Unmigrated settings links may temporarily appear with a synthetic string ID and do not support progress.

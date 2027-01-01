@@ -914,6 +914,140 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "sharing is opt-in, school scoped, anonymous, replaceable and revocable" do
+    rec = @csg_cohort.recordings.create!(title: "Private title", source_kind: "youtube",
+      source_url: "https://youtu.be/abcdefghijk", status: :published)
+    path = "/api/v1/cohorts/#{@csg_cohort.id}/recordings/#{rec.id}/sharing"
+    staff = headers_for(@csg_instructor, "csg")
+    learner = headers_for(@dual_learner, "csg")
+    get path, headers: staff
+    assert_response :not_found
+    settings = SchoolSetting.find_or_create_for_context!(SchoolContext.for_school(@csg_admin, @csg.id))
+    settings.update!(school_id: @csg.id, features: { public_recording_links: true })
+    get path, headers: learner
+    assert_response :forbidden
+    get path, headers: headers_for(@hafa_admin, "hafa")
+    assert_response :not_found
+    get path, headers: staff
+    assert_response :success
+    args = { revision: response.parsed_body["revision"], operation: "enable", confirmed: true }
+    patch path, headers: staff, params: args.merge(confirmed: false), as: :json
+    assert_response :unprocessable_entity
+    assert_empty RecordingShare.all
+    patch path, headers: staff, params: args, as: :json
+    assert_response :success
+    link = response.parsed_body
+    token = link.fetch("token")
+    assert_equal 43, token.length
+    assert_not_includes RecordingShare.last.attributes.to_s, token
+    patch path, headers: staff, params: args, as: :json
+    assert_response :conflict
+
+    resolve = "/api/v1/public_recording/resolve"
+    post resolve, params: { token: token }, as: :json
+    assert_response :success
+    assert_equal %w[session_token youtube], response.parsed_body.keys.sort
+    report = { token: token, session_token: response.parsed_body["session_token"], play_id: SecureRandom.uuid }
+    post "/api/v1/public_recording/play", params: report, as: :json
+    assert_response :unprocessable_entity
+    travel 6.seconds do
+      post "/api/v1/public_recording/play", params: report, headers: { "User-Agent" => "DemoBot" }, as: :json
+      assert_response :no_content
+      assert_empty RecordingPlay.all
+      2.times do
+        post "/api/v1/public_recording/play", params: report, headers: learner, as: :json
+        assert_response :no_content
+      end
+      assert_nil RecordingPlay.sole.user_id
+      assert_empty rec.watch_progresses
+      2.times do
+        post "#{path}/play", params: { play_id: SecureRandom.uuid }, headers: learner, as: :json
+        assert_response :no_content
+      end
+      get path, headers: staff
+      stats = response.parsed_body.fetch("stats")
+      assert_equal 3, stats["total"]
+      assert_equal 1, stats["anonymous"]
+      assert_equal [ { "name" => @dual_learner.full_name, "plays" => 2 } ], stats["students"]
+    end
+    patch path, headers: staff, params: args.merge(operation: "replace", revision: link["revision"]), as: :json
+    assert_response :success
+    replacement = response.parsed_body["token"]
+    post resolve, params: { token: token }, as: :json
+    assert_response :not_found
+    settings.update!(features: {})
+    settings.update!(features: { public_recording_links: true })
+    post resolve, params: { token: replacement }, as: :json
+    assert_response :not_found
+    assert_equal 3, RecordingPlay.count
+    get path, headers: staff
+    patch path, headers: staff, params: args.merge(revision: response.parsed_body["revision"]), as: :json
+    active = response.parsed_body
+    patch path, headers: staff, params: { revision: active["revision"], operation: "revoke" }, as: :json
+    assert_response :success
+    post resolve, params: { token: active.fetch("token") }, as: :json
+    assert_response :not_found
+    rec.destroy!
+    assert_empty RecordingPlay.all
+  end
+
+  test "sharing rejects drafts, external redirects and excessive traffic" do
+    SchoolSetting.find_or_create_for_context!(SchoolContext.for_school(@csg_admin, @csg.id))
+      .update!(school_id: @csg.id, features: { public_recording_links: true })
+    rec = @csg_cohort.recordings.create!(title: "Internal", source_kind: "youtube",
+      source_url: "https://youtu.be/abcdefghijk", status: :draft)
+    path = "/api/v1/cohorts/#{@csg_cohort.id}/recordings/#{rec.id}/sharing"
+    staff = headers_for(@csg_admin, "csg")
+    2.times do
+      get path, headers: staff
+      assert_equal false, response.parsed_body["eligible"]
+      patch path, headers: staff, params: { operation: "enable", revision: response.parsed_body["revision"], confirmed: true }, as: :json
+      assert_response :unprocessable_entity
+      rec.update!(source_kind: "external", source_url: "https://example.test/video", status: :published)
+    end
+    60.times do
+      post "/api/v1/public_recording/resolve", params: { token: "invalid" }, as: :json
+      assert_response :not_found
+    end
+    post "/api/v1/public_recording/resolve", params: { token: "invalid" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+  end
+
+  test "sharing an upload hides its key and checks the current grant on every byte range" do
+    SchoolSetting.find_or_create_for_context!(SchoolContext.for_school(@csg_admin, @csg.id))
+      .update!(school_id: @csg.id, features: { public_recording_links: true })
+    rec = @csg_cohort.recordings.create!(title: "Private title", source_kind: "uploaded", content_type: "video/mp4",
+      file_size: 100, s3_key: "recordings/cohort_#{@csg_cohort.id}/20270101000000_abcdef12_private.mp4", status: :published)
+    share = RecordingShare.new(recording: rec, school_id: @csg.id)
+    share.change_link!("enable")
+    post "/api/v1/public_recording/resolve", params: { token: share.token }, as: :json
+    assert_response :success
+    media = response.parsed_body.fetch("media")
+    assert_not_includes media, "private.mp4"
+    assert_not_includes media, share.token
+    original = S3Service.method(:stream_range)
+    S3Service.define_singleton_method(:stream_range) do |key, first, last, &block|
+      raise "Wrong object or range" unless key == rec.s3_key && first == 2 && last == 4
+      block.call("abc")
+    end
+    get media, headers: { "Range" => "bytes=2-4" }
+    assert_response :partial_content
+    assert_equal "bytes 2-4/100", response.headers["Content-Range"]
+    assert_equal "abc", response.body
+    travel 6.minutes do
+      get media
+      assert_response :not_found
+    end
+    rec.update!(status: :draft)
+    rec.update!(status: :published)
+    get media
+    assert_response :not_found
+    assert_nil share.reload.token
+  ensure
+    S3Service.define_singleton_method(:stream_range, original) if original
+  end
+
   private
 
   def headers_for(user, selector)

@@ -63,6 +63,7 @@ export function connectYouTubePlayback(
     requested = undefined
     send({ event: 'listening', id })
     command('addEventListener', 'onStateChange')
+    if (onMessage) command('addEventListener', 'onError')
     command('addEventListener', 'onPlaybackRateChange')
   }
   const unsubscribeRate = subscribePlaybackRate(userId, (saved) => {

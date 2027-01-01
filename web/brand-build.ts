@@ -47,6 +47,7 @@ export function schoolBrandPlugin(env: Record<string, string>): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const name = req.url?.split('?')[0].slice(1)
+        if (name === 'watch' || name === 'watch/') req.url = '/watch.html'
         if (!name || !files.includes(name)) return next()
         const types: Record<string, string> = { json: 'application/json', js: 'text/javascript', html: 'text/html', xml: 'application/xml', txt: 'text/plain' }
         res.setHeader('Content-Type', types[name.split('.').pop() || ''] || 'text/plain')

@@ -25,12 +25,12 @@ export const COHORT_OPT_IN_SWITCHES = new Set([
 ])
 
 // School-only switches cannot be overridden per cohort and require an activated school.
-export const SCHOOL_ONLY_SWITCHES = new Set(['class_templates', 'learning_skip_dates', 'calendar_subscriptions'])
+export const SCHOOL_ONLY_SWITCHES = new Set(['public_recording_links', 'class_templates', 'learning_skip_dates', 'calendar_subscriptions'])
 
 // Keep in sync with the rollout gates in FeatureSwitches::OWNER_ENABLE_ONLY.
-const OWNER_ENABLE_ONLY_SWITCHES = new Set(['calendar_subscriptions', 'class_templates', 'learning_skip_dates'])
+const OWNER_ENABLE_ONLY_SWITCHES = new Set(['public_recording_links', 'calendar_subscriptions', 'class_templates', 'learning_skip_dates'])
 // Switches the signed-in session reads from schoolFeatures; refresh it after they change.
-const SESSION_SWITCHES = ['class_templates', 'calendar_subscriptions'] as const
+const SESSION_SWITCHES = ['public_recording_links', 'class_templates', 'calendar_subscriptions'] as const
 
 type PausedCalendarLinksChoice = 'restore' | 'revoke'
 
@@ -47,7 +47,7 @@ export const FEATURE_SWITCH_GROUPS: Array<{
   {
     title: 'Sessions and recordings',
     description: 'Live meetings, office hours, and recorded class replays.',
-    keys: ['private_meetings', 'office_hours', 'attendance', 'recordings'],
+    keys: ['private_meetings', 'office_hours', 'attendance', 'recordings', 'public_recording_links'],
   },
   {
     title: 'Communication and support',
@@ -97,6 +97,10 @@ export const FEATURE_SWITCH_META: Record<string, FeatureSwitchInfo> = {
   office_hours: {
     label: 'Office hours',
     description: 'Shows scheduled live class and office-hour sessions on cohort calendars and Today.',
+  },
+  public_recording_links: {
+    label: 'Recording links and web plays',
+    description: 'Lets teaching staff share individual recordings without sign-in and see web play counts. Turning this off cancels all public links.',
   },
   recordings: {
     label: 'Recordings',
@@ -368,7 +372,10 @@ export function FeatureSettings({
         delete features.voice_dictation
       }
       if (ownerEnableRestricted) {
-        for (const key of OWNER_ENABLE_ONLY_SWITCHES) delete features[key]
+        for (const key of OWNER_ENABLE_ONLY_SWITCHES) {
+          if (key === 'public_recording_links' && data?.features[key] && features[key] === false) continue
+          delete features[key]
+        }
       }
       const result = await api.saveFeatureSettings(
         {
@@ -456,7 +463,8 @@ export function FeatureSettings({
                   {group.keys.map((key) => {
                     if (SCHOOL_ONLY_SWITCHES.has(key) && (cohortId || !schoolSlug)) return null
                     if (key === 'voice_dictation' && (!schoolSlug || (cohortId && !data.defaults.voice_dictation))) return null
-                    const unavailable = ownerEnableRestricted && OWNER_ENABLE_ONLY_SWITCHES.has(key)
+                    const canDisableLinks = key === 'public_recording_links' && data.features[key] && ownerEnableRestricted
+                    const unavailable = ownerEnableRestricted && OWNER_ENABLE_ONLY_SWITCHES.has(key) && !canDisableLinks
                     const voiceOwnerOnly = key === 'voice_dictation' && !cohortId && schoolSlug !== 'csg' && ownerEnableRestricted
                     const meta = FEATURE_SWITCH_META[key]
                     const descriptionId = `feature-help-${key}`
@@ -498,12 +506,12 @@ export function FeatureSettings({
                               Inherit → {COHORT_OPT_IN_SWITCHES.has(key) ? 'Off' : schoolOn ? 'On' : 'Off'}
                             </option>
                           )}
-                          <option value="on" disabled={voiceOwnerOnly}>On</option>
+                          <option value="on" disabled={voiceOwnerOnly || canDisableLinks}>On</option>
                           <option value="off">Off</option>
                         </select>
                         <span id={descriptionId} className="text-xs font-normal leading-5 text-ink-secondary">
                           {unavailable ? 'Not available for schools yet' : meta.description}
-                          {voiceOwnerOnly && ' Only the platform owner can turn this on.'}
+                          {(voiceOwnerOnly || canDisableLinks) && ' Only the platform owner can turn this on.'}
                           {cohortId && COHORT_OPT_IN_SWITCHES.has(key) && !schoolOn && (
                             <> Turn on at the school level first so this cohort can use it.</>
                           )}

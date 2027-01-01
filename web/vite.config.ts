@@ -19,6 +19,7 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     rollupOptions: {
+      input: ['index.html', 'watch.html'],
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return

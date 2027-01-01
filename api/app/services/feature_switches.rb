@@ -10,6 +10,7 @@ class FeatureSwitches
     "private_meetings" => true,
     "office_hours" => true,
     "recordings" => true,
+    "public_recording_links" => false,
     "class_channels" => true,
     "self_paced_peer_space" => false,
     "knowledge_checks" => true,
@@ -45,14 +46,14 @@ class FeatureSwitches
   COHORT_OPT_IN = %w[github_app github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions self_paced_peer_space learner_nudges certificates grade_progress_csv ai_grading_assistant ai_study_helper].freeze
   # These switches require an activated school. Voice dictation supports a class opt-out;
   # AI switches require explicit school approval + platform-owner school enablement + cohort opt-in.
-  SCHOOL_ONLY = %w[voice_dictation cohort_emails calendar_subscriptions class_templates learning_skip_dates ai_grading_assistant ai_study_helper].freeze
+  SCHOOL_ONLY = %w[public_recording_links voice_dictation cohort_emails calendar_subscriptions class_templates learning_skip_dates ai_grading_assistant ai_study_helper].freeze
   NON_OVERRIDABLE_AT_COHORT = (SCHOOL_ONLY - %w[voice_dictation ai_grading_assistant ai_study_helper]).freeze
   KEYS = DEFAULTS.keys.freeze
 
   # Remove calendar_subscriptions after the edge-log check and private calendar phase gate.
   # Remove class_templates at the class setup phase gate.
   # Remove learning_skip_dates from this list at the rollout decision.
-  OWNER_ENABLE_ONLY = %w[calendar_subscriptions class_templates learning_skip_dates voice_dictation ai_grading_assistant ai_study_helper].freeze
+  OWNER_ENABLE_ONLY = %w[public_recording_links calendar_subscriptions class_templates learning_skip_dates voice_dictation ai_grading_assistant ai_study_helper].freeze
 
   # Pass `school:` (from .school) when resolving many cohorts, to read the school setting once.
   def self.for(cohort: nil, school: nil)
@@ -79,7 +80,7 @@ class FeatureSwitches
 
   # Disabled opt-in switches added after the baseline stay implicit in existing
   # client payloads. The management endpoint still includes explicit defaults and overrides.
-  IMPLICIT_OFF_FOR_CLIENT = %w[certificates attendance cohort_emails calendar_subscriptions class_templates learning_skip_dates].freeze
+  IMPLICIT_OFF_FOR_CLIENT = %w[public_recording_links certificates attendance cohort_emails calendar_subscriptions class_templates learning_skip_dates].freeze
 
   def self.for_client(features, scoped_session: false)
     hidden = SERVER_ONLY + IMPLICIT_OFF_FOR_CLIENT.reject { |key| features[key] == true }
@@ -118,6 +119,7 @@ class FeatureSwitches
     end
     return DEFAULTS.merge(overrides.except(*SCHOOL_ONLY)) unless SchoolContext.enabled?
 
+    overrides.delete("public_recording_links") unless SchoolContext.active_slugs.include?(explicit_school_slug)
     overrides.delete("class_templates") unless SchoolContext.active_slugs.include?(school_slug)
     overrides.delete("learning_skip_dates") unless SchoolContext.active_slugs.include?(explicit_school_slug)
     unless SchoolContext.active_slugs.include?(explicit_school_slug)

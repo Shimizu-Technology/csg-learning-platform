@@ -26,6 +26,12 @@ class Recording < ApplicationRecord
   validate :source_url_is_secure, unless: :uploaded?
   validate :stored_video_object_is_attachable, if: -> { uploaded? && will_save_change_to_s3_key? }
 
+  after_update do
+    if school_id && (saved_change_to_status? || saved_change_to_source_url? || saved_change_to_s3_key? || saved_change_to_cohort_id?)
+      RecordingShare.revoke_all!(school_id, id)
+    end
+  end
+
   before_save :record_publication_date
   # Attachment saves lock the recording before touching join rows. Deletion
   # must take the same lock before dependent deletes to avoid a deadlock.

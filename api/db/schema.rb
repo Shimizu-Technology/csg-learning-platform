@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_060000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_01_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -2348,6 +2348,31 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_060000) do
     t.index ["user_id"], name: "index_push_subscriptions_on_user_id"
   end
 
+  create_table "recording_plays", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "recording_id", null: false
+    t.uuid "play_id", null: false
+    t.boolean "public_link", null: false
+    t.bigint "user_id"
+    t.datetime "created_at", null: false
+    t.index ["recording_id", "play_id"], name: "index_recording_plays_on_recording_id_and_play_id", unique: true
+    t.index ["school_id", "user_id"], name: "index_recording_plays_on_school_id_and_user_id"
+    t.check_constraint "NOT public_link OR user_id IS NULL", name: "anonymous_public_plays"
+  end
+
+  create_table "recording_shares", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "recording_id", null: false
+    t.uuid "revision", null: false
+    t.string "token_digest"
+    t.text "encrypted_token"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["recording_id"], name: "index_recording_shares_on_recording_id", unique: true
+    t.index ["token_digest"], name: "index_recording_shares_on_token_digest", unique: true
+    t.check_constraint "(token_digest IS NULL) = (encrypted_token IS NULL)", name: "recording_share_token_pair"
+  end
+
   create_table "recordings", force: :cascade do |t|
     t.bigint "cohort_id", null: false
     t.string "content_type"
@@ -3727,6 +3752,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_060000) do
   add_foreign_key "progresses", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_progresses_user_membership", validate: false
   add_foreign_key "progresses", "users"
   add_foreign_key "push_subscriptions", "users"
+  add_foreign_key "recording_plays", "recordings", column: ["school_id", "recording_id"], primary_key: ["school_id", "id"], on_delete: :cascade
+  add_foreign_key "recording_plays", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"]
+  add_foreign_key "recording_shares", "recordings", column: ["school_id", "recording_id"], primary_key: ["school_id", "id"], on_delete: :cascade
   add_foreign_key "recordings", "cohorts"
   add_foreign_key "recordings", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_recordings_cohort_school", validate: false
   add_foreign_key "recordings", "school_memberships", column: ["school_id", "uploaded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_recordings_uploaded_by_membership", validate: false

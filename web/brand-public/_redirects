@@ -9,5 +9,7 @@
 
 /.well-known/apple-app-site-association /.well-known/apple-app-site-association 200
 
+/watch  /watch.html  200
+
 # SPA fallback
 /*    /index.html   200

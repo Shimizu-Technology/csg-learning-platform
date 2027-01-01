@@ -5,6 +5,220 @@
     "version": "1.0.0"
   },
   "paths": {
+      "/api/v1/cohorts/{cohort_id}/recordings/{recording_id}/sharing": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "recording_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "get": {
+          "parameters": [
+            {
+              "name": "after",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "integer"
+              }
+            }
+          ],
+          "summary": "Teaching staff only. Current link and web plays",
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/RecordingSharing"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "patch": {
+          "summary": "Enable, replace or revoke a recording link",
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/RecordingSharing"
+                  }
+                }
+              }
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "operation",
+                    "confirmed",
+                    "revision"
+                  ],
+                  "properties": {
+                    "operation": {
+                      "type": "string",
+                      "enum": [
+                        "enable",
+                        "replace",
+                        "revoke"
+                      ]
+                    },
+                    "confirmed": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/v1/cohorts/{cohort_id}/recordings/{recording_id}/sharing/play": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "recording_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "post": {
+          "summary": "Report an authenticated learner play",
+          "responses": {
+            "204": {
+              "description": "Accepted"
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "play_id"
+                  ],
+                  "properties": {
+                    "play_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/v1/public_recording/resolve": {
+        "post": {
+          "summary": "Resolve or refresh a guest recording",
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/GuestRecording"
+                  }
+                }
+              }
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "token"
+                  ],
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/v1/public_recording/play": {
+        "post": {
+          "summary": "Report an anonymous play",
+          "responses": {
+            "204": {
+              "description": "Accepted"
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "token",
+                    "session_token",
+                    "play_id"
+                  ],
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    },
+                    "session_token": {
+                      "type": "string"
+                    },
+                    "play_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
     "/api/v1/cohorts/{cohort_id}/update_email": {
       "get": {
         "summary": "Signer choices, learner count and send window for emailing a cohort Update",
@@ -13547,6 +13761,114 @@
       }
     },
     "schemas": {
+        "RecordingSharing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "revision",
+            "token",
+            "eligible",
+            "stats"
+          ],
+          "properties": {
+            "revision": {
+              "type": "string"
+            },
+            "token": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "eligible": {
+              "type": "boolean"
+            },
+            "stats": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "total",
+                "anonymous",
+                "former",
+                "students",
+                "next_after",
+                "since"
+              ],
+              "properties": {
+                "total": {
+                  "type": "integer"
+                },
+                "anonymous": {
+                  "type": "integer"
+                },
+                "former": {
+                  "type": "integer"
+                },
+                "students": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "plays"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "plays": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                },
+                "next_after": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "since": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "GuestRecording": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "session_token"
+          ],
+          "properties": {
+            "session_token": {
+              "type": "string"
+            },
+            "media": {
+              "type": "string"
+            },
+            "youtube": {
+              "type": "string"
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "media"
+              ]
+            },
+            {
+              "required": [
+                "youtube"
+              ]
+            }
+          ]
+        },
       "CohortUpdateEmailOptions": {
         "type": "object",
         "properties": {
