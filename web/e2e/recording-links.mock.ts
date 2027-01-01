@@ -98,6 +98,7 @@ for (const width of [1280, 390]) {
     rejectChange = 409
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await expect(page.getByText('Sharing changed. Showing the latest settings.')).toBeVisible()
     expect(token).toBeNull()
     await toggle.click()
     await page.getByRole('button', { name: /I have permission/ }).click()

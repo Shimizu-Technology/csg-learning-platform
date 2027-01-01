@@ -1010,6 +1010,19 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     assert_equal "60", response.headers["Retry-After"]
   end
 
+  test "removing a membership clears play attribution only in that school" do
+    membership = @csg.school_memberships.create!(user: @hafa_only_student, role: :student, state: :active)
+    [ @csg_cohort, @hafa_cohort ].each do |cohort|
+      recording = cohort.recordings.create!(title: "Test", source_kind: "youtube",
+        source_url: "https://youtu.be/abcdefghijk", status: :published)
+      RecordingPlay.report(recording, SecureRandom.uuid, student: @hafa_only_student)
+    end
+
+    membership.destroy!
+    assert_nil RecordingPlay.find_by!(school_id: @csg.id).user_id
+    assert_equal @hafa_only_student.id, RecordingPlay.find_by!(school_id: @hafa.id).user_id
+  end
+
   test "completed deletion removes student attribution across schools and preserves play totals" do
     [ @csg_cohort, @hafa_cohort ].each do |cohort|
       recording = cohort.recordings.create!(title: "Test", source_kind: "youtube",

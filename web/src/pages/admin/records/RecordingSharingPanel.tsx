@@ -26,8 +26,9 @@ function Sharing({ detail }: { detail: RecordingDetail }) {
     let active = true
     api.recordingSharing(cohort, id).then(result => {
       if (!active) return
-      if (result.data) setData(result.data)
-      setMessage(result.data ? '' : 'Could not load sharing settings.')
+      if (!result.data) return setMessage('Could not load sharing settings.')
+      setData(result.data)
+      setMessage(refresh ? 'Sharing changed. Showing the latest settings.' : '')
     })
     return () => { active = false }
   }, [cohort, id, refresh])

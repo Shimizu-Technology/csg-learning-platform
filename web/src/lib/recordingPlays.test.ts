@@ -52,6 +52,28 @@ it('only counts a short clip played from the beginning', () => {
   expect(report).toHaveBeenCalledTimes(1)
 })
 
+it('allows a pause but no skipped footage in a four-second clip', () => {
+  const { plays, report, tick } = player()
+  tick(0)
+  tick(1)
+  tick(2, false)
+  tick(2, false)
+  tick(2)
+  tick(3)
+  expect(report).not.toHaveBeenCalled()
+  tick(4, false)
+  plays.end(4)
+  expect(report).toHaveBeenCalledTimes(1)
+
+  tick(0)
+  tick(1)
+  plays.seek()
+  tick(3)
+  tick(4, false)
+  plays.end(4)
+  expect(report).toHaveBeenCalledTimes(1)
+})
+
 it('requires advancing YouTube player time', () => {
   const report = vi.fn()
   const plays = recordingPlays(report)

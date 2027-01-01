@@ -8,7 +8,9 @@ class SchoolMembership < ApplicationRecord
   ROLES = %w[student instructor admin observer].freeze
   STATES = %w[pending active paused revoked].freeze
 
-  before_destroy { RecordingPlay.where(school_id: school_id, user_id: user_id).update_all(user_id: nil) }
+  before_destroy do
+    RecordingPlay.where(school_id: school_id, user_id: user_id).update_all(user_id: nil) if RecordingPlay.table_exists?
+  end
 
   belongs_to :school
   belongs_to :user
