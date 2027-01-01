@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState, useCal
 import type { ReactNode } from 'react'
 import { useAuth, useUser } from '@clerk/clerk-react'
 import { api, clearApiCache, clearApiCacheForAccount, setApiCacheScope, setApiSchoolSlug, setAuthTokenGetter } from '../lib/api'
-import { isPostHogEnabled, setPostHogIdentity } from '../lib/posthogClient'
+import { isPostHogEnabled, releasePostHogViewer, setPostHogIdentity } from '../lib/posthogClient'
 import { isAccessDeniedResponse } from '../lib/sessionAccess'
 import { clearComposerStateFromWindow } from '../lib/messageComposerState'
 import { peekController } from '../lib/peekController'
@@ -28,6 +28,16 @@ import { handoffMemory } from '../lib/hintHandoff'
 import type { SelectableSchool, SessionEnrollment, User } from '../types/api'
 
 type UserData = User
+
+function identifyCsgUser(user: Pick<User, 'id' | 'role'>, enrollments: SessionEnrollment[]) {
+  if (!isPostHogEnabled) return
+  const activeCohortId = enrollments.find((enrollment) => enrollment.status === 'active')?.cohort.id
+  setPostHogIdentity({
+    kind: 'user',
+    id: String(user.id),
+    properties: { role: user.role, ...(activeCohortId ? { cohort_id: activeCohortId } : {}) },
+  })
+}
 
 /** Peek-card summaries, related panels, record queues and remembered rosters are one viewer's facts: drop them, and any open card, when the account changes. */
 function forgetViewerSummaries() {
@@ -118,6 +128,14 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     })
   }, [getToken])
 
+  // On a full unmount the root error boundary can report one last error.
+  // A Clerk account/session change must still revoke before child effects.
+  const unmounting = useRef(false)
+  useLayoutEffect(() => {
+    unmounting.current = false
+    return () => { unmounting.current = true }
+  }, [])
+
   useLayoutEffect(() => {
     const scope = clerkUserId ? `clerk:${clerkUserId}` : null
     if (scope !== clerkScopeRef.current) {
@@ -146,15 +164,32 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     setSchoolSlug(null)
     setSchools([])
     setSchoolSelectionRequired(false)
+    // A public error screen may have replaced the pageview component.
+    // Revoke its anonymous session whenever Clerk leaves signed-out state.
+    if (isSignedIn !== false) setPostHogIdentity(null)
     if (isSignedIn) {
       awaitSchoolBrandSession(clerkUserId)
       setIsLoading(true)
     }
     return () => {
+      if (isSignedIn) {
+        if (unmounting.current) releasePostHogViewer()
+        else setPostHogIdentity(null)
+      }
       sessionRequestRef.current?.abort()
       sessionRequestRef.current = null
     }
   }, [clerkUserId, isSignedIn, sessionId])
+
+  // A loaded recorder snapshots the DOM synchronously. Only identify after
+  // React has committed the school change and removed the previous school.
+  const viewerId = user?.id
+  const viewerRole = user?.role
+  useLayoutEffect(() => {
+    if (!isLoaded || !isSignedIn || isLoading || schoolSlug !== 'csg' || resolvedSchoolRef.current !== 'csg') return
+    if (viewerId == null || !viewerRole || applicationUserIdRef.current !== viewerId) return
+    identifyCsgUser({ id: viewerId, role: viewerRole }, enrollments)
+  }, [isLoaded, isSignedIn, isLoading, schoolSlug, viewerId, viewerRole, enrollments])
 
   const runSessionSync = useCallback(async (clerkUserId: string, forceTokenRefresh: boolean, signal: AbortSignal, requestedSlug?: string, clerkSession?: string | null) => {
     try {
@@ -200,6 +235,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       }
       if (!requestedSlug && schoolSlug && res.status === 403 && res.errorCode === 'school_access_required') {
         // A remembered membership may have been disabled or revoked.
+        setPostHogIdentity(null)
         selectorRef.current = null
         rememberSchoolSelection(clerkUserId, null)
         res = await api.createSession({ forceTokenRefresh, schoolSlug: null, signal })
@@ -219,6 +255,9 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       }
       if (res.data?.user) {
         const resolvedSlug = res.data.school?.slug ?? null
+        // Only the session response authorizes capture, never a membership
+        // list, a remembered selector or the default brand.
+        if (resolvedSlug !== 'csg') setPostHogIdentity(null)
         const memberships = res.data.schools ?? []
         const selector = resolvedSlug === 'csg' && !schoolSlug && memberships.length < 2 ? null : resolvedSlug
         // The school-keyed routes remount after this commit. Invalidate the old
@@ -280,17 +319,10 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         setSessionError(null)
         setSessionErrorCode(null)
         setSessionSignupClosed(false)
-        if (isPostHogEnabled) {
-          const activeCohortId = res.data.enrollments.find((enrollment) => enrollment.status === 'active')?.cohort.id
-          setPostHogIdentity({
-            kind: 'user',
-            id: String(res.data.user.id),
-            properties: { role: res.data.user.role, ...(activeCohortId ? { cohort_id: activeCohortId } : {}) },
-          })
-        }
         return true
       }
 
+      setPostHogIdentity(null)
       const needsSchool = res.status === 403 && res.errorCode === 'school_selection_required'
       const memberships = needsSchool ? res.schools ?? (await api.getMySchools()).data?.schools ?? [] : []
       if (signal.aborted) return false
@@ -331,6 +363,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (signal.aborted) return false
       if (requestedSlug) throw err
+      setPostHogIdentity(null)
       console.error('Session sync failed:', err)
       resetSchoolBrand()
       setMaintenanceExempt(false)
@@ -359,12 +392,19 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     if (switchingRef.current || slug === schoolSlug || !schools.some((school) => school.slug === slug)) return false
     const attempt = Symbol()
     switchingRef.current = attempt
+    setPostHogIdentity(null)
     try {
       return await syncSession(false, slug)
+    } catch (error) {
+      // Rejected switches leave the previous school selected.
+      if (switchingRef.current === attempt && resolvedSchoolRef.current === 'csg' && user) {
+        identifyCsgUser(user, enrollments)
+      }
+      throw error
     } finally {
       if (switchingRef.current === attempt) switchingRef.current = null
     }
-  }, [schoolSlug, schools, syncSession])
+  }, [schoolSlug, schools, syncSession, user, enrollments])
 
   useEffect(() => {
     if (!isLoaded) return
@@ -386,9 +426,6 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       setSessionSignupClosed(false)
       setAccessDenied(false)
       setIsLoading(false)
-      // Signed out: drop any identity persisted from an earlier session before
-      // queued events flush. Recording it does not load analytics by itself.
-      if (isPostHogEnabled) setPostHogIdentity({ kind: 'anonymous' })
       return
     }
 
@@ -399,6 +436,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     if (!isLoaded || !clerkUserId) return
     const recheck = () => {
       if (switchingRef.current) return
+      setPostHogIdentity(null)
       awaitSchoolBrandSession()
       setIsLoading(true)
       void syncSession(true)
@@ -433,12 +471,25 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     if (!clerkSignOut) return
+    setPostHogIdentity(null)
     sessionRequestRef.current?.abort()
+    const attempt = new AbortController()
+    sessionRequestRef.current = attempt
     inviteRequestRef.current = null
     if (clerkScopeRef.current) clearApiCacheForAccount(clerkScopeRef.current.slice('clerk:'.length))
-    await signOutViewer(clerkSignOut)
-    resetRealtimeConnection()
-  }, [clerkSignOut])
+    try {
+      await signOutViewer(clerkSignOut)
+      resetRealtimeConnection()
+    } catch (error) {
+      // Any new sync, switch or Clerk session invalidates the pending attempt.
+      if (!attempt.signal.aborted && resolvedSchoolRef.current === 'csg' && user && applicationUserIdRef.current === user.id) {
+        identifyCsgUser(user, enrollments)
+      }
+      throw error
+    } finally {
+      if (sessionRequestRef.current === attempt) sessionRequestRef.current = null
+    }
+  }, [clerkSignOut, user, enrollments])
 
   const saveTimeZone = useCallback(async (zone: string | null, source: 'auto' | 'manual', explicit: boolean, signal: AbortSignal) => {
     const response = await api.updateTimeZone({ time_zone: zone, time_zone_source: source, explicit }, signal)

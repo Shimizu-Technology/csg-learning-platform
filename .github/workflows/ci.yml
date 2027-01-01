@@ -456,6 +456,36 @@ jobs:
         if: ${{ vars.VITE_CLERK_PUBLISHABLE_KEY == '' }}
         run: echo "::notice::Set the VITE_CLERK_PUBLISHABLE_KEY repository variable to enable Playwright accessibility tests in CI."
 
+  school_analytics:
+    needs: changes
+    if: needs.changes.outputs.run_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ./web
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Build with fake Clerk and a test analytics key
+        run: VITE_PUBLIC_POSTHOG_KEY=phc_test npx vite build --config e2e/school-invitation/vite.config.ts --outDir dist/analytics
+      - name: Verify school analytics in Chromium and WebKit at 390 and 1280 px
+        run: npx playwright test --config playwright.analytics.config.ts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: school-analytics
+          path: web/test-results/analytics/
+          retention-days: 7
+
   mobile:
     timeout-minutes: 15
     needs: changes

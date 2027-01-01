@@ -1,5 +1,6 @@
 import type { PostHog } from 'posthog-js'
 import { HINT_HANDOFF_MARKER } from './hintHandoff'
+import { allowsPostHogDestination, isPublicCsgPage } from './posthogDestination'
 
 /**
  * PostHog is loaded on demand so the signed-out landing and sign-in pages do
@@ -13,7 +14,7 @@ const POSTHOG_HOST = import.meta.env.VITE_PUBLIC_POSTHOG_HOST || 'https://us.i.p
 
 export const isPostHogEnabled = Boolean(POSTHOG_KEY && POSTHOG_KEY !== 'YOUR_POSTHOG_KEY')
 
-type PostHogTask = (client: PostHog) => void
+export type PostHogTask = (client: PostHog) => void
 
 export const MAX_QUEUED_ANALYTICS_CALLS = 50
 const IDLE_TIMEOUT_MS = 4000
@@ -23,36 +24,49 @@ let loading: Promise<PostHog | null> | null = null
 let scheduled = false
 const queue: PostHogTask[] = []
 
-/**
- * Who analytics should attribute events to. PostHog persists the last
- * identified user in the browser, so queued events must not flush until the
- * current identity is applied: identify the signed-in user, or reset to an
- * anonymous id for a signed-out visitor. If the app never reports an identity
- * (for example Clerk fails to load), the queue flushes after a short wait.
- */
+// No identity means no SDK load, no queue and no replay. There is no timeout
+// fallback: an unresolved session may belong to a different school.
 export type AnalyticsIdentity =
   | { kind: 'anonymous' }
   | { kind: 'user'; id: string; properties: Record<string, string | number> }
 
-export const IDENTITY_WAIT_MS = 10_000
-
+let destinationAllowed = true
+let sessionIdentity: AnalyticsIdentity | null = null
 let identity: AnalyticsIdentity | null = null
+type Departure = { viewer: AnalyticsIdentity; href: string; claimed: boolean }
+let departingViewer: Departure | null = null
 let appliedIdentityKey: string | null = null
 let recordingStarted = false
-let identityWaiters: Array<() => void> = []
 
 function identityKey(next: AnalyticsIdentity) {
   return next.kind === 'user' ? `user:${next.id}:${JSON.stringify(next.properties)}` : 'anonymous'
 }
 
-function applyIdentity(ph: PostHog, next: AnalyticsIdentity) {
+// A root fallback has no route effects. Back navigation or a new invitation
+// can invalidate the current identity while the SDK loads or the queue drains.
+function allowedIdentity() {
+  if (!identity || typeof window === 'undefined') return null
+  const { href, pathname, search } = window.location
+  if ((!departingViewer || departingViewer.href === href)
+    && (identity.kind === 'user' || isPublicCsgPage(pathname))
+    && allowsPostHogDestination(search)) return identity
+
+  // Drop queued work and stop replay until the route gate explicitly reopens.
+  setPostHogDestinationAllowed(false)
+  return null
+}
+
+function applyIdentity(ph: PostHog) {
+  const next = allowedIdentity()
+  if (!next) return
   const key = identityKey(next)
   if (key === appliedIdentityKey) return
   appliedIdentityKey = key
   try {
+    if (ph.config?.advanced_disable_feature_flags) ph.set_config({ advanced_disable_feature_flags: false })
     if (next.kind === 'user') ph.identify(next.id, next.properties)
     else ph.reset()
-    if (!import.meta.env.DEV && !recordingStarted) {
+    if (!departingViewer && !import.meta.env.DEV && !recordingStarted && allowedIdentity() === next) {
       recordingStarted = true
       ph.startSessionRecording?.()
     }
@@ -61,23 +75,75 @@ function applyIdentity(ph: PostHog, next: AnalyticsIdentity) {
   }
 }
 
-/** Record the current identity. Never triggers a load by itself. */
-export function setPostHogIdentity(next: AnalyticsIdentity) {
-  if (!isPostHogEnabled) return
-  identity = next
-  identityWaiters.splice(0).forEach((resolve) => resolve())
-  if (client) applyIdentity(client, next)
+/** Revoke synchronously before rendering another school or account. */
+export function setPostHogIdentity(next: AnalyticsIdentity | null) {
+  departingViewer = null
+  sessionIdentity = next
+  syncIdentity()
 }
 
-function waitForIdentity(): Promise<void> {
-  if (identity) return Promise.resolve()
-  return new Promise((resolve) => {
-    const timer = globalThis.setTimeout(resolve, IDENTITY_WAIT_MS)
-    identityWaiters.push(() => {
-      globalThis.clearTimeout(timer)
-      resolve()
-    })
+// React removes AuthProvider before the root boundary's componentDidCatch.
+// Only that same commit can claim the already-authorized user for a final
+// exception. Normal session changes revoke synchronously via setPostHogIdentity.
+export function releasePostHogViewer() {
+  if (identity?.kind !== 'user') return setPostHogIdentity(null)
+  const departure = { viewer: identity, href: window.location.href, claimed: false }
+  departingViewer = departure
+  queue.length = 0
+  queueMicrotask(() => {
+    if (departingViewer === departure && !departure.claimed) setPostHogIdentity(null)
   })
+}
+
+export function reportDepartingViewerError(task: PostHogTask) {
+  const departure = departingViewer
+  if (!departure || departure.claimed || departure.viewer !== identity) return false
+  departure.claimed = true
+  // An idle SDK may still need to load. Only the exception can run while
+  // departing, and a new session cancels the pending report and reset.
+  const report = (ph: PostHog | null) => {
+    if (departure !== departingViewer) return
+    try {
+      if (ph && allowedIdentity() === departure.viewer) task(ph)
+    } catch {
+      // Analytics must never break the recovery screen.
+    } finally {
+      setPostHogIdentity(null)
+    }
+  }
+  if (client) report(client)
+  else void loadPostHog().then(report)
+  return true
+}
+
+// A notification may target another school while the remembered CSG session
+// is resolving. Neither the route nor the session can authorize capture alone.
+export function setPostHogDestinationAllowed(allowed: boolean) {
+  destinationAllowed = allowed
+  syncIdentity()
+}
+
+function syncIdentity() {
+  const next = destinationAllowed ? sessionIdentity : null
+  if (!isPostHogEnabled) return
+  if (!next) {
+    identity = null
+    queue.length = 0
+    if (!client || !appliedIdentityKey) return
+    appliedIdentityKey = null
+    recordingStarted = false
+    try {
+      client.stopSessionRecording()
+      // reset() normally schedules a flags request for the new anonymous id.
+      client.set_config({ advanced_disable_feature_flags: true })
+      client.reset(true)
+    } catch {
+      // The app gate and before_send remain closed even if the SDK fails.
+    }
+    return
+  }
+  identity = next
+  if (client) applyIdentity(client)
 }
 
 /**
@@ -116,7 +182,7 @@ type Importer = () => Promise<{ default: PostHog }>
 let importPostHog: Importer = () => import('posthog-js')
 
 function flush(ready: PostHog) {
-  while (queue.length > 0) {
+  while (queue.length > 0 && allowedIdentity()) {
     const task = queue.shift()!
     try {
       task(ready)
@@ -127,14 +193,22 @@ function flush(ready: PostHog) {
 }
 
 export function loadPostHog(): Promise<PostHog | null> {
-  if (!isPostHogEnabled || typeof window === 'undefined') return Promise.resolve(null)
+  if (!isPostHogEnabled || !allowedIdentity()) return Promise.resolve(null)
   if (client) return Promise.resolve(client)
   if (!loading) {
     loading = importPostHog()
-      .then(async ({ default: posthog }) => {
+      .then(({ default: posthog }) => {
+        // A switch can finish while the dynamic import is in flight.
+        if (!allowedIdentity()) {
+          loading = null
+          scheduled = false
+          return null
+        }
         posthog.init(POSTHOG_KEY, {
           api_host: POSTHOG_HOST,
-          before_send: (event) => (event ? withoutHintHandoff(event) : event),
+          before_send: (event) => (event && allowedIdentity() ? withoutHintHandoff(event) : null),
+          // Don't leave a batch waiting to be sent from another school.
+          request_batching: false,
           capture_pageview: false,
           autocapture: false,
           // Keep replay disabled until applyIdentity() runs so shared browsers
@@ -148,9 +222,8 @@ export function loadPostHog(): Promise<PostHog | null> {
             if (import.meta.env.DEV) ph.opt_out_capturing()
           },
         })
-        await waitForIdentity()
-        if (identity) applyIdentity(posthog, identity)
         client = posthog
+        applyIdentity(posthog)
         flush(posthog)
         return posthog
       })
@@ -168,7 +241,7 @@ export function loadPostHog(): Promise<PostHog | null> {
 function scheduleLoad() {
   if (scheduled) return
   scheduled = true
-  const start = () => { void loadPostHog() }
+  const start = () => { scheduled = false; void loadPostHog() }
   if ('requestIdleCallback' in window) {
     window.requestIdleCallback(start, { timeout: IDLE_TIMEOUT_MS })
   } else {
@@ -181,8 +254,10 @@ export function isPostHogLoaded() {
 }
 
 /** Run `task` with the PostHog client once it is loaded. No-op when analytics is disabled. */
-export function withPostHog(task: PostHogTask): boolean {
-  if (!isPostHogEnabled || typeof window === 'undefined') return false
+export function withPostHog(task: PostHogTask, expectedViewerId?: string): boolean {
+  if (departingViewer) return false
+  if (expectedViewerId && (identity?.kind !== 'user' || identity.id !== expectedViewerId)) return false
+  if (!isPostHogEnabled || !allowedIdentity()) return false
   if (client) {
     try {
       task(client)
@@ -204,10 +279,12 @@ export const __testing = {
     loading = null
     scheduled = false
     queue.length = 0
+    destinationAllowed = true
+    sessionIdentity = null
+    departingViewer = null
     identity = null
     appliedIdentityKey = null
     recordingStarted = false
-    identityWaiters = []
     importPostHog = importer || (() => import('posthog-js'))
   },
   queued: () => queue.length,

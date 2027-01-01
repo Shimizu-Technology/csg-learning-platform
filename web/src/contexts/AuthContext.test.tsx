@@ -57,7 +57,7 @@ const clearRecordRelatedCache = vi.hoisted(() => vi.fn())
 vi.mock('../lib/recordRelatedCache', () => ({ clearRecordRelatedCache }))
 
 const setPostHogIdentity = vi.hoisted(() => vi.fn())
-vi.mock('../lib/posthogClient', () => ({ isPostHogEnabled: true, setPostHogIdentity }))
+vi.mock('../lib/posthogClient', () => ({ isPostHogEnabled: true, releasePostHogViewer: vi.fn(), setPostHogIdentity }))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -574,11 +574,12 @@ describe('AuthProvider analytics identity', () => {
     })
   }
 
-  const userIdentities = () => setPostHogIdentity.mock.calls.map(([identity]) => identity).filter((identity) => identity.kind === 'user')
+  const userIdentities = () => setPostHogIdentity.mock.calls.map(([identity]) => identity).filter((identity) => identity?.kind === 'user')
 
   it('reports the signed-in application user with role and active cohort', async () => {
     createSession.mockResolvedValue({
       data: {
+        school: { slug: 'csg' },
         user: { id: 41, role: 'student' },
         enrollments: [{ id: 17, cohort: { id: 9, name: 'Pilot', cohort_type: 'workshop', start_date: '2026-12-01', status: 'active' }, status: 'active', enrolled_at: '2026-12-01T00:00:00Z' }],
       },
@@ -588,12 +589,62 @@ describe('AuthProvider analytics identity', () => {
     expect(setPostHogIdentity).toHaveBeenCalledWith({ kind: 'user', id: '41', properties: { role: 'student', cohort_id: 9 } })
   })
 
-  it('reports an anonymous identity when Clerk is signed out', async () => {
+  it('leaves anonymous analytics to the public route when Clerk is signed out', async () => {
     authState.isSignedIn = false
     authState.clerkUserId = ''
     await renderProvider()
-    expect(setPostHogIdentity).toHaveBeenCalledWith({ kind: 'anonymous' })
+    expect(setPostHogIdentity).not.toHaveBeenCalledWith({ kind: 'anonymous' })
     expect(createSession).not.toHaveBeenCalled()
+  })
+
+  it.each(['actualize', undefined])('keeps analytics off for school %s even with a CSG membership', async (slug) => {
+    createSession.mockResolvedValue({ data: {
+      user: { id: 41, role: 'student' }, enrollments: [], school: { slug }, schools: [{ slug: 'csg' }],
+    } })
+    await renderProvider()
+    expect(userIdentities()).toEqual([])
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
+  })
+
+  it('tracks only the selected school for a dual member and clears on sign-out', async () => {
+    const schools = [{ slug: 'csg' }, { slug: 'actualize' }]
+    const session = (slug: string) => ({ data: {
+      user: { id: 41, role: 'student' }, enrollments: [], schools, school: { slug },
+    } })
+    createSession.mockResolvedValueOnce({ status: 403, errorCode: 'school_selection_required', schools })
+      .mockResolvedValueOnce(session('csg')).mockResolvedValueOnce(session('actualize')).mockResolvedValueOnce(session('csg'))
+    let select: ReturnType<typeof useAuthContext>['selectSchool']
+    function Probe() {
+      const { selectSchool, schoolSlug } = useAuthContext()
+      useEffect(() => { select = selectSchool }, [selectSchool])
+      return <span>{schoolSlug}</span>
+    }
+    container = document.createElement('div')
+    root = createRoot(container)
+    const visibleWhenIdentified: string[] = []
+    setPostHogIdentity.mockImplementation(identity => {
+      // An already loaded SDK takes its first replay snapshot synchronously.
+      if (identity?.kind === 'user') visibleWhenIdentified.push(container?.textContent ?? '')
+    })
+    const render = () => act(async () => root?.render(<AuthProvider><Probe /></AuthProvider>))
+    await render()
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
+    await act(async () => { await select?.('csg') })
+    expect(userIdentities()).toHaveLength(1)
+    await act(async () => {
+      const switching = select?.('actualize')
+      // The picker navigates before the session response arrives.
+      expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
+      await switching
+    })
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
+    expect(userIdentities()).toHaveLength(1)
+    await act(async () => { await select?.('csg') })
+    expect(userIdentities()).toHaveLength(2)
+    expect(visibleWhenIdentified).toEqual(['csg', 'csg'])
+    authState.isSignedIn = false
+    await render()
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
   })
 
   it('does not report a user identity when the session request fails', async () => {
@@ -774,6 +825,26 @@ describe('AuthProvider grading drafts', () => {
     expect(writeGradingDraft(41, draft(2), scheduledIn)).toBe(false)
     expect(writeGradingDraft(41, draft(4))).toBe(false)
     expect(gradingKeys()).toEqual([])
+  })
+
+  it.each([false, true])('restores CSG after rejected sign-out only for the same session (changed=%s)', async changed => {
+    createSession.mockResolvedValue({ data: { ...session(41).data, school: { slug: 'csg' } } })
+    root = createRoot(document.createElement('div'))
+    let reject!: (error: Error) => void
+    authState.signOut = () => new Promise<void>((_, fail) => { reject = fail })
+    await render()
+    const pending = signOutProbe?.()
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(null)
+    if (changed) {
+      authState.clerkUserId = 'other-account'
+      createSession.mockResolvedValue({ data: { ...session(77).data, school: { slug: 'actualize' } } })
+      await render()
+    }
+    await act(async () => {
+      reject(new Error('Clerk unavailable'))
+      await expect(pending).rejects.toThrow('Clerk unavailable')
+    })
+    expect(setPostHogIdentity).toHaveBeenLastCalledWith(changed ? null : expect.objectContaining({ kind: 'user', id: '41' }))
   })
 
   it('allows new draft writes after rejected sign-out while keeping all speeds cleared', async () => {

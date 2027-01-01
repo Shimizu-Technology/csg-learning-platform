@@ -1,7 +1,9 @@
 import { useRouteError } from 'react-router-dom'
 import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
-import { withPostHog } from '../../lib/posthogClient'
+import { useAuthContext } from '../../contexts/AuthContext'
+import { allowsPostHogDestination, isPublicCsgPage } from '../../lib/posthogDestination'
+import { type PostHogTask, reportDepartingViewerError, setPostHogDestinationAllowed, withPostHog } from '../../lib/posthogClient'
 import { brand, hafaClassBrand, surfaceForPath } from '../../lib/brand'
 import { pageTitle } from '../../lib/glossary'
 import { ERROR_PAGE_NAME } from '../../lib/pageTitles'
@@ -9,6 +11,7 @@ import { Button } from '../ui/Button'
 
 interface AppErrorBoundaryProps {
   children: ReactNode
+  csgViewerId?: string
 }
 
 interface AppErrorBoundaryState {
@@ -34,12 +37,29 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
-    withPostHog((posthog) => {
+    // A failed route never mounts its pageview gate. Check the live URL
+    // even when the previous screen was itself an error fallback.
+    const { csgViewerId } = this.props
+    const { href, pathname, search } = window.location
+    const capture: PostHogTask = (posthog) => {
       posthog.captureException(error, {
         source: 'react_error_boundary',
         react_component_stack: info.componentStack,
       })
-    })
+    }
+    const destinationAllowed = allowsPostHogDestination(search)
+    if (destinationAllowed && reportDepartingViewerError(capture)) return
+    const allowed = destinationAllowed && (!!csgViewerId || isPublicCsgPage(pathname))
+    setPostHogDestinationAllowed(allowed)
+    if (!allowed) return
+
+    const report = () => {
+      if (window.location.href === href) withPostHog(capture, csgViewerId)
+    }
+    // Child boundaries run before AuthProvider's identity layout effect.
+    // Wait only for this commit, and only for the same confirmed CSG user.
+    if (csgViewerId) queueMicrotask(report)
+    else report()
   }
 
   private reload = () => {
@@ -78,5 +98,7 @@ function RethrowRouteError(): never { throw useRouteError() }
 
 /** Delegate router-caught failures to the app's reporting and recovery boundary. */
 export function RouteErrorBoundary() {
-  return <AppErrorBoundary><RethrowRouteError /></AppErrorBoundary>
+  const { isSignedIn, isLoading, schoolSlug, user } = useAuthContext()
+  const csgViewerId = isSignedIn && !isLoading && schoolSlug === 'csg' && user ? String(user.id) : undefined
+  return <AppErrorBoundary csgViewerId={csgViewerId}><RethrowRouteError /></AppErrorBoundary>
 }
