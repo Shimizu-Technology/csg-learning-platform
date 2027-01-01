@@ -26,7 +26,7 @@ function Sharing({ detail }: { detail: RecordingDetail }) {
     let active = true
     api.recordingSharing(cohort, id).then(result => {
       if (!active) return
-      setData(result.data ?? undefined)
+      if (result.data) setData(result.data)
       setMessage(result.data ? '' : 'Could not load sharing settings.')
     })
     return () => { active = false }
@@ -39,8 +39,13 @@ function Sharing({ detail }: { detail: RecordingDetail }) {
     setManual(false)
     const result = await api.changeRecordingLink(cohort, id, data.revision, operation)
     setBusy(false)
-    setData(result.data ?? undefined)
-    setMessage(result.data ? (result.data.token ? 'Guest link ready to copy.' : 'Link turned off.') : result.error || 'Could not save sharing settings.')
+    if (!result.data) {
+      setMessage(result.error || 'Could not save sharing settings.')
+      if (result.status === 409) setRefresh(n => n + 1)
+      return
+    }
+    setData(result.data)
+    setMessage(result.data.token ? 'Guest link ready to copy.' : 'Link turned off.')
   }
   const link = data?.token ? `${window.location.origin}/watch#${data.token}` : ''
   async function copy() {
@@ -90,9 +95,10 @@ function Sharing({ detail }: { detail: RecordingDetail }) {
       </>}
     </div>
     <Modal open={!!confirm} title={confirm === 'replace' ? 'Replace this link?' : 'Share this recording?'} onClose={() => setConfirm(null)}
-      footer={<><Button variant="quiet" onClick={() => setConfirm(null)}>Cancel</Button><Button onClick={() => confirm && change(confirm)}>I have permission. Share</Button></>}>
+      footer={<><Button variant="quiet" onClick={() => setConfirm(null)}>Cancel</Button><Button onClick={() => confirm && change(confirm)}>{confirm === 'replace' ? 'Replace link' : 'I have permission. Share'}</Button></>}>
       <p>Anyone with the link can watch and forward this video. Guests see “Class recording” and the video, including any people, names or screens in it.</p>
-      {source === 'youtube' && <p>YouTube controls access to the original video.</p>}
+      {source === 'youtube' ? <p>YouTube controls access to the original video.</p>
+        : <p>The video URL includes the upload filename and class number. It can work for up to five minutes after you turn off sharing.</p>}
       {confirm === 'replace' && <p>The old link will stop working.</p>}
     </Modal>
   </Section>

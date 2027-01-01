@@ -186,7 +186,6 @@ export interface paths {
                 content: {
                     "application/json": {
                         token: string;
-                        session_token: string;
                         /** Format: uuid */
                         play_id: string;
                     };
@@ -14146,7 +14145,6 @@ export interface components {
             };
         };
         GuestRecording: {
-            session_token: string;
             media?: string;
             youtube?: string;
         } & (unknown | unknown);

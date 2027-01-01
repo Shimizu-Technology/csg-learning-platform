@@ -1,12 +1,12 @@
 class RecordingShare < ApplicationRecord
   belongs_to :recording
 
-  def self.enabled?(cohort, setting)
+  def self.enabled?(cohort, setting, school_slug)
     return false unless setting && setting.school_id == cohort.school_id
     return false unless setting.features["public_recording_links"] == true && setting.features["recordings"] != false
 
     cohort.settings&.dig("features", "recordings") != false &&
-      School.where(slug: SchoolContext.active_slugs).exists?(id: cohort.school_id)
+      SchoolContext.active_slugs.include?(school_slug)
   end
 
   def self.youtube_id(recording)

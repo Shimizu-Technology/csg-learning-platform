@@ -35,6 +35,7 @@ export interface VideoPlayerHandle {
   prepareSourceChange: () => void
   seekTo: (seconds: number, play?: boolean, stopAt?: number) => void
   getCurrentTime: () => number
+  getDuration: () => number
 }
 
 const controlClass = 'inline-flex size-11 items-center justify-center rounded-xl text-on-media hover:bg-on-media/10 active:bg-on-media/20 focus-visible:outline-2 focus-visible:outline-on-media disabled:opacity-50'
@@ -487,6 +488,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       showBufferingSoon()
       if (play) void video.play()
     },
+    getDuration: () => videoRef.current?.duration ?? 0,
     getCurrentTime() {
       const video = videoRef.current
       if (video && video.readyState >= HTMLMediaElement.HAVE_METADATA) return video.currentTime

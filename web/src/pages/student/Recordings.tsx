@@ -541,7 +541,7 @@ export function Recordings() {
                 trackProgress={!isStaff && capabilities?.can_submit === true && !capabilities.read_only}
                 onPlaybackStateChange={({ currentTime, playing }) => plays?.sample(currentTime, playing)}
                 onSeeking={plays?.seek}
-                onEnded={() => plays?.end(liveSelectedItem.duration_seconds ?? 0)}
+                onEnded={() => plays?.end(liveSelectedItem.duration_seconds ?? playerRef.current?.getDuration() ?? 0)}
                 enablePageShortcuts
               />
               <div className="app-surface p-5">

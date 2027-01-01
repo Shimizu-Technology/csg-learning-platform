@@ -485,7 +485,6 @@ Rails.application.routes.draw do
       get "certificates/:code", to: "certificates#show"
       post "public_recording/resolve", to: "public_recordings#resolve"
       post "public_recording/play", to: "public_recordings#play"
-      get "public_recording/media", to: "public_recordings#media"
       get "calendar/feed.ics", to: "calendar_feeds#show", format: false
       resource :calendar_subscription, only: [ :show, :create, :destroy ], format: false do
         post :rotate

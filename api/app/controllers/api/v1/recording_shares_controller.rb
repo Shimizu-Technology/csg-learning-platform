@@ -50,7 +50,7 @@ module Api
         Recording.transaction do
           setting = SchoolSetting.where(school_id: context.school_id).lock(write ? "FOR SHARE" : false).first
           cohort = context.cohorts.lock(write ? "FOR SHARE" : false).find(params[:cohort_id])
-          return render(json: { error: "Not found" }, status: :not_found) unless RecordingShare.enabled?(cohort, setting)
+          return render(json: { error: "Not found" }, status: :not_found) unless RecordingShare.enabled?(cohort, setting, context.school_slug)
           @policy_version = [ setting.updated_at, cohort.updated_at ].map { |time| time.iso8601(6) }
           require_active_school_membership!
           return render_forbidden("Access denied") unless action_name == "play" || current_user.can_teach_cohort?(cohort, context: context)

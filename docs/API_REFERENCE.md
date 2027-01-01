@@ -404,9 +404,8 @@ The school-only `public_recording_links` switch defaults off. See [sharing and c
 | GET | `/api/v1/cohorts/:cohort_id/recordings/:recording_id/sharing` | Teaching staff | Eligibility, revision, current token and counts. Page students with `after`. |
 | PATCH | Same path | Teaching staff | Send the revision and operation. Enable and replace require explicit confirmation. Stale revisions return 409. |
 | POST | Same path plus `/play` | Enrolled learner | Record one play per UUID. |
-| POST | `/api/v1/public_recording/resolve` | Link holder | Exchange the token for a playback session and either a media path or a YouTube ID. |
-| GET | `/api/v1/public_recording/media` | Temporary media ticket | Stream a private upload. Single byte ranges return 206. |
-| POST | `/api/v1/public_recording/play` | Link holder | Send the link token, session token and play UUID. No user attribution. |
+| POST | `/api/v1/public_recording/resolve` | Link holder | Receive a five-minute presigned S3 URL or a YouTube ID. Recheck the grant on every renewal. |
+| POST | `/api/v1/public_recording/play` | Link holder | Send the link token and play UUID. No user attribution. |
 
 ### `GET /api/v1/recordings`
 

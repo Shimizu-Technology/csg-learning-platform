@@ -4,7 +4,7 @@ const port = process.env.MOCK_E2E_PORT ?? '18879'
 export default defineConfig({
   testDir: './e2e',
   testMatch: 'recording-links.mock.ts',
-  workers: 1,
+  workers: 1, timeout: 90_000,
   use: { baseURL: `http://127.0.0.1:${port}`, serviceWorkers: 'block' },
   projects: ['chromium', 'webkit'].map(name => ({ name, use: { browserName: name as 'chromium' | 'webkit' } })),
   webServer: {

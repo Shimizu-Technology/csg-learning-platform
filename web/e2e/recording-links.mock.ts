@@ -9,6 +9,8 @@ for (const width of [1280, 390]) {
     let guest = false
     let reports = 0
     let upload = false
+    let resolves = 0
+    let rejectChange = 0
     const leaked: string[] = []
     const cohort = { id: 11, name: 'Private cohort', status: 'active', course_delivery: 'program' }
     await page.route('**/*', async route => {
@@ -17,9 +19,16 @@ for (const width of [1280, 390]) {
       const path = url.pathname
       if (guest && (/posthog|clerk|analytics/i.test(req.url()) || (path.startsWith('/api/') && !path.includes('/public_recording/')))) leaked.push(path)
       if (url.origin !== baseURL) return route.abort()
-      if (path === '/synthetic.webm') return route.fulfill({ body: await readFile(process.env.RECORDING_MOCK_VIDEO!), contentType: 'video/webm' })
+      if (path === '/expired.webm') return route.fulfill({ status: 403 })
+      if (path === '/synthetic.webm') {
+        const file = await readFile(process.env.RECORDING_MOCK_VIDEO!)
+        const start = Number(req.headers().range?.match(/^bytes=(\d+)-/)?.[1] || 0)
+        return route.fulfill({ status: 206, body: file.subarray(start), contentType: 'video/webm',
+          headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${file.length - 1}/${file.length}` } })
+      }
       if (path.endsWith('/public_recording/play')) {
         expect(req.postDataJSON().token).toBe(token)
+        expect(Object.keys(req.postDataJSON()).sort()).toEqual(['play_id', 'token'])
         reports++
         return route.fulfill({ status: 204 })
       }
@@ -35,6 +44,12 @@ for (const width of [1280, 390]) {
       } } })
       if (path.endsWith('/recordings/7/sharing')) {
         if (req.method() === 'PATCH') {
+          if (rejectChange) {
+            const status = rejectChange
+            rejectChange = 0
+            if (status === 409) { token = null; version++ }
+            return route.fulfill({ status, json: { error: 'Sharing failed' } })
+          }
           const body = req.postDataJSON()
           expect(body.revision).toBe(String(version))
           version++
@@ -47,8 +62,9 @@ for (const width of [1280, 390]) {
       if (path.endsWith('/public_recording/resolve')) {
         expect(req.headers().authorization).toBeUndefined()
         if (req.postDataJSON().token !== token) return route.fulfill({ status: 404, json: {} })
-        if (upload) return route.fulfill({ json: { session_token: 'fixture', media: '/synthetic.webm' } })
-        return route.fulfill({ json: { session_token: 'fixture', youtube: 'abcdefghijk' } })
+        resolves++
+        if (upload) return route.fulfill({ json: { media: `${baseURL}/synthetic.webm?v=${resolves}` } })
+        return route.fulfill({ json: { youtube: 'abcdefghijk' } })
       }
       return route.fulfill({ status: 404, json: { error: 'No fixture' } })
     })
@@ -70,10 +86,16 @@ for (const width of [1280, 390]) {
     await page.screenshot({ path: info.outputPath(`staff-${width}.png`) })
     await page.getByRole('button', { name: 'Copy guest link' }).click()
     await expect(page.getByRole('status').filter({ hasText: /Guest link copied|Select the link/ })).toBeVisible()
+    rejectChange = 422
+    await toggle.click()
+    await expect(page.getByText('Sharing failed')).toBeVisible()
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await expect(page.getByText('3 web plays')).toBeVisible()
     await page.getByRole('button', { name: 'Replace link' }).click()
-    await page.getByRole('button', { name: /I have permission/ }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Replace link' }).click()
     await expect.poll(() => token).not.toBe(old)
     const fresh = token
+    rejectChange = 409
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
     expect(token).toBeNull()
@@ -99,7 +121,26 @@ for (const width of [1280, 390]) {
       expect(reports).toBe(0)
       await player.evaluate(video => video.play())
       await expect.poll(() => reports, { timeout: 9500 }).toBe(1)
+      const playingSrc = await player.getAttribute('src')
+      await page.evaluate(() => {
+        const now = Date.now()
+        Date.now = () => now + 300000
+      })
+      await expect.poll(() => resolves).toBe(3)
+      expect(await player.getAttribute('src')).toBe(playingSrc)
       await player.evaluate(video => video.pause())
+      await player.evaluate(video => { void video.play().catch(() => {}) })
+      await expect.poll(() => player.getAttribute('src')).not.toBe(playingSrc)
+      await expect.poll(() => player.evaluate(video => !video.paused && video.currentTime >= 5)).toBe(true)
+      expect(reports).toBe(1)
+      await player.evaluate(video => video.pause())
+      await player.evaluate(video => {
+        video.src = '/expired.webm'
+        void video.play().catch(() => {})
+      })
+      await expect.poll(() => resolves).toBe(4)
+      await expect.poll(() => player.evaluate(video => !video.paused && video.currentTime > 0)).toBe(true)
+      expect(reports).toBe(1)
       expect(leaked).toEqual([])
     }
   })

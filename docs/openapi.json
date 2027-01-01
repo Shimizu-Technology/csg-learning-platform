@@ -198,14 +198,10 @@
                   "additionalProperties": false,
                   "required": [
                     "token",
-                    "session_token",
                     "play_id"
                   ],
                   "properties": {
                     "token": {
-                      "type": "string"
-                    },
-                    "session_token": {
                       "type": "string"
                     },
                     "play_id": {
@@ -13842,13 +13838,7 @@
         "GuestRecording": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "session_token"
-          ],
           "properties": {
-            "session_token": {
-              "type": "string"
-            },
             "media": {
               "type": "string"
             },
