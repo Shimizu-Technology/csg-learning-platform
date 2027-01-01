@@ -27,7 +27,7 @@ class Recording < ApplicationRecord
   validate :stored_video_object_is_attachable, if: -> { uploaded? && will_save_change_to_s3_key? }
 
   after_update do
-    if school_id && (saved_change_to_status? || saved_change_to_source_url? || saved_change_to_s3_key? || saved_change_to_cohort_id?)
+    if self[:school_id] && (saved_change_to_status? || saved_change_to_source_url? || saved_change_to_s3_key? || saved_change_to_cohort_id?)
       RecordingShare.revoke_all!(school_id, id)
     end
   end

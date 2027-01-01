@@ -9,7 +9,7 @@ class SchoolSetting < ApplicationRecord
   # School audit ledger rows join this save's transaction (W5-AUDIT).
   after_update { SchoolAuditLedger.setting_updated(self) }
   after_update do
-    if school_id && saved_change_to_features?
+    if self[:school_id] && saved_change_to_features?
       previous = features_before_last_save.to_h
       if previous["public_recording_links"] && (!features["public_recording_links"] || features["recordings"] == false)
         RecordingShare.revoke_all!(school_id)
