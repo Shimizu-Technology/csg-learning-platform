@@ -66,6 +66,7 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
     assert_equal 95.0, StudyHelper::TurnEnvelope.claim_ttl_seconds
 
     now = Time.utc(2026, 12, 10, 12, 0, 0)
+    travel_to now
     reservation = reserve!(now: now)
     assert reservation.ok?
     claim_one, claim_two = reservation.claims
