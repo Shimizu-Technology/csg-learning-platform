@@ -6,6 +6,7 @@ import { createBrowserRouter, MemoryRouter, RouterProvider, useLocation } from '
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { AppErrorBoundary, RouteErrorBoundary } from '../components/shared/AppErrorBoundary'
 import { api } from '../lib/api'
+import { captureSchoolInvitation, clearSchoolInvitation } from '../lib/schoolInvitation'
 import { AuthProvider, useAuthContext } from '../contexts/AuthContext'
 import { __testing, loadPostHog, withPostHog } from '../lib/posthogClient'
 import { PostHogPageView } from './PostHogProvider'
@@ -107,6 +108,45 @@ it.each(['ready', 'loading'])('reports a confirmed CSG dashboard crash at the ro
   expect(sdk.identify).toHaveBeenCalledOnce()
   expect(sdk.captureException).toHaveBeenCalledExactlyOnceWith(error, expect.objectContaining({ source: 'react_error_boundary' }))
   expect(sdk.stopSessionRecording).toHaveBeenCalledOnce()
+  expect(withPostHog(() => {})).toBe(false)
+})
+
+it.each(['/sign-in?school_slug=actualize', '/terms'])('cancels the root SDK import after navigating to %s', async destination => {
+  window.history.replaceState(null, '', '/dashboard')
+  const { sdk, crash } = await mountPage({ rootBoundary: true, school: 'csg' })
+  crash()
+  // The fallback removed the route gate. Change the URL before the
+  // asynchronous importer resolves, without another React render.
+  window.history.pushState(null, '', destination)
+  await loadPostHog()
+  expect(sdk.init).not.toHaveBeenCalled()
+  expect(sdk.identify).not.toHaveBeenCalled()
+  expect(sdk.captureException).not.toHaveBeenCalled()
+  expect(withPostHog(() => {})).toBe(false)
+})
+
+it('rechecks invitation eligibility even when the URL stays the same', async () => {
+  window.history.replaceState(null, '', '/sign-in')
+  const { sdk, crash } = await mountPage({ rootBoundary: true, school: 'csg' })
+  crash()
+  window.history.replaceState(null, '', '/sign-in?school=actualize&invite=test')
+  captureSchoolInvitation()
+  onTestFinished(() => clearSchoolInvitation())
+  expect(window.location.search).toBe('')
+  await loadPostHog()
+  expect(sdk.init).not.toHaveBeenCalled()
+  expect(sdk.captureException).not.toHaveBeenCalled()
+})
+
+it('drops a root exception if the destination changes between SDK initialization and submission', async () => {
+  window.history.replaceState(null, '', '/dashboard')
+  const { sdk, crash } = await mountPage({ rootBoundary: true, school: 'csg' })
+  sdk.identify.mockImplementationOnce(() => window.history.pushState(null, '', excluded))
+  crash()
+  await loadPostHog()
+  expect(sdk.identify).toHaveBeenCalledOnce()
+  expect(sdk.captureException).not.toHaveBeenCalled()
+  expect(sdk.reset).toHaveBeenCalledOnce()
   expect(withPostHog(() => {})).toBe(false)
 })
 

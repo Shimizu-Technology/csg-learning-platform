@@ -1,5 +1,6 @@
 import type { PostHog } from 'posthog-js'
 import { HINT_HANDOFF_MARKER } from './hintHandoff'
+import { allowsPostHogDestination } from './posthogDestination'
 
 /**
  * PostHog is loaded on demand so the signed-out landing and sign-in pages do
@@ -32,7 +33,8 @@ export type AnalyticsIdentity =
 let destinationAllowed = true
 let sessionIdentity: AnalyticsIdentity | null = null
 let identity: AnalyticsIdentity | null = null
-let departingViewer: { viewer: AnalyticsIdentity; claimed: boolean } | null = null
+type Departure = { viewer: AnalyticsIdentity; href: string; claimed: boolean }
+let departingViewer: Departure | null = null
 let appliedIdentityKey: string | null = null
 let recordingStarted = false
 
@@ -69,12 +71,18 @@ export function setPostHogIdentity(next: AnalyticsIdentity | null) {
 // exception. Normal session changes revoke synchronously via setPostHogIdentity.
 export function releasePostHogViewer() {
   if (identity?.kind !== 'user') return setPostHogIdentity(null)
-  const departure = { viewer: identity, claimed: false }
+  const departure = { viewer: identity, href: window.location.href, claimed: false }
   departingViewer = departure
   queue.length = 0
   queueMicrotask(() => {
     if (departingViewer === departure && !departure.claimed) setPostHogIdentity(null)
   })
+}
+
+// The root fallback has no route effects to revoke permission on Back or
+// when an invitation arrives. Recheck after each asynchronous step.
+function canReportDeparture(departure: Departure) {
+  return departure.href === window.location.href && allowsPostHogDestination(window.location.search)
 }
 
 export function reportDepartingViewerError(task: PostHogTask) {
@@ -86,7 +94,7 @@ export function reportDepartingViewerError(task: PostHogTask) {
   const report = (ph: PostHog | null) => {
     if (departure !== departingViewer) return
     try {
-      if (ph && identity === departure.viewer) task(ph)
+      if (ph && identity === departure.viewer && canReportDeparture(departure)) task(ph)
     } catch {
       // Analytics must never break the recovery screen.
     } finally {
@@ -180,6 +188,7 @@ export function loadPostHog(): Promise<PostHog | null> {
   if (!loading) {
     loading = importPostHog()
       .then(({ default: posthog }) => {
+        if (departingViewer && !canReportDeparture(departingViewer)) setPostHogIdentity(null)
         // A switch can finish while the dynamic import is in flight.
         if (!identity) {
           loading = null
