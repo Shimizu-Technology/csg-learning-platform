@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState, useCal
 import type { ReactNode } from 'react'
 import { useAuth, useUser } from '@clerk/clerk-react'
 import { api, clearApiCache, clearApiCacheForAccount, setApiCacheScope, setApiSchoolSlug, setAuthTokenGetter } from '../lib/api'
-import { isPostHogEnabled, setPostHogIdentity } from '../lib/posthogClient'
+import { isPostHogEnabled, releasePostHogViewer, setPostHogIdentity } from '../lib/posthogClient'
 import { isAccessDeniedResponse } from '../lib/sessionAccess'
 import { clearComposerStateFromWindow } from '../lib/messageComposerState'
 import { peekController } from '../lib/peekController'
@@ -128,6 +128,14 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     })
   }, [getToken])
 
+  // On a full unmount the root error boundary can report one last error.
+  // A Clerk account/session change must still revoke before child effects.
+  const unmounting = useRef(false)
+  useLayoutEffect(() => {
+    unmounting.current = false
+    return () => { unmounting.current = true }
+  }, [])
+
   useLayoutEffect(() => {
     const scope = clerkUserId ? `clerk:${clerkUserId}` : null
     if (scope !== clerkScopeRef.current) {
@@ -164,7 +172,10 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       setIsLoading(true)
     }
     return () => {
-      if (isSignedIn) setPostHogIdentity(null)
+      if (isSignedIn) {
+        if (unmounting.current) releasePostHogViewer()
+        else setPostHogIdentity(null)
+      }
       sessionRequestRef.current?.abort()
       sessionRequestRef.current = null
     }

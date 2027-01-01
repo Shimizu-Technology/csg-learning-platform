@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest'
 import { RouteErrorBoundary } from './AppErrorBoundary'
 import { hafaClassBrand } from '../../lib/brand'
 const capture = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/posthogClient', () => ({ setPostHogDestinationAllowed: vi.fn(), withPostHog: (callback: (client: unknown) => void) => callback({ captureException: capture }) }))
+vi.mock('../../lib/posthogClient', () => ({ reportDepartingViewerError: vi.fn(), setPostHogDestinationAllowed: vi.fn(), withPostHog: (callback: (client: unknown) => void) => callback({ captureException: capture }) }))
 it('reports router render failures and shows the app recovery screen', async () => {
   const error = new Error('route render failed')
   function Broken(): never { throw error }

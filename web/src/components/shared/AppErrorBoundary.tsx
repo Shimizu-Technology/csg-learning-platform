@@ -3,7 +3,7 @@ import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { allowsPostHogDestination, isPublicCsgPage } from '../../lib/posthogDestination'
-import { setPostHogDestinationAllowed, withPostHog } from '../../lib/posthogClient'
+import { type PostHogTask, reportDepartingViewerError, setPostHogDestinationAllowed, withPostHog } from '../../lib/posthogClient'
 import { brand, hafaClassBrand, surfaceForPath } from '../../lib/brand'
 import { pageTitle } from '../../lib/glossary'
 import { ERROR_PAGE_NAME } from '../../lib/pageTitles'
@@ -41,18 +41,20 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
     // even when the previous screen was itself an error fallback.
     const { csgViewerId } = this.props
     const { href, pathname, search } = window.location
-    const allowed = allowsPostHogDestination(search) && (!!csgViewerId || isPublicCsgPage(pathname))
+    const capture: PostHogTask = (posthog) => {
+      posthog.captureException(error, {
+        source: 'react_error_boundary',
+        react_component_stack: info.componentStack,
+      })
+    }
+    const destinationAllowed = allowsPostHogDestination(search)
+    if (destinationAllowed && reportDepartingViewerError(capture)) return
+    const allowed = destinationAllowed && (!!csgViewerId || isPublicCsgPage(pathname))
     setPostHogDestinationAllowed(allowed)
     if (!allowed) return
 
     const report = () => {
-      if (window.location.href !== href) return
-      withPostHog((posthog) => {
-        posthog.captureException(error, {
-          source: 'react_error_boundary',
-          react_component_stack: info.componentStack,
-        })
-      }, csgViewerId)
+      if (window.location.href === href) withPostHog(capture, csgViewerId)
     }
     // Child boundaries run before AuthProvider's identity layout effect.
     // Wait only for this commit, and only for the same confirmed CSG user.

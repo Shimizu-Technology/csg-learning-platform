@@ -57,7 +57,7 @@ const clearRecordRelatedCache = vi.hoisted(() => vi.fn())
 vi.mock('../lib/recordRelatedCache', () => ({ clearRecordRelatedCache }))
 
 const setPostHogIdentity = vi.hoisted(() => vi.fn())
-vi.mock('../lib/posthogClient', () => ({ isPostHogEnabled: true, setPostHogIdentity }))
+vi.mock('../lib/posthogClient', () => ({ isPostHogEnabled: true, releasePostHogViewer: vi.fn(), setPostHogIdentity }))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 

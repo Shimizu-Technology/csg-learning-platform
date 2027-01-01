@@ -13,7 +13,7 @@ const POSTHOG_HOST = import.meta.env.VITE_PUBLIC_POSTHOG_HOST || 'https://us.i.p
 
 export const isPostHogEnabled = Boolean(POSTHOG_KEY && POSTHOG_KEY !== 'YOUR_POSTHOG_KEY')
 
-type PostHogTask = (client: PostHog) => void
+export type PostHogTask = (client: PostHog) => void
 
 export const MAX_QUEUED_ANALYTICS_CALLS = 50
 const IDLE_TIMEOUT_MS = 4000
@@ -32,6 +32,7 @@ export type AnalyticsIdentity =
 let destinationAllowed = true
 let sessionIdentity: AnalyticsIdentity | null = null
 let identity: AnalyticsIdentity | null = null
+let departingViewer: { viewer: AnalyticsIdentity; claimed: boolean } | null = null
 let appliedIdentityKey: string | null = null
 let recordingStarted = false
 
@@ -47,7 +48,7 @@ function applyIdentity(ph: PostHog, next: AnalyticsIdentity) {
     if (ph.config?.advanced_disable_feature_flags) ph.set_config({ advanced_disable_feature_flags: false })
     if (next.kind === 'user') ph.identify(next.id, next.properties)
     else ph.reset()
-    if (!import.meta.env.DEV && !recordingStarted) {
+    if (!departingViewer && !import.meta.env.DEV && !recordingStarted) {
       recordingStarted = true
       ph.startSessionRecording?.()
     }
@@ -58,8 +59,43 @@ function applyIdentity(ph: PostHog, next: AnalyticsIdentity) {
 
 /** Revoke synchronously before rendering another school or account. */
 export function setPostHogIdentity(next: AnalyticsIdentity | null) {
+  departingViewer = null
   sessionIdentity = next
   syncIdentity()
+}
+
+// React removes AuthProvider before the root boundary's componentDidCatch.
+// Only that same commit can claim the already-authorized user for a final
+// exception. Normal session changes revoke synchronously via setPostHogIdentity.
+export function releasePostHogViewer() {
+  if (identity?.kind !== 'user') return setPostHogIdentity(null)
+  const departure = { viewer: identity, claimed: false }
+  departingViewer = departure
+  queue.length = 0
+  queueMicrotask(() => {
+    if (departingViewer === departure && !departure.claimed) setPostHogIdentity(null)
+  })
+}
+
+export function reportDepartingViewerError(task: PostHogTask) {
+  const departure = departingViewer
+  if (!departure || departure.claimed || departure.viewer !== identity) return false
+  departure.claimed = true
+  // An idle SDK may still need to load. Only the exception can run while
+  // departing, and a new session cancels the pending report and reset.
+  const report = (ph: PostHog | null) => {
+    if (departure !== departingViewer) return
+    try {
+      if (ph && identity === departure.viewer) task(ph)
+    } catch {
+      // Analytics must never break the recovery screen.
+    } finally {
+      setPostHogIdentity(null)
+    }
+  }
+  if (client) report(client)
+  else void loadPostHog().then(report)
+  return true
 }
 
 // A notification may target another school while the remembered CSG session
@@ -201,6 +237,7 @@ export function isPostHogLoaded() {
 
 /** Run `task` with the PostHog client once it is loaded. No-op when analytics is disabled. */
 export function withPostHog(task: PostHogTask, expectedViewerId?: string): boolean {
+  if (departingViewer) return false
   if (expectedViewerId && (identity?.kind !== 'user' || identity.id !== expectedViewerId)) return false
   if (!isPostHogEnabled || !identity || typeof window === 'undefined') return false
   if (client) {
@@ -226,6 +263,7 @@ export const __testing = {
     queue.length = 0
     destinationAllowed = true
     sessionIdentity = null
+    departingViewer = null
     identity = null
     appliedIdentityKey = null
     recordingStarted = false

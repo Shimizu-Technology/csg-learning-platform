@@ -24,6 +24,7 @@ async function mountPage({ school, failOn, rootBoundary = false }: {
   failOn?: 'session' | 'navigation'
   rootBoundary?: boolean
 } = {}) {
+  clerk.isLoaded = school !== 'unresolved'
   clerk.isSignedIn = !!school
   if (school) vi.spyOn(api, 'createSession').mockResolvedValue({ data: {
     school: { slug: school }, user: { id: 41, role: 'student' }, enrollments: [],
@@ -55,6 +56,7 @@ async function mountPage({ school, failOn, rootBoundary = false }: {
   const root = createRoot(container)
   onTestFinished(() => {
     act(() => root.unmount())
+    clerk.isLoaded = true
     router.dispose()
     window.history.replaceState(null, '', '/')
     __testing.reset()
@@ -93,6 +95,34 @@ it.each(['route', 'root', 'blocked redirect'])('gates anonymous errors at the %s
     expect(fallback()).toBeNull()
     expect(withPostHog(() => {})).toBe(false)
   }
+})
+
+it.each(['ready', 'loading'])('reports a confirmed CSG dashboard crash at the root with the SDK %s', async state => {
+  window.history.replaceState(null, '', '/dashboard')
+  const { sdk, error, crash, fallback } = await mountPage({ rootBoundary: true, school: 'csg' })
+  if (state === 'ready') await loadPostHog()
+  crash()
+  expect(fallback()).toBeTruthy()
+  await loadPostHog()
+  expect(sdk.identify).toHaveBeenCalledOnce()
+  expect(sdk.captureException).toHaveBeenCalledExactlyOnceWith(error, expect.objectContaining({ source: 'react_error_boundary' }))
+  expect(sdk.stopSessionRecording).toHaveBeenCalledOnce()
+  expect(withPostHog(() => {})).toBe(false)
+})
+
+it.each(['actualize', 'unresolved', 'csg'])('blocks root reporting for %s on an excluded destination', async school => {
+  window.history.replaceState(null, '', '/dashboard')
+  const { sdk, crash, fallback } = await mountPage({ rootBoundary: true, school })
+  if (school === 'csg') {
+    await loadPostHog()
+    window.history.pushState(null, '', excluded)
+  }
+  crash()
+  expect(fallback()).toBeTruthy()
+  await loadPostHog()
+  expect(sdk.captureException).not.toHaveBeenCalled()
+  expect(withPostHog(() => {})).toBe(false)
+  if (school !== 'csg') expect(sdk.init).not.toHaveBeenCalled()
 })
 
 it('reports a first-commit CSG route failure once, after identification', async () => {
