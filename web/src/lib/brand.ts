@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 /// <reference types="vite/client" />
 import { applyThemeColor, THEME_COLORS } from './themeColors'
+export const CSG_LEARN_HOST = 'learn.codeschoolofguam.com'
+
 /** Public build configuration. Keep default copy byte-identical to the CSG deployment. */
 export function createBrand(env: Record<string, string | undefined> = {}) {
   env = Object.fromEntries(Object.entries(env).map(([key, value]) => [key, typeof value === 'string' ? value.trim() : undefined]))
@@ -36,7 +38,7 @@ export function createBrand(env: Record<string, string | undefined> = {}) {
     siteUrl,
     siteHost: new URL(siteUrl).host,
     coursesUrl: url('VITE_SCHOOL_COURSES_URL', new URL('courses', siteUrl).href),
-    appUrl: (url('VITE_APP_URL', 'https://learn.codeschoolofguam.com', true)).replace(/\/$/, ''),
+    appUrl: (url('VITE_APP_URL', `https://${CSG_LEARN_HOST}`, true)).replace(/\/$/, ''),
     logoSrc: env.VITE_LOGO_SRC || '/CSG-Logo.png',
     metaKeywords: env.VITE_META_KEYWORDS || (isDefaultSchool
       ? 'coding bootcamp, learn to code, guam, programming, web development, code school'
@@ -49,7 +51,7 @@ export type Brand = ReturnType<typeof createBrand>
 export const publicBrand: Readonly<Brand> = Object.freeze(createBrand(import.meta.env))
 export function neutralHostnames(config = ''): string[] {
   return ['class.shimizu-technology.com', ...config.toLowerCase().split(/[\s,]+/)]
-    .filter((host) => host !== 'learn.codeschoolofguam.com' && /^[a-z0-9.-]+$/.test(host))
+    .filter((host) => host !== CSG_LEARN_HOST && /^[a-z0-9.-]+$/.test(host))
 }
 
 const platformName = 'Hafa Class'

@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import PostHog from 'posthog-react-native';
+import PostHog, { PostHogPersistedProperty } from 'posthog-react-native';
 
 type Role = 'student' | 'instructor' | 'admin';
 export type VoiceSurface = 'message' | 'thread' | 'help_request' | 'grading_feedback';
@@ -71,19 +71,52 @@ const SAFE_CATEGORY = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const POSTHOG_KEY = process.env.EXPO_PUBLIC_POSTHOG_KEY;
 const POSTHOG_HOST = process.env.EXPO_PUBLIC_POSTHOG_HOST || 'https://us.i.posthog.com';
 export const isAnalyticsEnabled = Boolean(POSTHOG_KEY && POSTHOG_KEY !== 'YOUR_POSTHOG_KEY' && !__DEV__);
-export const analyticsClient = isAnalyticsEnabled ? new PostHog(POSTHOG_KEY!, {
-  host: POSTHOG_HOST,
-  captureAppLifecycleEvents: false,
-  enableSessionReplay: false,
-  errorTracking: {
-    autocapture: {
-      uncaughtExceptions: true,
-      unhandledRejections: true,
-      nativeCrashes: true,
+
+// The SDK installs global error handlers and can finish initialization after
+// a switch. Keep one instance, but expose it only during a confirmed CSG session.
+export let analyticsClient: PostHog | null = null;
+let client: PostHog | null = null;
+
+class SchoolPostHog extends PostHog {
+  // Also stop delayed SDK requests (remote config, retries) after a switch.
+  override fetch(...args: Parameters<PostHog['fetch']>) {
+    if (analyticsClient === this) return super.fetch(...args);
+    return Promise.resolve({ status: 204, text: async () => '', json: async () => ({}) });
+  }
+}
+
+export function setAnalyticsUser(user: { id: number; role: string } | null) {
+  if (!isAnalyticsEnabled) return;
+  if (!user) {
+    if (!analyticsClient) return;
+    const previous = analyticsClient;
+    analyticsClient = null;
+    previous.reset();
+    // reset deliberately retains pending events.
+    previous.setPersistedProperty(PostHogPersistedProperty.Queue, null);
+    void previous.optOut();
+    return;
+  }
+
+  client ??= new SchoolPostHog(POSTHOG_KEY!, {
+    host: POSTHOG_HOST,
+    captureAppLifecycleEvents: false,
+    enableSessionReplay: false,
+    before_send: event => analyticsClient ? event : null,
+    errorTracking: {
+      autocapture: {
+        uncaughtExceptions: true,
+        unhandledRejections: true,
+        // The native crash reporter outlives the JS school gate.
+        nativeCrashes: false,
+      },
+      exceptionSteps: { enabled: true, maxBytes: 8_192 },
     },
-    exceptionSteps: { enabled: true, maxBytes: 8_192 },
-  },
-}) : null;
+  });
+  analyticsClient = client;
+  void client.optIn();
+  client.identify(String(user.id), { role: user.role });
+}
 
 export function safeProductEvent<Event extends ProductEventName>(event: Event, properties: ProductEventMap[Event]): SafeEvent | null {
   const allowed = new Set<string>(PROPERTY_KEYS[event] as readonly string[]);
