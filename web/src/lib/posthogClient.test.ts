@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://learn.codeschoolofguam.com/"}
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 afterEach(() => {
@@ -198,6 +199,26 @@ describe('lazy PostHog client', () => {
     module.setPostHogDestinationAllowed(true)
     expect(fake.identify).not.toHaveBeenCalled()
     expect(fake.startSessionRecording).toHaveBeenCalledOnce()
+  })
+
+  it('rejects SDK and direct events after the live anonymous destination becomes excluded', async () => {
+    vi.stubEnv('VITE_PUBLIC_POSTHOG_KEY', 'phc_test')
+    vi.stubEnv('DEV', false)
+    const module = await import('./posthogClient')
+    const fake = fakePostHog([])
+    module.__testing.reset(async () => ({ default: fake as never }))
+    module.setPostHogIdentity({ kind: 'anonymous' })
+    await module.loadPostHog()
+    const options = (fake.init.mock.calls[0] as unknown[])[1] as { before_send: (event: unknown) => unknown }
+    expect(fake.startSessionRecording).toHaveBeenCalledOnce()
+    try {
+      window.history.pushState(null, '', '/sign-in?school_slug=actualize')
+      expect(options.before_send({ event: '$exception' })).toBeNull()
+      expect(module.withPostHog(() => {})).toBe(false)
+      expect(fake.stopSessionRecording).toHaveBeenCalledOnce()
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
   })
 
   it('bounds the queue while analytics is still loading', async () => {

@@ -30,12 +30,13 @@ async function mountPage({ school, failOn, rootBoundary = false }: {
   if (school) vi.spyOn(api, 'createSession').mockResolvedValue({ data: {
     school: { slug: school }, user: { id: 41, role: 'student' }, enrollments: [],
   } } as never)
+  vi.stubEnv('DEV', false)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('requestIdleCallback', () => 1)
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const sdk = {
     init: vi.fn(), identify: vi.fn(), reset: vi.fn(), capture: vi.fn(), captureException: vi.fn(),
-    stopSessionRecording: vi.fn(), set_config: vi.fn(),
+    startSessionRecording: vi.fn(), stopSessionRecording: vi.fn(), set_config: vi.fn(),
   }
   __testing.reset(async () => ({ default: sdk as never }))
   const error = new Error('page failed')
@@ -63,6 +64,7 @@ async function mountPage({ school, failOn, rootBoundary = false }: {
     __testing.reset()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   })
   await act(async () => root.render(
     <AppErrorBoundary>
@@ -89,6 +91,7 @@ it.each(['route', 'root', 'blocked redirect'])('gates anonymous errors at the %s
   if (scenario === 'blocked redirect') {
     expect(sdk.init).not.toHaveBeenCalled()
   } else {
+    expect(sdk.startSessionRecording).toHaveBeenCalledOnce()
     expect(sdk.captureException).toHaveBeenCalledExactlyOnceWith(error, expect.objectContaining({ source: 'react_error_boundary' }))
   }
   if (scenario === 'route') {
@@ -96,6 +99,33 @@ it.each(['route', 'root', 'blocked redirect'])('gates anonymous errors at the %s
     expect(fallback()).toBeNull()
     expect(withPostHog(() => {})).toBe(false)
   }
+})
+
+it.each(['/sign-in?school_slug=actualize', excluded, '/dashboard'])('blocks an anonymous import after a root crash and navigation to %s', async destination => {
+  window.history.replaceState(null, '', '/sign-in')
+  const { sdk, crash } = await mountPage({ rootBoundary: true })
+  crash()
+  expect(__testing.queued()).toBe(2)
+  const loading = loadPostHog()
+  window.history.pushState(null, '', destination)
+  await loading
+  expect(sdk.init).not.toHaveBeenCalled()
+  expect(sdk.startSessionRecording).not.toHaveBeenCalled()
+  expect(sdk.capture).not.toHaveBeenCalled()
+  expect(sdk.captureException).not.toHaveBeenCalled()
+  expect(__testing.queued()).toBe(0)
+})
+
+it('rechecks the anonymous destination between a queued pageview and root exception', async () => {
+  const { sdk, crash } = await mountPage({ rootBoundary: true })
+  crash()
+  sdk.capture.mockImplementationOnce(() => window.history.pushState(null, '', excluded))
+  await loadPostHog()
+  expect(sdk.capture).toHaveBeenCalledOnce()
+  expect(sdk.captureException).not.toHaveBeenCalled()
+  expect(sdk.stopSessionRecording).toHaveBeenCalledOnce()
+  expect(__testing.queued()).toBe(0)
+  expect(withPostHog(() => {})).toBe(false)
 })
 
 it.each(['ready', 'loading'])('reports a confirmed CSG dashboard crash at the root with the SDK %s', async state => {
