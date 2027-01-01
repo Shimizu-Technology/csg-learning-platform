@@ -1,16 +1,18 @@
 # Public recording links and watch stats
 
-Draft for review · January 1, 2027
+**Product decisions approved · January 2, 2027**
 
-A teacher wants to send one class video to a guest. The guest opens the link on a phone and taps Play without creating an account. Staff can see how many times students played the video in class and how many plays came through the link. Everything stays private until the school and a staff member both opt in.
+Database migration approval (`OK A`) is still pending. No school is being enabled by this decision.
 
-## Five decisions for approval
+A teacher can send one class video to a guest. The guest opens the link on a phone and taps Play without creating an account. Staff see how many times students played the video in class and how many plays came through the link.
 
-1. **Who can share, and for how long?** Start with every school off. A platform owner enables a school. Its admins and assigned instructors can then share a published recording after confirming permission. Anyone can forward the link. Staff can replace or cancel it. Switching the school off cancels all links permanently. An upload URL already issued can still work for up to five minutes.
-2. **Should guests see the title?** I recommend showing only “Class recording.” Internal titles can identify students. Staff should also check the video and upload filename, which guests can see in the video URL.
-3. **Should student play counts depend on the public-links switch?** I recommend one school switch for both in the first release. Once enabled, staff get counts even for recordings they keep private. Schools that leave it off keep their existing progress reports.
-4. **What counts as a play?** Count five seconds of playback or the whole clip if shorter. Pausing and resuming counts once. Replaying after the end counts again. Show students by name in the course. Count public plays anonymously, even for someone signed in elsewhere.
-5. **Which videos and devices first?** Support uploads and embeddable YouTube videos on the web, including phone browsers. YouTube controls its own copy. Label counts “Web plays” and leave native apps for later. Show “Play count unavailable” for other hosts. A click alone tells us nothing about playback.
+## Approved decisions
+
+1. **Sharing starts off.** Only the designated platform owner can turn it on for a school. Every recording stays private until a school admin or assigned instructor confirms permission and turns on **Share with a link** for that recording.
+2. **Links have no scheduled expiry.** Anyone can forward a link. It works until staff turn it off or replace it. Turning school sharing off cancels all its links permanently. An upload URL already issued can still work for up to five minutes.
+3. **Guests see “Class recording” as the title.** Keep internal titles and course details private. Staff must check the video and upload filename for names or other private information before sharing.
+4. **Count five seconds of playback.** For a shorter clip, count the whole clip watched without seeking. Pausing and resuming counts once. Replaying after the end counts again. Only schools with sharing enabled get student play counts, including for recordings they keep private. Staff see student names for course plays and anonymous counts for public links, even if the guest is signed in elsewhere.
+5. **Start with uploads and embeddable YouTube videos on the web**, including phone browsers. Label counts “Web plays” and show “Play count unavailable” for other hosts. Native app support comes later. YouTube controls its own copy.
 
 **Example** — A student plays twice in the course. A guest opens the link twice but plays once. Staff see **3 web plays**, the student's name with **2**, and **1 anonymous play**. Opening the link gives no course credit.
 
@@ -24,7 +26,7 @@ The [staff detail page](../../api/app/services/record_detail/recording_page.rb) 
 
 ## Staff workflow and school boundaries
 
-* Add `public_recording_links` to [school switches](../../api/app/services/feature_switches.rb) as school-only, owner-enabled, false by default for existing and future schools. School admins can disable it. Reject cohort overrides. Require an active school, explicit ownership, this switch and effective Recordings access for new stats collection and sharing. No legacy or implicit school fallback. Private course access continues unchanged when this switch is off.
+* Add `public_recording_links` to [school switches](../../api/app/services/feature_switches.rb) as a school-only setting, off by default for existing and future schools. Only the account configured by `PLATFORM_OWNER_USER_ID` can enable it. School admins can disable it. Reject cohort overrides. Require an active school, explicit ownership, this switch and effective Recordings access for new stats collection and sharing. No legacy or implicit school fallback. Private course access continues unchanged when this switch is off.
 * On the staff recording detail page, show **Share with a link** off for an eligible, unshared video. Explain why a draft or unsupported video cannot be shared. Hide new controls and stats when disabled. A teacher can see counts for a private recording even if they never share it.
 * Before enabling, explain what guests can see. Use the generic heading “Class recording” to avoid publishing names in the internal title. Warn that the video itself may show people, names, screens or private discussions. Require explicit permission confirmation. Cancel leaves it private. Explain the host's access rules for YouTube. For uploads, warn that the media URL contains the class number and filename.
 * Show **Copy link**, **Replace link** and **Turn off** while shared. Confirm replacement, give copy feedback and allow manual selection when clipboard access fails. Wait for saved state before showing success. Reload state on conflicts. Keep the last confirmed state and offer retry on failure.
