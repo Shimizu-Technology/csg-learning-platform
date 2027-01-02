@@ -654,9 +654,10 @@ Keep Python source in the editor. Put any requested output and prose in
 `Your explanation`. Drafts and submissions store these separately in `text`
 and `notes`. Run and checks only execute `text`.
 
-To test edits, staff review, redo and resubmission, install Playwright Chromium
-and WebKit in `web` and use a fresh fixture lesson. Before cleanup, run this
-from the repo root with your lifecycle session and the printed lesson path.
+To test browser Back in full size, edits, staff review, redo and resubmission,
+install Playwright Chromium and WebKit in `web` and use a fresh fixture lesson.
+Before cleanup, run this from the repo root with your lifecycle session
+and the printed lesson path.
 
 ```sh
 export QA_PYTHON_LESSON='/lessons/REPLACE_ME?cohort_id=1&qa_user=3'
@@ -671,6 +672,11 @@ The first queue covers failed, passed and skipped checks. **Escape attempt
 blocked** checks unavailable browser bindings, worker policy and unsaved
 staff feedback. **No cross-card bleed** compares the same answer in the
 last two queues, after a submission changes Python state and on its own.
+
+Run the access case through Playwright. It registers a test-only JavaScript
+module named `qa_policy` so the Python submission can request a fixed report
+from its own worker. The module accepts no URLs and does not ship with the app.
+The standalone case also tests the regular worker bundle.
 
 ```sh
 (cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")' && bundle exec ruby ../scripts/qa/python-review-fixture.rb)

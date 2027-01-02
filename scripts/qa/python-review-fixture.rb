@@ -37,7 +37,11 @@ mixed = batch([
 # Require a separate denial for every unavailable browser binding. Only the
 # trusted Playwright harness exercises the network policy in the same worker.
 bindings = %w[parent document localStorage cookieStore fetch]
-access = "import pyodide_js\n"
+access = <<~PYTHON
+  import pyodide_js
+  from qa_policy import report
+  report()
+PYTHON
 bindings.each do |name|
   access << <<~PYTHON
     try:

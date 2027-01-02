@@ -127,8 +127,29 @@ it('keeps stdout exact, separates stderr and traceback, and hides check exceptio
   }
 })
 
-it('opens fresh streams after earlier programs close or change theirs', () => {
-  run('import sys\nsys.stdout.close()\nsys.stderr.close()', 'first.py')
-  expect(run('import sys\nprint(7)\nprint("test", file=sys.stderr)', 'next.py')).toEqual({ stdout: '7\n', stderr: 'test\n' })
+it.each(['stdout', '__stdout__'])('restores both stream pairs after closing sys.%s and its stderr counterpart', (name) => {
+  const err = name.replace('out', 'err')
+  run(`import sys\nsys.${name}.close()\nsys.${err}.close()`, 'first.py')
+  expect(run(`import sys
+assert sys.stdout is sys.__stdout__ and sys.stderr is sys.__stderr__
+print(7, file=sys.__stdout__)
+print("test", file=sys.__stderr__)`, 'next.py')).toEqual({ stdout: '7\n', stderr: 'test\n' })
+})
+
+it('flushes the original wrappers after replacement and keeps the next run clean', () => {
+  expect(run(`import io, sys
+print("before", end="")
+print("warning", end="", file=sys.stderr)
+sys.stdout = sys.__stdout__ = io.StringIO()
+sys.stderr = sys.__stderr__ = io.StringIO()
+print("redirected")`, 'first.py')).toEqual({ stdout: 'before', stderr: 'warning' })
+  expect(run(`import sys
+print("after", file=sys.__stdout__)
+print("new", file=sys.__stderr__)`, 'next.py')).toEqual({ stdout: 'after\n', stderr: 'new\n' })
+})
+
+it('flushes buffered stderr even when stdout was closed', () => {
+  expect(run('import sys\nprint("warning", end="", file=sys.stderr)\nsys.stdout.close()', 'first.py'))
+    .toEqual({ stdout: '', stderr: 'warning' })
   expect(run('print(6)', 'next.py', 'assert_output("7")').stderr).toBe('Expected 7, got 6')
 })

@@ -53,13 +53,20 @@ it('never shows a passing suggestion while the checks rerun for new code or new 
   expect(container.querySelector('[data-runner-checks]')?.getAttribute('data-runner-checks')).toBe('running')
 })
 
-it('never suggests Pass for a skipped Python check', async () => {
+it('never suggests Pass for a skipped Python check and exposes its details', async () => {
   runCodeChecks.mockResolvedValue(summarizeCodeChecks([{ ...passed.results[0], passed: false, skipped: true }]))
   await act(async () => root.render(
     <RunnerChecksCard submissionId={1} code="1/0" language="python" checks={CHECKS} gradingScale="pass_redo" selectedGrade={null} disabled={false} onSelectSuggested={onSelect} />,
   ))
   expect(runCodeChecks).toHaveBeenCalledWith(expect.objectContaining({ isolated: true }))
   expect(container.textContent).toContain('1 not run')
+  const details = container.querySelector<HTMLDetailsElement>('details')!
+  const toggle = details.querySelector('summary')!
+  expect(toggle.textContent).toContain('Check details')
+  expect(details.open).toBe(true)
+  const skipped = details.querySelector('[aria-label="Check results"] [data-check-result="skipped"]')
+  expect(skipped?.textContent).toContain('Adds')
+  expect(skipped?.textContent).toContain('Not run: fix the error first')
   expect(container.textContent).toContain('Checks are a guide; read the code.')
   expect(selectButton()).toBeUndefined()
 })

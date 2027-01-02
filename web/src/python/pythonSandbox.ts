@@ -27,8 +27,8 @@ def prepare(root, path):
     sys.argv = [path]
     # Fresh wrappers prevent close(), reconfigure() or reassignment carrying
     # over to the next program. The interpreter owns file descriptors 1 and 2.
-    sys.stdout = open(1, "w", encoding="utf-8", buffering=1, closefd=False)
-    sys.stderr = open(2, "w", encoding="utf-8", buffering=1, closefd=False)
+    sys.stdout = sys.__stdout__ = open(1, "w", encoding="utf-8", buffering=1, closefd=False)
+    sys.stderr = sys.__stderr__ = open(2, "w", encoding="utf-8", buffering=1, closefd=False)
     builtins.input = lesson_input
     main = types.ModuleType("__main__")
     sys.modules["__main__"] = main
@@ -36,6 +36,17 @@ def prepare(root, path):
     scope.clear()
     scope.update(__name__="__main__", __builtins__=vars(builtins).copy())
     return scope
+
+def capture_flush():
+    # Keep the actual run wrappers even if a program redirects all four names.
+    streams = sys.stdout, sys.stderr
+    def flush():
+        for stream in streams:
+            try:
+                stream.flush()
+            except (OSError, ValueError):
+                pass  # Closing one stream must not prevent flushing the other.
+    return flush
 
 def run_student(scope, source, path):
     exec(compile(source, path, "exec"), scope)
@@ -60,13 +71,13 @@ def run_checks(scope, output, source, error, check, execute=exec, compile_check=
 def snapshot():
     namespace = vars(builtins)
     saved = namespace.copy()
-    streams = sys.stdout, sys.stderr
+    streams = sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__
     modules = sys.modules.copy()
     path = sys.path.copy()
     def restore():
         namespace.clear()
         namespace.update(saved)
-        sys.stdout, sys.stderr = streams
+        sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__ = streams
         sys.path[:] = path
         sys.modules.clear()
         sys.modules.update(modules)
@@ -82,12 +93,13 @@ export function createPythonSandbox(py: PyodideInterface) {
   const student = py.globals.get('run_student')
   const check = py.globals.get('run_checks')
   const snapshot = py.globals.get('snapshot')
-  const flush = py.runPython('lambda: (sys.stdout.flush(), sys.stderr.flush()) and None')
+  const captureFlush = py.globals.get('capture_flush')
 
   return (code: string, filename: string, checks?: string, onCheck?: () => void) => {
     const path = PYTHON_PROJECT_ROOT + '/' + pythonFilename(filename)
     const restore = snapshot()
     const scope = prepare(PYTHON_PROJECT_ROOT, path)
+    const flush = captureFlush()
     let stdout = ''
     let stderr = ''
     let checking = false
@@ -141,6 +153,7 @@ export function createPythonSandbox(py: PyodideInterface) {
         }
       }
     } finally {
+      flush.destroy()
       scope.destroy()
       restore()
       restore.destroy()

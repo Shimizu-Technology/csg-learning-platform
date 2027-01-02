@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url'
-import { expect, test } from '../../web/node_modules/@playwright/test/index.mjs'
+import { expect, test, type Page } from '../../web/node_modules/@playwright/test/index.mjs'
 import { checkedLifecycle } from './ownership.mjs'
 
 // One fresh python-runner-fixture.rb lesson per suite. Each project owns one of its four checked blocks.
@@ -8,6 +8,60 @@ const session = process.env.DEV_LIFECYCLE_SESSION
 if (!lesson || !/^\/lessons\/\d+\?cohort_id=\d+&qa_user=3$/.test(lesson) || !session) {
   throw new Error('Set QA_PYTHON_LESSON to the printed fixture path and DEV_LIFECYCLE_SESSION to your session.')
 }
+
+async function localMonaco(page: Page) {
+  // Match the app's pinned version without depending on a CDN during local QA.
+  await page.route('https://cdn.jsdelivr.net/npm/monaco-editor@0.55.1/min/vs/**', route => {
+    const relative = new URL(route.request().url()).pathname.split('/min/vs/')[1]
+    return route.fulfill({
+      path: fileURLToPath(new URL('../../web/node_modules/monaco-editor/min/vs/' + relative, import.meta.url)),
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    })
+  })
+}
+
+test('Browser Back shows Keep editing above the full-size Python editor', async ({ page }, info) => {
+  const owner = `python-back-${info.project.name}`
+  checkedLifecycle(session, 'claim', owner)
+  try {
+    await localMonaco(page)
+    // Enter through React Router so Back traverses a real in-app history entry.
+    await page.goto(lesson)
+    // Finish loading Monaco before navigating away from the first lesson.
+    const block = page.getByTestId('code-workspace').last()
+    const lines = block.locator('.monaco-editor .view-lines')
+    await expect(lines).toBeVisible({ timeout: 15_000 })
+    const navigation = page.getByRole('navigation', { name: 'Lesson navigation' })
+    const path = lesson.split('?')[0]
+    await navigation.locator('a[href^="/lessons/"]').first().click()
+    await navigation.locator(`a[href="${path}"], a[href^="${path}?"]`).click()
+    await lines.click({ position: { x: 15, y: 10 } })
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.insertText('print(731)')
+    await expect(lines).toContainText('print(731)')
+    await block.getByTestId('code-workspace-fullsize').click()
+    const expanded = block.getByRole('dialog')
+    await expect(expanded).toBeVisible()
+    const url = page.url()
+    await page.goBack()
+    const confirm = page.getByRole('dialog', { name: 'Leave this answer?' })
+    await expect(confirm).toBeVisible()
+    const keep = confirm.getByRole('button', { name: 'Keep editing' })
+    // Visibility alone would also pass for a dialog behind the editor.
+    await expect.poll(() => keep.evaluate(button => {
+      const rect = button.getBoundingClientRect()
+      return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    })).toBe(true)
+    await keep.click()
+    await expect(confirm).toHaveCount(0)
+    await expect(page).toHaveURL(url)
+    await expect(expanded).toBeVisible()
+    await expect(lines).toContainText('print(731)')
+  } finally {
+    await page.close()
+    checkedLifecycle(session, 'release', owner)
+  }
+})
 
 test('Python code and explanation survive editing, staff review and redo', async ({ page }, info) => {
   test.setTimeout(100_000)
@@ -86,14 +140,7 @@ test('Python code and explanation survive editing, staff review and redo', async
       await expect(page.getByTestId('code-workspace-output')).toHaveText('7')
     }
 
-    // Match the app's pinned version without depending on a CDN during local QA.
-    await page.route('https://cdn.jsdelivr.net/npm/monaco-editor@0.55.1/min/vs/**', route => {
-      const relative = new URL(route.request().url()).pathname.split('/min/vs/')[1]
-      return route.fulfill({
-        path: fileURLToPath(new URL('../../web/node_modules/monaco-editor/min/vs/' + relative, import.meta.url)),
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      })
-    })
+    await localMonaco(page)
     await page.goto(lesson)
     await control('editor').locator('.monaco-editor').waitFor({ timeout: 15000 })
     await expect(block.getByText('practice' + (index + 1) + '.py', { exact: true })).toHaveCount(1)

@@ -529,7 +529,7 @@ describe('BatchReviewView drafts across a reload (GRD-01)', () => {
   })
 })
 
-it('does not auto-select a submission with a skipped Python check', async () => {
+it('does not auto-select a submission with a skipped Python check and exposes its details', async () => {
   runCodeChecks.mockResolvedValue(summarizeCodeChecks([
     { id: 'c1', name: 'Prints', passed: false, skipped: true, timedOut: false, error: null, stdout: '', durationMs: 2 },
   ]))
@@ -537,6 +537,15 @@ it('does not auto-select a submission with a skipped Python check', async () => 
     [card(1, 'QA', '1/0')]))
   expect(runCodeChecks).toHaveBeenCalledWith(expect.objectContaining({ isolated: true }))
   expect(container.textContent).toContain('1 not run')
+  const details = container.querySelector<HTMLDetailsElement>('[data-batch-submission] details')!
+  const toggle = details.querySelector('summary')!
+  expect(toggle.textContent).toContain('Check details')
+  expect(details.open).toBe(false)
+  await act(async () => toggle.click())
+  expect(details.open).toBe(true)
+  const skipped = details.querySelector('[aria-label="Check results"] [data-check-result="skipped"]')
+  expect(skipped?.textContent).toContain('Prints')
+  expect(skipped?.textContent).toContain('Not run: fix the error first')
   expect(container.textContent).toContain('Checks are a guide; read the code.')
   expect(selectedIds()).toEqual([])
 })

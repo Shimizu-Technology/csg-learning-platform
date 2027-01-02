@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+import { buildSync } from '../../web/node_modules/esbuild/lib/main.js'
 import { expect, test, type Page, type Locator } from '../../web/node_modules/@playwright/test/index.mjs'
 import { checkedLifecycle } from './ownership.mjs'
 
@@ -25,19 +27,33 @@ async function openBatch(page: Page, cohort: string, count: number) {
 
 // The trusted test harness checks the actual worker environment. No test bridge
 // or extra privileges ship with the worker. The API stand-in never leaves loopback.
-async function observePolicy(page: Page, baseURL: string, ready = Promise.resolve()) {
+function policyWorker() {
+  const local = (path: string) => fileURLToPath(new URL(path, import.meta.url))
+  return buildSync({
+    entryPoints: [local('../../web/src/python/pythonRunner.worker.ts')],
+    alias: { pyodide: local('./python-policy-loader.mjs') },
+    write: false, bundle: true, platform: 'browser', format: 'iife', minify: true,
+    external: ['node:*', 'ws'],
+  }).outputFiles[0].text
+}
+
+async function observePolicy(page: Page, baseURL: string, beforeSubmission?: Promise<void>) {
   const blocked = [baseURL + '/api/v1/qa-blocked', 'https://qa-api.invalid/qa-blocked']
   const reached: string[] = []
   for (const url of blocked) await page.route(url, route => {
     reached.push(url)
     return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, body: 'unexpected' })
   })
-  const policy = page.waitForEvent('console', { predicate: message => message.text().startsWith('QA policy ') })
+  const reports: string[] = []
+  page.on('console', message => {
+    const text = message.text()
+    if (text.startsWith('QA policy ')) reports.push(text.slice('QA policy '.length))
+  })
   await page.route('**/assets/pyodide/*/python-*.mjs', async route => {
-    await ready
+    await beforeSubmission
     const response = await route.fetch()
     expect(response.headers()['access-control-allow-origin']).toBe('*')
-    const diagnostics = `(async () => {
+    const diagnostics = `self.reportPolicy = async () => {
       const result = {
         origin: self.origin, window: typeof window, parent: typeof parent,
         document: typeof document, cookies: typeof cookieStore, storage: typeof localStorage
@@ -52,11 +68,15 @@ async function observePolicy(page: Page, baseURL: string, ready = Promise.resolv
         try { await fetch(url, { credentials: 'omit' }) } catch (e) { result[url] = e.name }
       }
       console.warn('QA policy ' + JSON.stringify(result))
-    })();\n`
-    await route.fulfill({ response, body: diagnostics + await response.text() })
+    };\n`
+    // Batch Review calls the diagnostic from Python via registerJsModule.
+    // The standalone case runs it at boot alongside the exact shipped bundle.
+    const script = beforeSubmission ? policyWorker() : 'self.reportPolicy();\n' + await response.text()
+    await route.fulfill({ response, body: diagnostics + script })
   }, { times: 1 })
   return async () => {
-    expect(JSON.parse((await policy).text().slice('QA policy '.length))).toMatchObject({
+    await expect.poll(() => reports.length).toBe(1)
+    expect(JSON.parse(reports[0])).toMatchObject({
       origin: 'null', window: 'undefined', parent: 'undefined', document: 'undefined',
       cookies: 'undefined', storage: 'undefined', dynamicCode: 'EvalError', database: 'SecurityError',
       [blocked[0]]: 'TypeError', [blocked[1]]: 'TypeError',
