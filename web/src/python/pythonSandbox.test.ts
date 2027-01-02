@@ -126,3 +126,9 @@ it('keeps stdout exact, separates stderr and traceback, and hides check exceptio
     })
   }
 })
+
+it('opens fresh streams after earlier programs close or change theirs', () => {
+  run('import sys\nsys.stdout.close()\nsys.stderr.close()', 'first.py')
+  expect(run('import sys\nprint(7)\nprint("test", file=sys.stderr)', 'next.py')).toEqual({ stdout: '7\n', stderr: 'test\n' })
+  expect(run('print(6)', 'next.py', 'assert_output("7")').stderr).toBe('Expected 7, got 6')
+})

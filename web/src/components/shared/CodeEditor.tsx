@@ -19,6 +19,7 @@ interface CodeEditorProps {
   height?: string
   /** Use Monaco's pairing and indentation on phones too, with the usual load fallback. */
   monacoOnTouch?: boolean
+  tabMovesFocusOverride?: boolean
   onEditorActivity?: () => void
   ariaLabel?: string
   /** Shows the keyboard hint and Tab-behaviour toggle under an editable editor. */
@@ -100,6 +101,7 @@ export function CodeEditor({
   ariaLabel,
   showKeyboardHelp = false,
   monacoOnTouch = false,
+  tabMovesFocusOverride,
   onEditorActivity,
   busy = false,
   wordWrap = 'on',
@@ -114,7 +116,9 @@ export function CodeEditor({
   const pendingEchoesRef = useRef<string[]>([])
   const echoesOverflowedRef = useRef(false)
   const applyingExternalValueRef = useRef(false)
-  const [tabMovesFocus, setTabMovesFocus] = useState(false)
+  const [localTabMode, setTabMovesFocus] = useState(false)
+  const tabMovesFocus = tabMovesFocusOverride ?? localTabMode
+  const largePythonText = useMediaQuery('(max-width: 640px), (any-pointer: coarse)')
   const coarsePointer = useMediaQuery('(pointer: coarse)')
   const phoneViewport = useMediaQuery(PHONE_CODE_EDITOR_QUERY)
   const desiredPreferPlain = !monacoOnTouch && (coarsePointer || phoneViewport)
@@ -247,19 +251,6 @@ export function CodeEditor({
       applyingExternalValueRef.current = false
     }
     editorRef.current = editor
-    // Monaco adds a second, unlabelled textarea on touch Macs/iOS. It appears
-    // after mount and is recreated when submission toggles read-only mode.
-    const overlays = monacoOnTouch && containerRef.current?.querySelector('.overlayWidgets')
-    if (overlays) {
-      const labelKeyboard = () => {
-        const keyboard = overlays.querySelector('textarea.iPadShowKeyboard')
-        keyboard?.setAttribute('aria-label', 'Show keyboard to edit your code')
-      }
-      labelKeyboard()
-      const observer = new MutationObserver(labelKeyboard)
-      observer.observe(overlays, { childList: true })
-      editor.onDidDispose(() => observer.disconnect())
-    }
     editor.onDidDispose(() => {
       editorRef.current = null
       tabMovesFocusRef.current = null
@@ -327,7 +318,10 @@ export function CodeEditor({
         onFocusCapture={onEditorActivity}
         onInputCapture={onEditorActivity}
         onBlur={handleContainerBlur}
-        className="min-w-0 rounded-xl overflow-hidden border border-code-line bg-code-bg focus-within:border-focus focus-within:ring-2 focus-within:ring-focus"
+        onClick={monacoOnTouch && !busy && !readOnly ? (event) => {
+          if ((event.target as Element).closest('.view-lines')) editorRef.current?.focus()
+        } : undefined}
+        className={`min-w-0 rounded-xl overflow-hidden border border-code-line bg-code-bg focus-within:border-focus focus-within:ring-2 focus-within:ring-focus${monacoOnTouch ? ' rounded-t-none [&_.iPadShowKeyboard]:hidden!' : ''}`}
         style={{ minHeight, height: height || minHeight }}
         aria-describedby={!usePlainTextarea ? describedBy : undefined}
       >
@@ -355,7 +349,7 @@ export function CodeEditor({
             autoCorrect="off"
             spellCheck={false}
             wrap={wordWrap === 'off' ? 'off' : 'soft'}
-            className={`block h-full w-full min-w-0 resize-none bg-code-bg p-3 font-mono ${activePreferPlain ? 'text-base' : 'text-sm'} leading-relaxed text-code-ink focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${wordWrap === 'off' ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap'}`}
+            className={`block h-full w-full min-w-0 resize-none bg-code-bg p-3 font-mono ${activePreferPlain || (monacoOnTouch && largePythonText) ? 'text-base' : 'text-sm'} leading-relaxed text-code-ink focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${wordWrap === 'off' ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap'}`}
           />
         ) : mode === 'ready' ? (
           <MonacoErrorBoundary
@@ -389,7 +383,8 @@ export function CodeEditor({
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
                 // 16px on touch screens keeps iOS from zooming the page when the editor is focused.
-                fontSize: prefersLargerText() ? 16 : 14,
+                fontSize: (monacoOnTouch ? largePythonText : prefersLargerText()) ? 16 : 14,
+                ...(monacoOnTouch && { glyphMargin: false, folding: false, lineNumbersMinChars: 3, lineDecorationsWidth: 8 }),
                 lineNumbers: 'on',
                 tabSize: indentSize,
                 insertSpaces: true,

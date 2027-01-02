@@ -1,3 +1,5 @@
+import { buildSync } from 'esbuild'
+import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { createReadStream, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -28,6 +30,14 @@ const PYODIDE_ASSET_DIRECTORY = (() => {
 
 // Only these pinned core files are served; arbitrary package paths stay private.
 export function copyPyodideRuntime(): Plugin {
+  // Opaque documents cannot use Vite's same-origin module worker graph.
+  // Emit a standalone browser module under the same restricted asset prefix.
+  const worker = buildSync({
+    entryPoints: [fileURLToPath(new URL('./pythonRunner.worker.ts', import.meta.url))],
+    write: false, bundle: true, platform: 'browser', format: 'iife', minify: true,
+    external: ['node:*', 'ws'],
+  }).outputFiles[0].contents
+  const workerName = `python-${createHash('sha256').update(worker).digest('hex').slice(0, 12)}.mjs`
   const contentTypes: Record<string, string> = {
     'pyodide.asm.mjs': 'application/javascript',
     'pyodide.asm.wasm': 'application/wasm',
@@ -38,7 +48,7 @@ export function copyPyodideRuntime(): Plugin {
     name: 'hafa-code-pyodide-runtime',
     config() {
       return {
-        define: { __HAFA_PYODIDE_ASSET_DIRECTORY__: JSON.stringify(PYODIDE_ASSET_DIRECTORY) },
+        define: { __HAFA_PYTHON_WORKER__: JSON.stringify(workerName), __HAFA_PYODIDE_ASSET_DIRECTORY__: JSON.stringify(PYODIDE_ASSET_DIRECTORY) },
         optimizeDeps: { exclude: ['pyodide'] },
       }
     },
@@ -47,11 +57,18 @@ export function copyPyodideRuntime(): Plugin {
         `${server.config.base}${PYODIDE_ASSET_DIRECTORY}${fileName}`, fileName,
       ]))
       server.middlewares.use((request, response, next) => {
-        const fileName = routes.get(request.url?.split('?')[0] ?? '')
+        const path = request.url?.split('?')[0] ?? ''
+        if (path === server.config.base + PYODIDE_ASSET_DIRECTORY + workerName) {
+          response.setHeader('Access-Control-Allow-Origin', '*')
+          response.setHeader('Content-Type', 'application/javascript')
+          return response.end(worker)
+        }
+        const fileName = routes.get(path)
         if (!fileName || !['GET', 'HEAD'].includes(request.method ?? '')) return next()
         const stream = createReadStream(join(PYODIDE_DIRECTORY, fileName))
         stream.on('error', next)
         stream.on('open', () => {
+          response.setHeader('Access-Control-Allow-Origin', '*')
           response.setHeader('Content-Type', contentTypes[fileName])
           if (request.method === 'HEAD') {
             stream.destroy()
@@ -63,7 +80,14 @@ export function copyPyodideRuntime(): Plugin {
         response.on('close', () => stream.destroy())
       })
     },
+    configurePreviewServer(server) {
+      server.middlewares.use(server.config.base + PYODIDE_ASSET_DIRECTORY, (_request, response, next) => {
+        response.setHeader('Access-Control-Allow-Origin', '*')
+        next()
+      })
+    },
     generateBundle() {
+      this.emitFile({ type: 'asset', fileName: PYODIDE_ASSET_DIRECTORY + workerName, source: worker })
       for (const fileName of PYODIDE_RUNTIME_FILES) {
         this.emitFile({
           type: 'asset', fileName: `${PYODIDE_ASSET_DIRECTORY}${fileName}`,

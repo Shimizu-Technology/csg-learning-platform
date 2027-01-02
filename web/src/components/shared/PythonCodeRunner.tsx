@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { ExternalLink, ListChecks, Loader2, Maximize2, Minimize2, Play, RotateCcw, Square } from 'lucide-react'
+import { ExternalLink, Keyboard, ListChecks, Loader2, Maximize2, Minimize2, Play, RotateCcw, Square } from 'lucide-react'
 import { OverflowMenu } from '../ui/OverflowMenu'
 import { Button, IconButton } from '../ui/Button'
-import { runPython, PYTHON_LOADING, PYTHON_TIMEOUT_MS } from '../../python/pythonRunner'
+import { runPython, PYTHON_LOADING } from '../../python/pythonRunner'
 import { usePythonPreloading } from '../../lib/pythonPreload'
 import { HAFA_CODE_ORIGIN } from '../../lib/hafaStarterLinks'
 import type { CodeRunnerCheck } from '../../lib/codeRunner'
@@ -13,6 +13,9 @@ export interface PythonWorkspace {
   toggleRef: RefObject<HTMLButtonElement | null>
   fullSize: boolean
   toggleFullSize: () => void
+  exerciseName: string
+  tabMovesFocus: boolean
+  toggleTabMode: () => void
   resetStarter?: () => void
 }
 
@@ -27,7 +30,6 @@ interface RunState {
   status: 'idle' | 'running' | 'success' | 'error' | 'timeout' | 'stopped'
   stdout: string
   stderr: string
-  durationMs: number | null
 }
 
 const STATUS_LABELS = {
@@ -39,13 +41,12 @@ const EMPTY_STATE: RunState = {
   status: 'idle',
   stdout: '',
   stderr: '',
-  durationMs: null,
 }
 
 export function PythonCodeRunner({ code, filename, workspace, checks = [] }: PythonRunnerProps) {
   const warmingPython = usePythonPreloading()
   const [runState, setRunState] = useState<RunState>(EMPTY_STATE)
-  const codeChecks = useCodeChecks('python', checks, filename ?? undefined)
+  const codeChecks = useCodeChecks('python', checks, filename ?? undefined, !workspace)
   const python = useRef<AbortController | null>(null)
   const [status, setStatus] = useState('')
   const checksAreCurrent = codeChecks.ranCode === code
@@ -55,11 +56,11 @@ export function PythonCodeRunner({ code, filename, workspace, checks = [] }: Pyt
     const controller = new AbortController()
     python.current = controller
     setRunState({ ...EMPTY_STATE, status: 'running' })
-    void runPython({ code, filename: filename ?? undefined, signal: controller.signal, onStatus: setStatus })
-      .then(({ stdout, stderr, durationMs, timedOut }) => {
+    void runPython({ code, filename: filename ?? undefined, signal: controller.signal, onStatus: setStatus }, !workspace)
+      .then(({ stdout, stderr, timedOut }) => {
         if (controller.signal.aborted) return
         python.current = null
-        setRunState({ stdout, stderr, durationMs, status: timedOut ? 'timeout' : stderr ? 'error' : 'success' })
+        setRunState({ stdout, stderr, status: timedOut ? 'timeout' : stderr ? 'error' : 'success' })
       })
   }
 
@@ -72,7 +73,6 @@ export function PythonCodeRunner({ code, filename, workspace, checks = [] }: Pyt
       status: first.timedOut ? 'timeout' : stderr ? 'error' : 'success',
       stdout: first.stdout,
       stderr,
-      durationMs: first.durationMs,
     })
   }
 
@@ -83,7 +83,6 @@ export function PythonCodeRunner({ code, filename, workspace, checks = [] }: Pyt
       ...current,
       status: 'stopped',
       stderr: current.stderr || 'Execution stopped.',
-      durationMs: current.durationMs,
     }))
   }
 
@@ -97,12 +96,12 @@ export function PythonCodeRunner({ code, filename, workspace, checks = [] }: Pyt
     <div role="group" aria-label={`${filename || 'main.py'} code runner`} className="rounded-xl border border-line bg-surface-raised">
       <div className="flex flex-wrap items-center gap-1 border-b border-line p-1.5 sm:p-2">
         <div className="flex items-center gap-1 sm:gap-2">
-          <Button data-testid={running ? 'code-workspace-stop' : 'code-workspace-run'} size="sm" className="min-w-18 px-2! sm:min-w-20" onClick={running ? handleStop : handleRun} disabled={!running && (!code.trim() || codeChecks.running)}>
+          <Button variant="secondary" data-testid={running ? 'code-workspace-stop' : 'code-workspace-run'} size="sm" className="min-w-16 gap-1! px-2! sm:min-w-20" onClick={running ? handleStop : handleRun} disabled={!running && (!code.trim() || codeChecks.running)}>
             {running ? <Square className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
             {running ? 'Stop' : 'Run'}
           </Button>
           {checks.length > 0 && (
-            <Button data-testid="code-workspace-run-checks" variant="secondary" size="sm" className="px-2! max-sm:[&_svg]:hidden" onClick={() => void handleChecks()} disabled={!code.trim() || codeChecks.running || running}>
+            <Button data-testid="code-workspace-run-checks" variant="secondary" size="sm" className="gap-1! px-1.5! sm:px-2!" onClick={() => void handleChecks()} disabled={!code.trim() || codeChecks.running || running}>
               {codeChecks.running
                 ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 : <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -110,14 +109,8 @@ export function PythonCodeRunner({ code, filename, workspace, checks = [] }: Pyt
             </Button>
           )}
         </div>
-        {loading && (
-          <span className="order-last flex w-full items-center gap-1.5 px-1 py-1 text-xs text-ink-muted sm:order-none sm:w-auto">
-            <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-            Getting Python ready…
-          </span>
-        )}
         {workspace && (
-          <div className="ml-auto flex items-center">
+          <div className="ml-auto flex items-center gap-1">
             <IconButton
               ref={workspace.toggleRef}
               data-testid="code-workspace-fullsize"
@@ -132,30 +125,36 @@ export function PythonCodeRunner({ code, filename, workspace, checks = [] }: Pyt
               items={[
                 { key: 'reset', testId: 'code-workspace-reset', label: 'Reset starter code', icon: <RotateCcw />,
                   disabled: !workspace.resetStarter || running || codeChecks.running, onSelect: () => workspace.resetStarter?.() },
+                { key: 'tab', label: workspace.tabMovesFocus ? 'Use Tab to indent' : 'Use Tab to move focus',
+                  icon: <Keyboard />, onSelect: workspace.toggleTabMode },
                 { key: 'practice', label: 'Open in Hafa Code', icon: <ExternalLink />, to: HAFA_CODE_ORIGIN, newTab: true },
               ]}
             />
           </div>
         )}
       </div>
-      <div data-testid="code-workspace-output" role="status" aria-atomic="true" className="min-h-24 max-h-80 overflow-auto bg-code-bg px-3 py-3 font-mono text-xs leading-6 text-code-ink">
+      <div data-testid="code-workspace-output" role="region" aria-label={`Output for ${filename || 'main.py'}${workspace ? ', ' + workspace.exerciseName : ''}`} tabIndex={0} className="h-36 overflow-auto bg-code-bg px-3 py-3 font-mono text-sm leading-6 text-code-ink">
         {runState.status === 'running' && (
           <div className="flex items-center gap-2 text-ink-muted">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             {status}
           </div>
         )}
-        {codeChecks.running && <p>{codeChecks.status || 'Running checks…'}</p>}
-        {!active && loading && <p>{PYTHON_LOADING}</p>}
+        {codeChecks.running && <p className="text-ink-muted">{codeChecks.status || 'Running checks…'}</p>}
+        {!active && loading && <p className="text-ink-muted">{PYTHON_LOADING}</p>}
         {!active && !loading && outputIsEmpty && (
           <p className="text-ink-muted">{runState.status === 'success' ? 'Finished without output.' : 'Output will appear here.'}</p>
         )}
         {runState.stdout && <pre className="whitespace-pre-wrap break-words text-code-ink">{runState.stdout}</pre>}
-        {runState.stderr && <pre className="whitespace-pre-wrap break-words text-danger-ink">{runState.stderr}</pre>}
+        {runState.stderr && <pre className="whitespace-pre text-danger-ink">{runState.stderr}</pre>}
       </div>
-      <div className="flex items-center justify-between rounded-b-xl border-t border-code-line bg-code-header px-3 py-1.5 text-xs tabular-nums text-ink-muted">
-        <span data-testid="code-workspace-status" data-run-state={runStatus} role="status">{STATUS_LABELS[runStatus]}</span>
-        <span>{runState.durationMs === null ? `${PYTHON_TIMEOUT_MS / 1000} s limit` : `${runState.durationMs}ms`}</span>
+      <div className={`border-t border-code-line bg-code-header px-3 py-1.5 text-xs text-ink-muted${codeChecks.run ? '' : ' rounded-b-xl'}`}>
+        <span data-testid="code-workspace-status" data-run-state={runStatus} role="status">
+          {STATUS_LABELS[runStatus]}
+          {!active && codeChecks.run && checksAreCurrent && (
+            <span className="sr-only"> · {codeChecks.run.passed} of {codeChecks.run.total} checks passed</span>
+          )}
+        </span>
       </div>
       {codeChecks.run && (
         <div className="space-y-2 border-t border-line px-3 py-3">

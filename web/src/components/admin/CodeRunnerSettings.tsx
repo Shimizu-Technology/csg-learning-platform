@@ -15,6 +15,7 @@ interface CodeRunnerSettingsProps {
   value: CodeRunnerConfig
   onChange: (value: CodeRunnerConfig) => void
   compact?: boolean
+  filename?: string | null
 }
 
 const CHECK_HINTS: Record<CodeRunnerLanguage, { helpers: string[]; example: string }> = {
@@ -23,7 +24,7 @@ const CHECK_HINTS: Record<CodeRunnerLanguage, { helpers: string[]; example: stri
   javascript: { helpers: ['assertEqual(expected, actual)', 'assert(condition)', 'output'], example: 'assertEqual(10, add(4, 6))' },
 }
 
-export function CodeRunnerSettings({ value, onChange, compact = false }: CodeRunnerSettingsProps) {
+export function CodeRunnerSettings({ value, onChange, compact = false, filename }: CodeRunnerSettingsProps) {
   const id = useId()
   const update = (patch: Partial<CodeRunnerConfig>) => {
     onChange({ ...value, ...patch })
@@ -41,7 +42,7 @@ export function CodeRunnerSettings({ value, onChange, compact = false }: CodeRun
   }
   const [testCode, setTestCode] = useState('')
   const runnableChecks = checks.filter((check) => check.name.trim() && check.code.trim())
-  const codeChecks = useCodeChecks(value.language, runnableChecks)
+  const codeChecks = useCodeChecks(value.language, runnableChecks, filename ?? undefined, true)
   const codeToTest = testCode.trim() ? testCode : starterCode
   // Results belong to the checks and code they ran with (useCodeChecks drops them when the checks
   // or language change); a different test code drops them too, finished or still running.

@@ -114,3 +114,7 @@ assert.equal(association.applinks.details[0].appID, `${app.ios.appleTeamId}.${ap
 assert.ok(app.ios.associatedDomains.includes(`applinks:${new URL(brand.appUrl).host}`))
 const netlify = await readFile(new URL('../../netlify.toml', import.meta.url), 'utf8')
 assert.match(netlify, /for = "\/\.well-known\/apple-app-site-association"\s+\[headers.values\]\s+Content-Type = "application\/json"/)
+
+const pythonHeaders = netlify.split('[[headers]]').find(section => section.includes('for = "/assets/pyodide/*"'))
+assert.match(pythonHeaders ?? '', /Access-Control-Allow-Origin = "\*"/)
+assert.match(pythonHeaders ?? '', /Cache-Control = "public, max-age=31536000, immutable"/)

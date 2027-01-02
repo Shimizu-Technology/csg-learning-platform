@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { PythonRequest } from '../python/pythonRunner'
 
+vi.mock('../python/pythonFrame', () => ({ PythonFrame: WorkerStub }))
+
 class WorkerStub {
   static all: WorkerStub[] = []
   requests: PythonRequest[] = []
@@ -19,7 +21,6 @@ beforeEach(() => {
   vi.resetModules()
   vi.useFakeTimers()
   WorkerStub.all = []
-  vi.stubGlobal('Worker', WorkerStub)
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -113,4 +114,26 @@ it('retries on Run if the background download failed', async () => {
   WorkerStub.all[1].send('started')
   WorkerStub.all[1].send('result')
   expect((await run).stdout).toBe('hello')
+})
+
+it('serializes isolated submissions, retires their frames and ignores late responses', async () => {
+  const { runPython } = await import('../python/pythonRunner')
+  const first = runPython({ code: 'print(1)' }, true)
+  const second = runPython({ code: 'print(2)' }, true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(WorkerStub.all).toHaveLength(1)
+  const [a] = WorkerStub.all
+  a.send('started')
+  a.send('result')
+  await first
+  expect(a.terminate).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(0)
+  const b = WorkerStub.all[1]
+  expect(a.requests.map(request => request.code)).toEqual(['print(1)'])
+  expect(b.requests.map(request => request.code)).toEqual(['print(2)'])
+  a.send('failed', b.requests[0].id)
+  b.send('started')
+  b.send('result')
+  expect((await second).stdout).toBe('hello')
+  expect(b.terminate).toHaveBeenCalledOnce()
 })

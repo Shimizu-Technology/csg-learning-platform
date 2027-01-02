@@ -25,6 +25,10 @@ def prepare(root, path):
     os.chdir(root)
     linecache.clearcache()
     sys.argv = [path]
+    # Fresh wrappers prevent close(), reconfigure() or reassignment carrying
+    # over to the next program. The interpreter owns file descriptors 1 and 2.
+    sys.stdout = open(1, "w", encoding="utf-8", buffering=1, closefd=False)
+    sys.stderr = open(2, "w", encoding="utf-8", buffering=1, closefd=False)
     builtins.input = lesson_input
     main = types.ModuleType("__main__")
     sys.modules["__main__"] = main
@@ -42,7 +46,9 @@ def run_checks(scope, output, source, error, check, execute=exec, compile_check=
                                      isinstance(node.ctx, ast.Load) for node in ast.walk(tree)):
         return "skip"
     def assert_output(expected):
-        assert_equal(expected.rstrip("\\n"), output.rstrip("\\n"))
+        wanted, actual = expected.rstrip("\\n"), output.rstrip("\\n")
+        if wanted != actual:
+            raise AssertionError(f"Expected {wanted}, got {actual}")
     scope.update(output=output, source=source, error=error, assert_output=assert_output,
                  assert_equal=assert_equal, assert_includes=assert_includes)
     try:

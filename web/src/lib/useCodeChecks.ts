@@ -16,8 +16,8 @@ const IDLE: CodeChecksState = { running: false, run: null, ranCode: null }
  * Runs checks in the browser worker. Results belong to the language and checks they ran with:
  * changing either drops finished and in-flight runs, as does a newer run or unmounting.
  */
-export function useCodeChecks(language: CodeRunnerLanguage, checks: CodeRunnerCheck[], filename?: string) {
-  const checksKey = JSON.stringify([filename, language, checks.map(({ id, name, code }) => [id, name, code])])
+export function useCodeChecks(language: CodeRunnerLanguage, checks: CodeRunnerCheck[], filename?: string, isolated = false) {
+  const checksKey = JSON.stringify([isolated, filename, language, checks.map(({ id, name, code }) => [id, name, code])])
   const [state, setState] = useState<CodeChecksState & { checksKey: string }>({ ...IDLE, checksKey })
   const generation = useRef(0)
   const abortController = useRef<AbortController | null>(null)
@@ -46,7 +46,7 @@ export function useCodeChecks(language: CodeRunnerLanguage, checks: CodeRunnerCh
     let run: CodeChecksRun
     try {
       run = await runCodeChecks({
-        language: runLanguage, code, checks: runChecks, filename, signal: controller.signal,
+        language: runLanguage, code, checks: runChecks, filename, isolated, signal: controller.signal,
         onStatus: (status) => {
           if (current === generation.current) setState({ ...IDLE, running: true, status, checksKey })
         },
@@ -57,7 +57,7 @@ export function useCodeChecks(language: CodeRunnerLanguage, checks: CodeRunnerCh
     if (current !== generation.current) return null
     setState({ running: false, run, ranCode: code, checksKey })
     return run
-  }, [checksKey, filename])
+  }, [checksKey, filename, isolated])
 
   const reset = useCallback(() => {
     generation.current += 1

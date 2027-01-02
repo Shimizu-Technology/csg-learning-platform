@@ -52,3 +52,14 @@ it('never shows a passing suggestion while the checks rerun for new code or new 
   await render('def add(a, b) = a - b', [{ ...CHECKS[0], code: 'assert_equal(-1, add(2, 3))' }])
   expect(container.querySelector('[data-runner-checks]')?.getAttribute('data-runner-checks')).toBe('running')
 })
+
+it('never suggests Pass for a skipped Python check', async () => {
+  runCodeChecks.mockResolvedValue(summarizeCodeChecks([{ ...passed.results[0], passed: false, skipped: true }]))
+  await act(async () => root.render(
+    <RunnerChecksCard submissionId={1} code="1/0" language="python" checks={CHECKS} gradingScale="pass_redo" selectedGrade={null} disabled={false} onSelectSuggested={onSelect} />,
+  ))
+  expect(runCodeChecks).toHaveBeenCalledWith(expect.objectContaining({ isolated: true }))
+  expect(container.textContent).toContain('1 not run')
+  expect(container.textContent).toContain('Checks are a guide; read the code.')
+  expect(selectButton()).toBeUndefined()
+})

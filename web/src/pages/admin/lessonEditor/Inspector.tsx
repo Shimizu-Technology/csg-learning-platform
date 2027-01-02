@@ -353,7 +353,7 @@ function BlockSettings({ block, onBlock, activity, context, objectives, rubrics,
           </label>
         )}
         {isExercise && block.submission_type === 'text_submission' && !readOnly && (
-          <CodeRunnerSettings value={runner} compact onChange={(next) => onBlock({ submission_config: buildSubmissionConfigWithRunner(block.submission_config, next) })} />
+          <CodeRunnerSettings filename={block.filename} value={runner} compact onChange={(next) => onBlock({ submission_config: buildSubmissionConfigWithRunner(block.submission_config, next) })} />
         )}
         {block.block_type === 'checkpoint' && block.check && (
           <label className="text-sm font-semibold text-ink-secondary">Question checks

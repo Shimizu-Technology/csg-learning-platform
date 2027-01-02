@@ -1,3 +1,5 @@
+import { PythonFrame, type Reply } from './pythonFrame'
+
 export const PYTHON_LOADING = 'Loading Python (first time only, about 6 MB)…'
 export const PYTHON_TIMEOUT_MS = 5000
 
@@ -8,11 +10,6 @@ export interface PythonRequest {
   filename: string
   check?: string
 }
-
-type Reply = { id: string } & (
-  | { type: 'started' | 'checking' | 'failed' }
-  | { type: 'result'; stdout: string; stderr: string; skipped?: boolean; checkError?: boolean; traceback?: string }
-)
 
 interface Options {
   code: string
@@ -35,7 +32,7 @@ interface Result {
 }
 
 const RETRY = 'Python could not start. Check your connection and try again.'
-let worker: Worker | undefined
+let worker: PythonFrame | undefined
 let queue = Promise.resolve()
 let warming: Promise<void> | undefined
 
@@ -51,12 +48,35 @@ export function warmPython(): Promise<void> | undefined {
   return warming
 }
 
-// All editors, staff review and automated checks on this page share one interpreter.
-export function runPython(options: Options): Promise<Result> {
+function dispose() {
+  worker?.terminate()
+  worker = undefined
+}
+
+// Hold the queue for the whole submission. Only learner requests can reuse a
+// previous frame. Staff work gets a fresh interpreter, even for identical text.
+export function runPythonSequence(options: Options, checks: (string | undefined)[], isolated: boolean) {
   options.onStatus?.(warming ? PYTHON_LOADING : 'Waiting for Python…')
-  const result = queue.then(() => execute(options))
-  queue = result.then(() => undefined, () => undefined)
-  return result
+  const sequence = queue.then(async () => {
+    const results: Result[] = []
+    if (isolated) dispose()
+    try {
+      for (const check of checks) {
+        const result = await execute({ ...options, check })
+        results.push(result)
+        if (result.stopChecks || options.signal?.aborted) break
+      }
+      return results
+    } finally {
+      if (isolated) dispose()
+    }
+  })
+  queue = sequence.then(() => undefined, () => undefined)
+  return sequence
+}
+
+export async function runPython(options: Options, isolated = false): Promise<Result> {
+  return (await runPythonSequence(options, [options.check], isolated))[0]
 }
 
 function execute({ code, filename = 'main.py', check, signal, onStatus, timeoutMs = PYTHON_TIMEOUT_MS, warmup }: Options & { warmup?: boolean }): Promise<Result> {
@@ -65,15 +85,15 @@ function execute({ code, filename = 'main.py', check, signal, onStatus, timeoutM
     let timer: number
     let started: number | undefined
     let checking = false
+    let finished = false
     function finish(stderr: string, stdout = '', reset = false, timedOut = false, details?: Pick<Result, 'skipped' | 'traceback' | 'checkError'>) {
+      if (finished) return
+      finished = true
       window.clearTimeout(timer)
       signal?.removeEventListener('abort', cancel)
       if (worker) {
-        worker.onmessage = worker.onerror = worker.onmessageerror = null
-        if (reset) {
-          worker.terminate()
-          worker = undefined
-        }
+        worker.onmessage = worker.onerror = null
+        if (reset) dispose()
       }
       resolve({ checkError: details?.checkError, skipped: details?.skipped, traceback: details?.traceback, stdout, stderr, durationMs: started === undefined ? 0 : Math.round(performance.now() - started),
         timedOut, stopChecks: reset && !(checking && timedOut) })
@@ -83,16 +103,17 @@ function execute({ code, filename = 'main.py', check, signal, onStatus, timeoutM
     if (signal?.aborted) return finish('Cancelled.')
     try {
       onStatus?.(worker ? 'Running Python…' : PYTHON_LOADING)
-      worker ??= new Worker(new URL('./pythonRunner.worker.ts', import.meta.url), { type: 'module' })
+      worker ??= new PythonFrame()
       signal?.addEventListener('abort', cancel, { once: true })
       // Allow a cold download on slow 4G. Only started begins the execution budget.
       timer = window.setTimeout(fail, 120_000)
-      worker.onerror = worker.onmessageerror = fail
+      worker.onerror = fail
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
         if (data?.id !== id) return
         if (data.type === 'failed') return fail()
         if (data.type === 'result') return finish(data.stderr, data.stdout, false, false, data)
         if (data.type === 'started' || data.type === 'checking') {
+          if (data.type === 'started' ? started !== undefined : started === undefined || checking || check === undefined) return
           checking = data.type === 'checking'
           started ??= performance.now()
           onStatus?.(checking ? 'Running checks…' : 'Running Python…')

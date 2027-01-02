@@ -313,7 +313,7 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
         setChecks((current) => ({ ...current, [submission.id]: { status: 'running' } }))
         let run: CodeChecksRun
         try {
-          run = await runCodeChecks({ language: runner.language, filename: exercise?.filename ?? undefined, code: submission.text ?? '', checks: runnerChecks, signal: controller.signal })
+          run = await runCodeChecks({ isolated: true, language: runner.language, filename: exercise?.filename ?? undefined, code: submission.text ?? '', checks: runnerChecks, signal: controller.signal })
         } catch (error: unknown) {
           run = failedCodeChecks(runnerChecks, error instanceof Error ? error.message : 'The code runner failed.')
         }
@@ -457,6 +457,7 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
             {data.total_count > submissions.length && <span className="tabular-nums"> · showing the oldest {submissions.length}</span>}
             {' · '}Grading scale: {scale === 'pass_redo' ? 'Pass / Redo' : 'A / B / C / Redo'}
             {runnerChecks.length > 0 && <> · {runnerChecks.length} automated {runnerChecks.length === 1 ? 'check' : 'checks'} run in your browser</>}
+            {runner.language === 'python' && runnerChecks.length > 0 && <span className="block">Checks are a guide; read the code.</span>}
           </p>
         )}
       </div>

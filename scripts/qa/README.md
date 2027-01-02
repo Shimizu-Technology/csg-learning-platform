@@ -663,6 +663,18 @@ export QA_PYTHON_LESSON='/lessons/REPLACE_ME?cohort_id=1&qa_user=3'
 (cd web && DEV_LIFECYCLE_SESSION="$CODEX_THREAD_ID" QA_SPEC=python-explanation.spec.ts npx playwright test --config ../scripts/qa/playwright.config.ts)
 ```
 
+The journey serves the matching Monaco files from the installed npm package
+through Playwright so a CDN outage cannot determine whether the editor loads.
+For the sandbox and staff batch review cases, run the following before cleanup.
+Use the cohort number printed by the fixture. The synthetic work includes
+a deliberate error, a wrong answer, and a check for leaked module state.
+
+```sh
+(cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")' && bundle exec ruby ../scripts/qa/python-review-fixture.rb)
+export QA_PYTHON_COHORT=REPLACE_ME
+(cd web && DEV_LIFECYCLE_SESSION="$CODEX_THREAD_ID" QA_SPEC=python-isolation.spec.ts npx playwright test --config ../scripts/qa/playwright.config.ts)
+```
+
 The recording selectors are stable. Scope each action to the Python exercise
 using `[data-testid="code-workspace"][data-block-id="<id>"]`.
 
@@ -671,9 +683,9 @@ using `[data-testid="code-workspace"][data-block-id="<id>"]`.
 | `code-workspace` | Per-exercise wrapper with `data-block-id`, only for Python runner blocks |
 | `code-workspace-editor`, `code-workspace-filename` | Editor wrapper (Monaco or fallback) and file label |
 | `code-workspace-run`, `code-workspace-stop`, `code-workspace-run-checks` | Execution buttons. No checks means no Run checks button. |
-| `code-workspace-output`, `code-workspace-status` | Output and live status. Read `data-run-state` on status for `idle`, `loading`, `running`, `success`, `error`, `timeout` or `stopped`. |
+| `code-workspace-output`, `code-workspace-status` | Scrollable Output region and live status. Read `data-run-state` on status for `idle`, `loading`, `running`, `success`, `error`, `timeout` or `stopped`. |
 | `code-workspace-check` | One row per check with `data-check-id` and `data-check-status` of `passed`, `failed`, `not-run` or `error`. A broken check reports `error`, an assertion failure reports `failed`. |
-| `code-workspace-fullsize`, `code-workspace-more` | Full size (Escape exits) and the More menu button |
+| `code-workspace-fullsize`, `code-workspace-more` | Full size and More, including the Tab key setting. Escape dismisses editor widgets and leaves the editor before exiting full size. |
 | `code-workspace-reset` | Reset starter code inside More. Enabled for an edited starter before first submission. |
 | `code-workspace-explanation` | Your explanation, including any requested output. Five rows initially, counter from 4,500, maximum 5,000 characters. |
 | `code-workspace-submit` | Submit code and explanation |

@@ -42,9 +42,9 @@ export function CodeChecksResults({ run, recording }: { run: CodeChecksRun; reco
   const allPassed = run.passed === run.total
   return (
     <div className="space-y-2" data-code-checks={allPassed ? 'passed' : 'failed'}>
-      <p role="status" className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold ${allPassed ? 'border-success-line bg-success-soft text-success-ink' : 'border-danger-line bg-danger-soft text-danger-ink'}`}>
+      <p role={recording ? undefined : 'status'} className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold ${allPassed ? 'border-success-line bg-success-soft text-success-ink' : 'border-danger-line bg-danger-soft text-danger-ink'}`}>
         {allPassed ? <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" /> : <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />}
-        {codeChecksSummary(run)}
+        {recording ? `${run.passed} of ${run.total} ${run.total === 1 ? 'check' : 'checks'} passed` : codeChecksSummary(run)}
       </p>
       <CodeChecksList run={run} recording={recording} />
     </div>

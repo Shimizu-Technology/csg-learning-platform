@@ -39,7 +39,7 @@ export function RunnerChecksCard({
   disabled: boolean
   onSelectSuggested: (grade: 'P' | 'B') => void
 }) {
-  const { status, running, run: lastRun, ranCode, start } = useCodeChecks(language, checks, filename ?? undefined)
+  const { status, running, run: lastRun, ranCode, start } = useCodeChecks(language, checks, filename ?? undefined, true)
   useEffect(() => {
     void start(code)
   }, [submissionId, code, start])
@@ -74,7 +74,7 @@ export function RunnerChecksCard({
           <div className="min-w-0 space-y-1">
             <h3 className="break-words font-bold text-ink" role="status">{headline}</h3>
             <p className="text-xs text-ink-secondary">
-              The exercise's checks ran in your browser against the saved submission. Instructors confirm every final grade.
+              {language === 'python' ? 'Checks are a guide; read the code.' : "The exercise's checks ran in your browser against the saved submission. Instructors confirm every final grade."}
             </p>
           </div>
         </div>

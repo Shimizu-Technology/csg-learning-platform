@@ -8,6 +8,7 @@ import { summarizeCodeChecks } from '../../lib/codeChecks'
 import { StudentExperienceProvider } from '../../lib/studentExperience'
 import { ContentBlockRenderer } from './ContentBlockRenderer'
 
+vi.mock('../../python/pythonFrame', () => ({ PythonFrame: class { constructor() { return new Worker('mock') } } }))
 const runCodeChecks = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/useMediaQuery', () => ({ useMediaQuery: (query: string) => query === '(pointer: coarse)' || query === '(any-pointer: coarse)' }))
 vi.mock('@monaco-editor/react', () => ({ default: () => <div data-monaco="true" /> }))

@@ -1,4 +1,4 @@
-import { runPython } from '../python/pythonRunner'
+import { runPythonSequence } from '../python/pythonRunner'
 import { CODE_RUNNER_TIMEOUT_MS, type CodeRunnerCheck, type CodeRunnerLanguage } from './codeRunner'
 
 /**
@@ -54,6 +54,7 @@ export interface RunCodeChecksOptions {
   timeoutMs?: number
   signal?: AbortSignal
   filename?: string
+  isolated?: boolean
   onStatus?: (status: string) => void
 }
 
@@ -112,11 +113,12 @@ export function runCodeChecks(options: RunCodeChecksOptions): Promise<CodeChecks
   return run
 }
 
-async function pythonChecks({ code, checks, filename, signal, timeoutMs, onStatus }: RunCodeChecksOptions) {
+async function pythonChecks({ code, checks, filename, signal, timeoutMs, onStatus, isolated = false }: RunCodeChecksOptions) {
   const results: CodeCheckResult[] = []
-  for (const { id, name, code: check } of checks) {
+  const runs = await runPythonSequence({ code, filename, signal, timeoutMs, onStatus }, checks.map(check => check.code), isolated)
+  for (const { stdout, stderr, durationMs, timedOut, stopChecks, skipped, checkError, traceback } of runs) {
     if (signal?.aborted) return failedCodeChecks(checks, 'Cancelled.')
-    const { stdout, stderr, durationMs, timedOut, stopChecks, skipped, checkError, traceback } = await runPython({ code, filename, check, signal, timeoutMs, onStatus })
+    const { id, name } = checks[results.length]
     results.push({ id, name, skipped, checkError, traceback: stopChecks ? stderr : traceback, passed: !skipped && !stderr, error: stderr || null, stdout, durationMs, timedOut })
     if (stopChecks) {
       results.push(...failedCodeChecks(checks.slice(results.length), stderr, timedOut).results)

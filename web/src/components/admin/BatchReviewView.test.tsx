@@ -528,3 +528,15 @@ describe('BatchReviewView drafts across a reload (GRD-01)', () => {
     expect(container.querySelector('[data-grading-draft]')).toBeNull()
   })
 })
+
+it('does not auto-select a submission with a skipped Python check', async () => {
+  runCodeChecks.mockResolvedValue(summarizeCodeChecks([
+    { id: 'c1', name: 'Prints', passed: false, skipped: true, timedOut: false, error: null, stdout: '', durationMs: 2 },
+  ]))
+  await renderView(review({ filename: 'practice.py', submission_config: { runner: { enabled: true, language: 'python', checks: CHECKS } } },
+    [card(1, 'QA', '1/0')]))
+  expect(runCodeChecks).toHaveBeenCalledWith(expect.objectContaining({ isolated: true }))
+  expect(container.textContent).toContain('1 not run')
+  expect(container.textContent).toContain('Checks are a guide; read the code.')
+  expect(selectedIds()).toEqual([])
+})

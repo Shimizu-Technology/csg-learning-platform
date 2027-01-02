@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { useExerciseFullSize } from './useExerciseFullSize'
 import { preparePython } from '../../lib/pythonPreload'
 import { pythonFilename } from '../../python/pythonFilename'
@@ -23,6 +23,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
   const { submissionTextRevision, resetStarterCode } = controller
   const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName, courseReview, studentPreview, submissionsLocked, aiGradingNoticeActive } = props
   const { pythonRunner } = controller
+  const [tabMovesFocus, setTabMovesFocus] = useState(false)
   const { frame, toggleRef, fullSize, toggleFullSize } = useExerciseFullSize(pythonRunner && editAnswer && canEditSubmission && !readOnly && usesTextSubmission)
   const editorFilename = pythonRunner ? pythonFilename(block.filename) : block.filename
   const starterCode = runnerConfig.enabled ? runnerConfig.starterCode ?? '' : ''
@@ -87,7 +88,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
           )}
           {v2 && submissions.length > 0 && <div className="min-w-0 space-y-2">{submissions.map((sub, index) => <details key={sub.id} className="min-w-0 rounded-xl border border-line bg-surface-raised">
             <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-ink">View attempt {sub.num_submissions}</summary>
-            <div className="min-w-0 space-y-3 px-4 pb-4">{sub.text && (writtenSubmission ? <MarkdownRenderer content={sub.text} variant="written" /> : <CodeBlock code={sub.text} language={detectedLang} surface="submission" lineNumbers className="my-0" />)}{submissionArtifacts(sub)}{index > 0 && sub.feedback && <FeedbackBody feedback={sub.feedback} />}</div>
+            <div className="min-w-0 space-y-3 px-4 pb-4">{sub.text && (writtenSubmission ? <MarkdownRenderer content={sub.text} variant="written" /> : <CodeBlock code={sub.text} label={pythonRunner ? editorFilename ?? undefined : undefined} language={detectedLang} surface="submission" lineNumbers className="my-0" />)}{submissionArtifacts(sub)}{index > 0 && sub.feedback && <FeedbackBody feedback={sub.feedback} />}</div>
           </details>)}{canEditSubmission && !workLocked && !editAnswer && (usesTextSubmission || usesRepoArtifactSubmission) && <Button variant="secondary" onClick={() => setRevisionOpen(true)}>Edit and resubmit</Button>}</div>}
           {!v2 && block.submissions && block.submissions.some((sub) => submissionType !== 'manual_complete' || sub.text || sub.repo_url || sub.live_url || sub.pr_url || sub.github_code_url || sub.notes) && (
             <div className="space-y-3">
@@ -112,7 +113,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
 
                     <div className="mt-2">
                       {sub.text ? (
-                        <CodeBlock code={sub.text} language={detectedLang} surface="submission" lineNumbers className="my-0" />
+                        <CodeBlock code={sub.text} label={pythonRunner ? editorFilename ?? undefined : undefined} language={detectedLang} surface="submission" lineNumbers className="my-0" />
                       ) : (
                         <div className="rounded-lg border border-line bg-surface-raised px-3 py-2 text-sm text-ink-muted">
                           No inline code text submitted.
@@ -174,25 +175,31 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
               role={fullSize ? 'dialog' : undefined}
               aria-modal={fullSize || undefined}
               aria-label={fullSize ? editorFilename ?? 'Code editor' : undefined}
-              onKeyDownCapture={(event) => {
-                if (fullSize && event.key === 'Escape') {
+              onKeyDown={(event) => {
+                if (fullSize && event.key === 'Escape' && !event.defaultPrevented) {
+                  // Monaco handles its widgets and moving focus out of the editor first.
+                  if ((event.target as HTMLElement).closest('.monaco-editor')) return
                   event.preventDefault()
                   event.stopPropagation()
                   toggleFullSize()
                 }
               }}
               className={fullSize
-                ? 'fixed inset-0 z-[100] m-0! space-y-3 overflow-auto overscroll-contain bg-surface-raised p-3 sm:p-6'
+                ? 'fixed inset-0 z-[49] m-0! space-y-3 overflow-auto overscroll-contain bg-surface-raised p-3 sm:p-6'
                 : 'space-y-3 rounded-xl border border-line bg-surface-sunken/60 p-3'}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-ink">
+              <div className={pythonRunner
+                ? '-mb-px flex h-9 min-w-0 items-center rounded-t-xl border border-code-line bg-code-header px-3'
+                : 'flex flex-wrap items-center justify-between gap-2'}>
+                <h3 className={pythonRunner ? 'sr-only' : 'text-sm font-semibold text-ink'}>
                   {hasRedoRequest ? 'Revise and resubmit' : block.submissions && block.submissions.length > 0 ? 'Revise your answer' : 'Write your solution'}
                 </h3>
                 {editorFilename && (
-                  <span data-testid={pythonRunner ? 'code-workspace-filename' : undefined} className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-line/60 px-2 py-1 font-mono text-xs text-ink-secondary [overflow-wrap:anywhere]">
+                  <span data-testid={pythonRunner ? 'code-workspace-filename' : undefined} className={pythonRunner
+                    ? 'flex min-w-0 items-center gap-2 font-mono text-sm text-code-ink'
+                    : 'inline-flex min-w-0 items-center gap-1.5 rounded-md bg-line/60 px-2 py-1 font-mono text-xs text-ink-secondary [overflow-wrap:anywhere]'}>
                     <Code className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    {editorFilename}
+                    {pythonRunner ? <span className="truncate">{editorFilename}</span> : editorFilename}
                   </span>
                 )}
               </div>
@@ -218,11 +225,12 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   onEditorActivity={pythonRunner && !workLocked ? preparePython : undefined}
                   minHeight={240}
                   height={fullSize ? 'max(240px, calc(100dvh - 420px))' : undefined}
-                  wordWrap={v2 ? 'off' : 'on'}
+                  wordWrap={v2 && !pythonRunner ? 'off' : 'on'}
                   readOnly={workLocked}
                   // Freeze the draft while it is being sent so a later edit can't be dropped on success.
                   busy={isSubmitting}
-                  showKeyboardHelp
+                  showKeyboardHelp={!pythonRunner}
+                  tabMovesFocusOverride={pythonRunner ? tabMovesFocus : undefined}
                 />
               )}
               {!pythonRunner && canResetStarter && (
@@ -238,7 +246,12 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   code={submissionText}
                   language={runnerConfig.language}
                   filename={editorFilename}
-                  workspace={pythonRunner ? { fullSize, toggleRef, toggleFullSize, resetStarter: canResetStarter ? resetStarterCode : undefined } : undefined}
+                  workspace={pythonRunner ? {
+                    fullSize, toggleRef, toggleFullSize, tabMovesFocus,
+                    exerciseName: block.title || `exercise ${block.position + 1}`,
+                    toggleTabMode: () => setTabMovesFocus(current => !current),
+                    resetStarter: canResetStarter ? resetStarterCode : undefined,
+                  } : undefined}
                   timeoutMs={CODE_RUNNER_TIMEOUT_MS}
                   checks={activeRunnerChecks(runnerConfig)}
                 />
@@ -431,7 +444,7 @@ function PythonExplanation({ value, onChange, disabled }: { value: string; onCha
           rows={5}
           maxLength={EXPLANATION_LIMIT}
           placeholder="Include any output or explanation the exercise asks for."
-          className="app-control block min-h-[calc(5lh+1.25rem+2px)] w-full field-sizing-content resize-y text-base sm:text-sm"
+          className="app-control block min-h-[calc(5lh+1.25rem+2px)] w-full field-sizing-content resize-none text-base sm:resize-y sm:text-sm"
         />
       </label>
       {showCounter && (

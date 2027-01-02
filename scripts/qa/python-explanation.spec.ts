@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { expect, test } from '../../web/node_modules/@playwright/test/index.mjs'
 import { checkedLifecycle } from './ownership.mjs'
 
@@ -69,6 +70,7 @@ test('Python code and explanation survive editing, staff review and redo', async
       await expect(block.getByText('Edit and resubmit')).toBeVisible()
       const attempt = block.locator('details').filter({ hasText: 'View attempt' }).first()
       await attempt.locator('summary').click()
+      await expect(attempt).toContainText('practice' + (index + 1) + '.py')
       await expect(attempt).toContainText(prose)
       await attempt.locator('summary').click()
       return submission.id as number
@@ -84,13 +86,45 @@ test('Python code and explanation survive editing, staff review and redo', async
       await expect(page.getByTestId('code-workspace-output')).toHaveText('7')
     }
 
+    // Match the app's pinned version without depending on a CDN during local QA.
+    await page.route('https://cdn.jsdelivr.net/npm/monaco-editor@0.55.1/min/vs/**', route => {
+      const relative = new URL(route.request().url()).pathname.split('/min/vs/')[1]
+      return route.fulfill({
+        path: fileURLToPath(new URL('../../web/node_modules/monaco-editor/min/vs/' + relative, import.meta.url)),
+        headers: { 'Access-Control-Allow-Origin': '*' },
+      })
+    })
     await page.goto(lesson)
+    await control('editor').locator('.monaco-editor').waitFor({ timeout: 15000 })
+    await expect(block.getByText('practice' + (index + 1) + '.py', { exact: true })).toHaveCount(1)
+    await expect(control('output')).toHaveRole('region')
+    await expect(control('output')).toHaveAccessibleName(/^Output for practice/)
+    if (info.project.use.hasTouch) {
+      await expect(control('editor').locator('.iPadShowKeyboard')).toBeHidden()
+      await control('editor').locator('.view-lines').tap({ position: { x: 30, y: 12 } })
+      await expect.poll(() => control('editor').evaluate(el => el.contains(document.activeElement))).toBe(true)
+      await expect(control('editor').locator('.view-lines')).toHaveCSS('font-size', '16px')
+    }
     await enterCode(source)
     await expect(explanation).toHaveAccessibleName('Your explanation')
     await expect(explanation).toHaveAttribute('rows', '5')
     await expect(explanation).toHaveAttribute('maxlength', '5000')
     const height = () => explanation.evaluate(el => el.clientHeight)
     const initialHeight = await height()
+    await control('fullsize').click()
+    const dialog = block.getByRole('dialog')
+    await editor('focus')
+    await page.keyboard.press('ControlOrMeta+f')
+    const find = control('editor').locator('.find-widget')
+    await expect(find).toHaveClass(/visible/)
+    await page.keyboard.press('Escape')
+    await expect(find).not.toHaveClass(/visible/)
+    await expect(dialog).toBeVisible()
+    await editor('focus')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
     await explanation.fill('x'.repeat(4499))
     await expect(explanation).toHaveAccessibleDescription('')
     await explanation.press('End')
