@@ -5,7 +5,8 @@ import { Keyboard } from 'lucide-react'
 import { detectLanguageFromName } from '../../lib/codeLanguage'
 import { ensureMonacoLoaded, getMonacoLoadStatus, PHONE_CODE_EDITOR_QUERY } from '../../lib/monacoLoader'
 import { useTheme } from '../../lib/theme'
-import { defineMonacoThemes, MONACO_THEME_NAMES } from '../../lib/monacoTheme'
+import { PYTHON_WORKSPACE_LANGUAGE, useEditorTheme } from '../../lib/pythonWorkspaceTheme'
+import './pythonWorkspace.css'
 import { useMediaQuery } from '../../lib/useMediaQuery'
 
 interface CodeEditorProps {
@@ -135,6 +136,9 @@ export function CodeEditor({
   const indentSize = indentSizeFor(language)
   const editable = !readOnly
   const { theme } = useTheme()
+  const workspace = monacoOnTouch && language === 'python'
+  const editorTheme = useEditorTheme(theme, workspace)
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const usePlainTextarea = activePreferPlain || mode === 'fallback'
   const showFallbackNotice = !activePreferPlain && mode === 'fallback'
   const showHelp = showKeyboardHelp && editable && !activePreferPlain
@@ -323,7 +327,7 @@ export function CodeEditor({
           if (target.closest('.find-widget, .suggest-widget')) return
           if (target.closest('.view-lines, .editor-scrollable')) editorRef.current?.focus()
         } : undefined}
-        className={`min-w-0 rounded-xl overflow-hidden border border-code-line bg-code-bg focus-within:border-focus focus-within:ring-2 focus-within:ring-focus${monacoOnTouch ? ' rounded-t-none [&_.iPadShowKeyboard]:hidden!' : ''}`}
+        className={`min-w-0 rounded-xl overflow-hidden border ${workspace ? 'border-(--py-border) border-t-transparent bg-(--py-code)' : 'border-code-line bg-code-bg'} focus-within:border-focus focus-within:ring-2 focus-within:ring-focus${monacoOnTouch ? ' rounded-t-none [&_.iPadShowKeyboard]:hidden!' : ''}`}
         style={{ minHeight, height: height || minHeight }}
         aria-describedby={!usePlainTextarea ? describedBy : undefined}
       >
@@ -351,7 +355,7 @@ export function CodeEditor({
             autoCorrect="off"
             spellCheck={false}
             wrap={wordWrap === 'off' ? 'off' : 'soft'}
-            className={`block h-full w-full min-w-0 resize-none bg-code-bg p-3 font-mono ${activePreferPlain || (monacoOnTouch && largePythonText) ? 'text-base' : 'text-sm'} leading-relaxed text-code-ink focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${wordWrap === 'off' ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap'}`}
+            className={`block h-full w-full min-w-0 resize-none ${workspace ? 'bg-(--py-code) text-(--py-ink) caret-(--py-gold)' : 'bg-code-bg'} p-3 font-mono ${activePreferPlain || (monacoOnTouch && largePythonText) ? 'text-base' : 'text-sm'} leading-relaxed ${workspace ? '' : 'text-code-ink '}focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${wordWrap === 'off' ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap'}`}
           />
         ) : mode === 'ready' ? (
           <MonacoErrorBoundary
@@ -359,11 +363,9 @@ export function CodeEditor({
           >
             <MonacoEditor
               height={height || minHeight}
-              language={language}
+              language={workspace ? PYTHON_WORKSPACE_LANGUAGE : language}
               defaultValue={value}
-              // The code tokens in both themes, so the editor matches <CodeBlock>.
-              theme={MONACO_THEME_NAMES[theme]}
-              beforeMount={defineMonacoThemes}
+              {...editorTheme}
               onChange={(v) => {
                 if (applyingExternalValueRef.current) return
                 const text = v ?? ''
@@ -404,6 +406,14 @@ export function CodeEditor({
                 quickSuggestions: !readOnly,
                 suggestOnTriggerCharacters: !readOnly,
                 'semanticHighlighting.enabled': false,
+                ...(workspace && {
+                  stickyScroll: { enabled: false },
+                  bracketPairColorization: { enabled: true, independentColorPoolPerBracketType: false },
+                  cursorWidth: 2, cursorBlinking: reducedMotion ? 'solid' : 'blink',
+                  cursorSmoothCaretAnimation: 'off', smoothScrolling: false,
+                  quickSuggestions: false, suggestOnTriggerCharacters: false, wordBasedSuggestions: 'off',
+                  inlineSuggest: { enabled: false }, parameterHints: { enabled: false },
+                }),
               }}
             />
           </MonacoErrorBoundary>
@@ -411,7 +421,7 @@ export function CodeEditor({
           <div
             role="status"
             aria-live="polite"
-            className="flex h-full w-full items-center justify-center p-4 text-sm text-ink-muted"
+            className={`flex h-full w-full items-center justify-center p-4 text-sm ${workspace ? 'text-(--py-muted)' : 'text-ink-muted'}`}
             style={{ minHeight }}
           >
             Loading code editor…

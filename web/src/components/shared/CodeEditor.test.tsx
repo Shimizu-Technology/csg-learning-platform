@@ -394,7 +394,15 @@ describe('CodeEditor resilience and fallbacks', () => {
     mediaState.coarse = true
     const root = createRoot(document.createElement('div'))
     await act(async () => root.render(<CodeEditor value="" language="python" monacoOnTouch />))
-    expect(editorProps.at(-1)?.options).toMatchObject({ tabSize: 4, insertSpaces: true, detectIndentation: false })
+    expect(editorProps.at(-1)).toMatchObject({
+      language: 'csg-python',
+      options: {
+        tabSize: 4, insertSpaces: true, detectIndentation: false,
+        bracketPairColorization: { enabled: true }, cursorWidth: 2,
+        quickSuggestions: false, suggestOnTriggerCharacters: false, wordBasedSuggestions: 'off',
+        inlineSuggest: { enabled: false }, parameterHints: { enabled: false },
+      },
+    })
     act(() => root.unmount())
   })
 
