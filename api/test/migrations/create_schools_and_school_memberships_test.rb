@@ -56,6 +56,7 @@ require Rails.root.join("db/migrate/20261209020000_create_study_helper_help_requ
 require Rails.root.join("db/migrate/20261209020100_validate_study_helper_help_request_link_keys").to_s
 require Rails.root.join("db/migrate/20261209030000_allow_study_helper_thread_message_source").to_s
 require Rails.root.join("db/migrate/20261209030100_validate_study_helper_thread_message_source").to_s
+require Rails.root.join("db/migrate/20270101010000_create_recording_shares_and_plays").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
@@ -68,6 +69,7 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     connection.drop_table :course_payment_attempts
     connection.remove_column :cohorts, :checkout_test_student_id
     [
+      CreateRecordingSharesAndPlays,
       ValidateStudyHelperThreadMessageSource,
       AllowStudyHelperThreadMessageSource,
       ValidateStudyHelperHelpRequestLinkKeys,
@@ -205,7 +207,7 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   def reset_cache
     # Discard prepared SELECT plans before models read a different column shape.
     ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
-    [ School, SchoolMembership, SchoolSetting, SchoolAuditEvent, User ].each(&:reset_column_information)
+    [ School, SchoolMembership, SchoolSetting, SchoolAuditEvent, RecordingPlay, RecordingShare, User ].each(&:reset_column_information)
     ActiveRecord::Base.connection.schema_cache.clear_data_source_cache!("school_audit_events")
     User.instance_variable_set(:@user_foreign_key_references, nil)
   end

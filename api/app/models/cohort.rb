@@ -3,6 +3,11 @@ class Cohort < ApplicationRecord
 
   has_many :github_app_installations, dependent: :destroy
   before_update :preserve_missing_paused_libraries
+  after_update do
+    if self[:school_id] && saved_change_to_settings? && settings&.dig("features", "recordings") == false
+      RecordingShare.revoke_all!(school_id, recordings.select(:id))
+    end
+  end
 
   def preserve_missing_paused_libraries
     return unless will_save_change_to_start_date? || will_save_change_to_learner_pace_weeks?

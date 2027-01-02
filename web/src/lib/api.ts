@@ -146,6 +146,8 @@ export interface GradingQueueParams {
   focus_id?: number | null
 }
 
+export type RecordingSharing = components['schemas']['RecordingSharing']
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 const REQUEST_TIMEOUT_MS = 12_000;
 const EDITOR_VIDEO_COMPLETION_PATH = '/api/v1/video_upload_complete';
@@ -2457,6 +2459,16 @@ export const api = {
     }),
   deleteRecording: (cohortId: number, id: number) =>
     fetchApi<null>(`/api/v1/cohorts/${cohortId}/recordings/${id}`, { method: 'DELETE' }),
+  recordingSharing: (cohortId: number, id: number, after = 0) =>
+    fetchApi<RecordingSharing>(`/api/v1/cohorts/${cohortId}/recordings/${id}/sharing?after=${after}`, { cache: 'no-store' }),
+  changeRecordingLink: (cohortId: number, id: number, revision: string, operation: 'enable' | 'replace' | 'revoke') =>
+    fetchApi<RecordingSharing>(`/api/v1/cohorts/${cohortId}/recordings/${id}/sharing`, {
+      method: 'PATCH', body: JSON.stringify({ revision, operation, confirmed: true }),
+    }),
+  reportRecordingPlay: (cohortId: number, id: number, playId: string) =>
+    fetchApi<void>(`/api/v1/cohorts/${cohortId}/recordings/${id}/sharing/play`, {
+      method: 'POST', body: JSON.stringify({ play_id: playId }),
+    }),
   getRecordingStreamUrl: (cohortId: number, id: number) =>
     fetchApi<{ stream_url: string }>(`/api/v1/cohorts/${cohortId}/recordings/${id}/stream_url`),
   reorderRecordings: (cohortId: number, recordingIds: number[]) =>

@@ -55,6 +55,8 @@ self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(event.request.url);
   const sameOrigin = requestUrl.origin === self.location.origin;
 
+  if (/^\/watch(?:\.html|\/)?$/.test(requestUrl.pathname)) return;
+
   if (event.request.mode === 'navigate') {
     // A Get a hint hand-off page names a lesson and block; it isn't kept offline.
     const hintHandoff = ['/hint-handoff', '/hint-handoff/'].includes(requestUrl.pathname.toLowerCase());

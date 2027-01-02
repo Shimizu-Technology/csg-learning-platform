@@ -42,7 +42,8 @@ Rails.application.configure do
 
   # Render calls this endpoint every few seconds. Keep it database-free and out
   # of the application logs so it cannot wake Neon or obscure real traffic.
-  config.silence_healthcheck_path = "/health"
+  # Also omit the Rails request start line with the guest's IP address.
+  config.silence_healthcheck_path = %r{\A/(?:health\z|api/v1/public_recording/)}
 
   # Don't log any deprecations.
   config.active_support.report_deprecations = false

@@ -14,7 +14,7 @@ import { AiFeatureDisclosureSection } from '../components/legal/AiFeatureDisclos
 // Display only. The community-terms acceptance gate keys on CommunityPolicy::VERSION (API), not these dates,
 // so changing a date here never asks existing users to accept again.
 const updatedAt = 'August 17, 2026'
-const privacyUpdatedAt = 'December 18, 2026'
+const privacyUpdatedAt = 'January 1, 2027'
 function useLegalContext() {
   const viewer = useAuthContext()
   const school = useSchoolBrand()
@@ -103,6 +103,9 @@ export function PrivacyPolicyPage() {
       <p>Authorized school staff may use AI assistants to help read and draft replies or feedback on class messages, help requests and submissions. Staff review every reply and grade before it is sent.</p>
 
       <AiFeatureDisclosureSection />
+
+      <h2>Shared recordings</h2>
+      <p>When a school enables recording links, teachers can share individual videos. Anyone with the link can watch and forward it. Course staff see student names and web play counts as learning records. We count public plays separately without linking them to an account, even if you are signed in. We use temporary codes derived from network addresses to limit traffic. When we complete an account deletion, we remove the student’s name from play counts. Play records contain no IP addresses and are removed with the recording. Loading a YouTube player connects to YouTube, which processes information under its own privacy policy.</p>
 
       <h2>Security, retention, and deletion</h2>
       <p>Data is transmitted over encrypted connections and access is restricted by role. We retain active account and learning records for the educational program and retain limited records afterward when reasonably necessary for academic records, security, dispute resolution, legal obligations, or community safety. Retention may differ by record type.</p>

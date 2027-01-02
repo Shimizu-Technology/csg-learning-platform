@@ -18,3 +18,4 @@ public_exceptions:
   api/v1/course_offerings: "Public CSG course catalog; no signed-in user."
   api/v1/maintenance: "Public read-only platform maintenance status for web and mobile banners; no signed-in user."
   api/v1/public/ai_disclosures: "Public read-only AI feature privacy disclosures; supports signed-out CSG/neutral host resolution and optional verified-session school scoping."
+  api/v1/public_recordings: "A live bearer link identifies one published recording and its school for anonymous playback and play counts."

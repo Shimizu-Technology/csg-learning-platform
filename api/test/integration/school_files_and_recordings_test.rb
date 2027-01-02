@@ -914,6 +914,151 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "sharing is opt-in, school scoped, anonymous, replaceable and revocable" do
+    rec = @csg_cohort.recordings.create!(title: "Private title", source_kind: "youtube",
+      source_url: "https://youtu.be/abcdefghijk", status: :published)
+    path = "/api/v1/cohorts/#{@csg_cohort.id}/recordings/#{rec.id}/sharing"
+    staff = headers_for(@csg_instructor, "csg")
+    learner = headers_for(@dual_learner, "csg")
+    get path, headers: staff
+    assert_response :not_found
+    settings = SchoolSetting.find_or_create_for_context!(SchoolContext.for_school(@csg_admin, @csg.id))
+    settings.update!(school_id: @csg.id, features: { public_recording_links: true })
+    get path, headers: learner
+    assert_response :forbidden
+    get path, headers: headers_for(@hafa_admin, "hafa")
+    assert_response :not_found
+    get path, headers: staff
+    assert_response :success
+    args = { revision: response.parsed_body["revision"], operation: "enable", confirmed: true }
+    patch path, headers: staff, params: args.merge(confirmed: false), as: :json
+    assert_response :unprocessable_entity
+    assert_empty RecordingShare.all
+    patch path, headers: staff, params: args, as: :json
+    assert_response :success
+    link = response.parsed_body
+    token = link.fetch("token")
+    assert_equal 43, token.length
+    assert_not_includes RecordingShare.last.attributes.to_s, token
+    patch path, headers: staff, params: args, as: :json
+    assert_response :conflict
+
+    resolve = "/api/v1/public_recording/resolve"
+    post resolve, params: { token: token }, as: :json
+    assert_response :success
+    assert_equal({ "youtube" => "abcdefghijk" }, response.parsed_body)
+    report = { token: token, play_id: SecureRandom.uuid }
+    post "/api/v1/public_recording/play", params: report, headers: { "User-Agent" => "DemoBot" }, as: :json
+    assert_response :no_content
+    assert_empty RecordingPlay.all
+    2.times do
+      post "/api/v1/public_recording/play", params: report, headers: learner, as: :json
+      assert_response :no_content
+    end
+    assert_nil RecordingPlay.sole.user_id
+    assert_empty rec.watch_progresses
+    2.times do
+      post "#{path}/play", params: { play_id: SecureRandom.uuid }, headers: learner, as: :json
+      assert_response :no_content
+    end
+    get path, headers: staff
+    stats = response.parsed_body.fetch("stats")
+    assert_equal 3, stats["total"]
+    assert_equal 1, stats["anonymous"]
+    assert_equal [ { "id" => @dual_learner.id, "name" => @dual_learner.full_name, "plays" => 2 } ], stats["students"]
+    patch path, headers: staff, params: args.merge(operation: "replace", revision: link["revision"]), as: :json
+    assert_response :success
+    replacement = response.parsed_body["token"]
+    post resolve, params: { token: token }, as: :json
+    assert_response :not_found
+    settings.update!(features: {})
+    settings.update!(features: { public_recording_links: true })
+    post resolve, params: { token: replacement }, as: :json
+    assert_response :not_found
+    assert_equal 3, RecordingPlay.count
+    get path, headers: staff
+    patch path, headers: staff, params: args.merge(revision: response.parsed_body["revision"]), as: :json
+    active = response.parsed_body
+    patch path, headers: staff, params: { revision: active["revision"], operation: "revoke" }, as: :json
+    assert_response :success
+    post resolve, params: { token: active.fetch("token") }, as: :json
+    assert_response :not_found
+    rec.destroy!
+    assert_empty RecordingPlay.all
+  end
+
+  test "sharing rejects drafts, external redirects and excessive traffic" do
+    SchoolSetting.find_or_create_for_context!(SchoolContext.for_school(@csg_admin, @csg.id))
+      .update!(school_id: @csg.id, features: { public_recording_links: true })
+    rec = @csg_cohort.recordings.create!(title: "Internal", source_kind: "youtube",
+      source_url: "https://youtu.be/abcdefghijk", status: :draft)
+    path = "/api/v1/cohorts/#{@csg_cohort.id}/recordings/#{rec.id}/sharing"
+    staff = headers_for(@csg_admin, "csg")
+    2.times do
+      get path, headers: staff
+      assert_equal false, response.parsed_body["eligible"]
+      patch path, headers: staff, params: { operation: "enable", revision: response.parsed_body["revision"], confirmed: true }, as: :json
+      assert_response :unprocessable_entity
+      rec.update!(source_kind: "external", source_url: "https://example.test/video", status: :published)
+    end
+    60.times do
+      post "/api/v1/public_recording/resolve", params: { token: "invalid" }, as: :json
+      assert_response :not_found
+    end
+    post "/api/v1/public_recording/resolve", params: { token: "invalid" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+  end
+
+  test "removing a membership clears play attribution only in that school" do
+    membership = @csg.school_memberships.create!(user: @hafa_only_student, role: :student, state: :active)
+    [ @csg_cohort, @hafa_cohort ].each do |cohort|
+      recording = cohort.recordings.create!(title: "Test", source_kind: "youtube",
+        source_url: "https://youtu.be/abcdefghijk", status: :published)
+      RecordingPlay.report(recording, SecureRandom.uuid, student: @hafa_only_student)
+    end
+
+    membership.destroy!
+    assert_nil RecordingPlay.find_by!(school_id: @csg.id).user_id
+    assert_equal @hafa_only_student.id, RecordingPlay.find_by!(school_id: @hafa.id).user_id
+  end
+
+  test "completed deletion removes student attribution across schools and preserves play totals" do
+    [ @csg_cohort, @hafa_cohort ].each do |cohort|
+      recording = cohort.recordings.create!(title: "Test", source_kind: "youtube",
+        source_url: "https://youtu.be/abcdefghijk", status: :published)
+      RecordingPlay.report(recording, SecureRandom.uuid, student: @dual_learner)
+      RecordingPlay.report(recording, SecureRandom.uuid)
+    end
+    request = DataDeletionRequest.create!(user: @dual_learner, status: :processing)
+    assert_equal 2, RecordingPlay.where(user_id: @dual_learner.id).count
+    request.update!(status: :completed, retention_note: "Removed attribution")
+    assert_empty RecordingPlay.where(user_id: @dual_learner.id)
+    assert_equal({ false => 2, true => 2 }, RecordingPlay.where(user_id: nil).group(:public_link).count)
+    assert_equal 2, @dual_learner.school_memberships.count
+  end
+
+  test "sharing signs only the current upload for five minutes and stops issuing URLs on revocation" do
+    SchoolSetting.find_or_create_for_context!(SchoolContext.for_school(@csg_admin, @csg.id))
+      .update!(school_id: @csg.id, features: { public_recording_links: true })
+    rec = @csg_cohort.recordings.create!(title: "Private title", source_kind: "uploaded", content_type: "video/mp4",
+      file_size: 100, s3_key: "recordings/cohort_#{@csg_cohort.id}/20270101000000_abcdef12_private.mp4", status: :published)
+    share = RecordingShare.new(recording: rec, school_id: @csg.id)
+    share.change_link!("enable")
+    token = share.token
+    with_fake_storage do
+      post "/api/v1/public_recording/resolve", params: { token: token }, as: :json
+      assert_response :success
+      assert_equal "noindex", response.headers["X-Robots-Tag"]
+      assert_equal({ "media" => "https://s3.test/get/#{rec.s3_key}?ttl=300" }, response.parsed_body)
+      rec.update!(status: :draft)
+      rec.update!(status: :published)
+      post "/api/v1/public_recording/resolve", params: { token: token }, as: :json
+      assert_response :not_found
+      assert_nil share.reload.token
+    end
+  end
+
   private
 
   def headers_for(user, selector)

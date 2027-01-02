@@ -208,6 +208,19 @@ describe('VideoPlayer section seeking', () => {
     expect(readPlaybackRate(18)).toBe(0.9)
   })
 
+  it('exposes the actual clip duration at the end when the catalog has no duration', async () => {
+    const rootElement = document.createElement('div')
+    const root = createRoot(rootElement)
+    roots.push(root)
+    const ref = createRef<VideoPlayerHandle>()
+    const ended = vi.fn(() => ref.current?.getDuration())
+    await act(async () => root.render(<VideoPlayer ref={ref} title="Clip" fetchStreamUrl={async () => '/short.mp4'} onSaveProgress={vi.fn()} onEnded={ended} />))
+    const video = rootElement.querySelector('video')!
+    Object.defineProperty(video, 'duration', { value: 3 })
+    act(() => video.dispatchEvent(new Event('ended')))
+    expect(ended).toHaveReturnedWith(3)
+  })
+
   it('ending after a seek saves observed credit only', async () => {
     const container = document.createElement('div')
     const root = createRoot(container)

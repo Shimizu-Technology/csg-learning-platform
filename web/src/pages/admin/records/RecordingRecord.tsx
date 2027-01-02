@@ -1,3 +1,4 @@
+import { RecordingSharingPanel } from './RecordingSharingPanel'
 import { useCallback, useState } from 'react'
 import { BookOpen, CheckCircle2, Clock, ExternalLink, Eye, Layers3, PencilLine, PlayCircle, Users } from 'lucide-react'
 import { ReturnOrigin } from '../../../contexts/PreviewNavigationContext'
@@ -103,6 +104,7 @@ function RecordingPage({ detail }: { detail: RecordingDetail }) {
         ]} />
       </Section>
 
+      {detail.can_edit && <RecordingSharingPanel detail={detail} />}
       <Section id="lessons" title="Lessons using this recording" count={plural(detail.lessons.length, 'lesson')}>
         {detail.lessons.length ? <ul className="divide-y divide-line">
           {detail.lessons.map((row) => (

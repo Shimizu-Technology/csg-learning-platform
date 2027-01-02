@@ -20,6 +20,7 @@ class SchoolAuditEvent < ApplicationRecord
     study_helper.block_check_recorded
     course_review.work_marked
     calendar_subscriptions.paused_links_revoked
+    recording_link.enabled recording_link.replaced recording_link.revoked
   ].freeze
 
   def readonly? = persisted?

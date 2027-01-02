@@ -37,7 +37,10 @@ class DataDeletionRequest < ApplicationRecord
     yield
     CalendarSubscription.revoke_all_for_user!(user_id) unless status_declined?
     # Under the same users row lock, so completion and its cleanup commit together.
-    CohortEmails::DeletionHandler.complete!(user_id) if status_completed?
+    if status_completed?
+      RecordingPlay.where(user_id: user_id).update_all(user_id: nil)
+      CohortEmails::DeletionHandler.complete!(user_id)
+    end
   end
 
   def valid_status_transition

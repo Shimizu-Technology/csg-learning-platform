@@ -1,3 +1,4 @@
+import { recordingPlays } from '../../lib/recordingPlays'
 import { connectYouTubePlayback } from '../../lib/youtubePlayback'
 import { PausedLearningBanner, useSelectedCoursePaused } from '../../components/student/PausedLearningBanner'
 import { PageHeader, ScopeControl, cohortScopeOptions } from '../../components/ui/PageHeader'
@@ -163,7 +164,7 @@ export function Recordings() {
   const requestedAtLoad = useRef(requestedRecording)
   requestedAtLoad.current = requestedRecording
   const requestGeneration = useRef(0)
-  const { user, enrollments } = useAuthContext()
+  const { user, enrollments, schoolFeatures } = useAuthContext()
   const { selectedCohortId, cohorts = [] } = useCohortContext()
   const navigate = useNavigate()
   const legacyInbox = v2 ? legacyInboxReturnContext(location.state) : null
@@ -336,6 +337,10 @@ export function Recordings() {
 
   const selectedId = typeof liveSelectedItem?.id === 'number' ? liveSelectedItem.id : null
   const recordingCohortId = liveSelectedItem?.cohort_id ?? null
+  const plays = useMemo(() => {
+    if (isStaff || !schoolFeatures?.public_recording_links || !recordingCohortId || !selectedId) return
+    return recordingPlays(playId => { void api.reportRecordingPlay(recordingCohortId, selectedId, playId) })
+  }, [isStaff, schoolFeatures?.public_recording_links, recordingCohortId, selectedId])
   const selectedHelpContext = useMemo(() => {
     if (!liveSelectedItem || !recordingCohortId) return null
     if (typeof liveSelectedItem.id === 'number') return { source: 'primary' as const, id: liveSelectedItem.id }
@@ -534,6 +539,9 @@ export function Recordings() {
                 fetchStreamUrl={fetchSelectedStreamUrl}
                 onSaveProgress={saveSelectedProgress}
                 trackProgress={!isStaff && capabilities?.can_submit === true && !capabilities.read_only}
+                onPlaybackStateChange={({ currentTime, playing }) => plays?.sample(currentTime, playing)}
+                onSeeking={plays?.seek}
+                onEnded={() => plays?.end(liveSelectedItem.duration_seconds ?? playerRef.current?.getDuration() ?? 0)}
                 enablePageShortcuts
               />
               <div className="app-surface p-5">
@@ -572,7 +580,7 @@ export function Recordings() {
               </div>
             </div>
           ) : liveSelectedItem && liveSelectedItem.source !== 'uploaded' ? (
-            <LegacyPlayer recording={liveSelectedItem} />
+            <LegacyPlayer recording={liveSelectedItem} plays={plays} />
           ) : null}
           {v2 && liveSelectedItem?.learning_path && <Link to={liveSelectedItem.learning_path} className="app-link mt-3 inline-flex min-h-11 items-center">{liveSelectedItem.learning_label || 'Open Learn'}</Link>}
           {liveSelectedItem && recordingCohortId && selectedHelpContext && (
@@ -792,14 +800,14 @@ export function Recordings() {
   )
 }
 
-function LegacyPlayer({ recording }: { recording: LegacyRecording }) {
+function LegacyPlayer({ recording, plays }: { recording: LegacyRecording; plays?: ReturnType<typeof recordingPlays> }) {
   const youtubeId = extractYouTubeId(recording.url)
   const userId = useAuthContext().user?.id
   const iframeRef = useRef<HTMLIFrameElement>(null)
   useEffect(() => {
     if (!youtubeId || !iframeRef.current) return
-    return connectYouTubePlayback(iframeRef.current, recording.id, userId)
-  }, [recording.id, userId, youtubeId])
+    return connectYouTubePlayback(iframeRef.current, recording.id, userId, plays?.youtube)
+  }, [recording.id, userId, youtubeId, plays])
   if (youtubeId) {
     return (
       <div className="space-y-4">

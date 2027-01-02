@@ -4215,6 +4215,26 @@ api/v1/progress#update:
       guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
     - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
       guard: "Checks only the selected school's redirects for the locked enrollment after a lesson or assignment denial, and treats a redirect with a replacement block as a stale write."
+api/v1/public_recordings#play:
+  observer: deny
+  scope: public
+  school_path: cohort
+  policy: "Rate-limited bearer lookup checks publication, school and cohort ownership and sharing gates, then accepts anonymous plays only"
+  routes:
+    - "POST /api/v1/public_recording/play(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: []
+api/v1/public_recordings#resolve:
+  observer: deny
+  scope: public
+  school_path: cohort
+  policy: "Rate-limited bearer lookup checks publication, school and cohort ownership and sharing gates, then returns only a short-lived media URL or YouTube ID"
+  routes:
+    - "POST /api/v1/public_recording/resolve(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: []
 api/v1/public/ai_disclosures#index:
   observer: deny
   scope: public
@@ -4309,6 +4329,48 @@ api/v1/record_summaries#usage:
     - test/integration/school_records_and_dashboard_test.rb
     - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/recording_shares#play:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Active school membership, scoped cohort and recording, sharing gates and enrolled learner with read access to a published recording"
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/recordings/:recording_id/sharing/play(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: &recording_share_lookups
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: 'with_recording: context.cohorts.lock(write ? "FOR SHARE" : false).find(params[:cohort_id])'
+      guard: "Cohort lookup uses the authenticated school context, then requires teaching access or learner enrollment."
+    - lookup: 'with_recording: context.scope(cohort.recordings).lock(write ? "FOR NO KEY UPDATE" : false).find(params[:recording_id])'
+      guard: "Both the selected school and its cohort constrain the recording lookup."
+api/v1/recording_shares#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Active school membership, scoped cohort and recording, sharing gates and staff with teaching access to the cohort"
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/recordings/:recording_id/sharing(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *recording_share_lookups
+api/v1/recording_shares#update:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Active school membership, scoped cohort and recording, sharing gates and staff with teaching access to the cohort and matching revision"
+  routes:
+    - "PATCH /api/v1/cohorts/:cohort_id/recordings/:recording_id/sharing(.:format)"
+    - "PUT /api/v1/cohorts/:cohort_id/recordings/:recording_id/sharing(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *recording_share_lookups
 api/v1/recordings#create:
   observer: deny
   scope: school_scoped
