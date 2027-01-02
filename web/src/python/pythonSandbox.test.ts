@@ -191,3 +191,10 @@ it.each(['stdout', 'stderr'] as const)('marks clipped %s and keeps the next run 
   expect(result.stderr).toContain('Output is too long.')
   expect(run('print(1)', 'next.py')).toEqual({ stdout: '1\n', stderr: '' })
 })
+
+it('reports the output limit as the execution error when checks cannot start', () => {
+  const result = run('print("x" * 100001)', 'large.py', 'assert True')
+  expect(result.stderr).toBe('Output is too long. Try printing less.')
+  expect(result.traceback).toBe(result.stderr)
+  expect(run('print(1)', 'next.py', 'assert_output("1")').stderr).toBe('')
+})

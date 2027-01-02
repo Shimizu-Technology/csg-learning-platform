@@ -166,7 +166,19 @@ test.describe('Staff Batch Review', () => {
     let start!: () => void
     const ready = new Promise<void>(resolve => { start = resolve })
     const verifyPolicy = await observePolicy(page, baseURL, { mode, ready })
+    const asset = page.waitForRequest('**/assets/pyodide/*/python-*.mjs')
     const view = await openBatch(page, restricted, 1)
+    // Check the policy on the live document, independently of the Python import surface.
+    const base = new URL('.', (await asset).url())
+    expect(base.origin).toBe(new URL(baseURL).origin)
+    expect(base.pathname).toMatch(/^\/assets\/pyodide\/[a-f0-9]{12}\/$/)
+    const policy = await page.locator('iframe[title="Python runtime"]').evaluate(frame => {
+      const doc = new DOMParser().parseFromString((frame as HTMLIFrameElement).srcdoc, 'text/html')
+      return doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content')
+    })
+    expect(policy?.replace(/'nonce-[^']+'/, "'nonce'")).toBe(
+      `default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'nonce' 'wasm-unsafe-eval' ${base}pyodide.asm.mjs; connect-src ${base}; worker-src blob:`,
+    )
     const card = view.locator('[data-batch-submission]')
     const feedback = view.getByRole('textbox', { name: /Feedback for every approved submission/ })
     await expect(card).toContainText('Running checks')
@@ -185,8 +197,7 @@ test.describe('Staff Batch Review', () => {
     const before = await markers()
     expect(before).toMatchObject({ document: 'present', storage: 'present', cookie: true })
     start()
-    // The grouped import stops at the first missing name. Require each one
-    // separately too, including both document.cookie and Cookie Store paths.
+    // The grouped import stops at the first missing name. Check every binding separately.
     await expect(card).toContainText('1 of 1 check passed', { timeout: 30_000 })
     await verifyPolicy()
     await expect(page.locator('iframe[title="Python runtime"]')).toHaveCount(0)

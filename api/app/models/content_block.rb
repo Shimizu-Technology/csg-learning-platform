@@ -521,6 +521,13 @@ class ContentBlock < ApplicationRecord
       end
     end
     runner.delete("checks") if runner.key?("checks") && (runner["checks"].nil? || runner["checks"] == [])
+    # Old mobile editors default an unknown language to Ruby even on title-only edits.
+    # Preserve the Python preference if both disabled configurations are empty.
+    stored = submission_config_in_database
+    if runner == { "enabled" => false, "language" => "ruby" } && !config.key?("confirm_python_change_to") &&
+        stored.is_a?(Hash) && stored["runner"] == { "enabled" => false, "language" => "python" }
+      runner["language"] = "python"
+    end
     self.submission_config = config.merge("runner" => runner)
   end
 
@@ -537,6 +544,8 @@ class ContentBlock < ApplicationRecord
   end
 
   def discard_runner_confirmation
+    return unless submission_config.is_a?(Hash)
+
     self.submission_config = submission_config.except("confirm_python_change_to") if submission_config.key?("confirm_python_change_to")
   end
 

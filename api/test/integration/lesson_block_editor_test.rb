@@ -167,6 +167,19 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
     assert student_blocks.none? { |item| item.key?("study_helper_setting") }
   end
 
+  test "legacy edits keep a disabled empty Python runner while saving the title" do
+    @exercise.update!(filename: "tickets.py", submission_config: { runner: { enabled: false, language: "python" } })
+    as_user(@admin) do
+      patch "/api/v1/lessons/#{@lesson.id}/editor", params: {
+        editor: { base_updated_at: @lesson.reload.updated_at.iso8601(6), title: "Revised title",
+                  exercise: { id: @exercise.id, submission_config: { runner: { enabled: false, language: "ruby" } } } }
+      }, headers: auth_headers, as: :json
+    end
+    assert_response :success
+    assert_equal "Revised title", @lesson.reload.title
+    assert_equal({ "enabled" => false, "language" => "python" }, @exercise.reload.runner_config)
+  end
+
   test "an old mobile save cannot replace Python, but a confirmed web edit can" do
     @exercise.update!(submission_config: { runner: { enabled: true, language: "python" } })
     replacement = { runner: { enabled: true, language: "ruby" } }

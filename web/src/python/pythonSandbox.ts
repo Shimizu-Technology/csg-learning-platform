@@ -2,7 +2,7 @@
 import type { PyodideInterface } from 'pyodide'
 import { cleanPythonTraceback, PYTHON_PROJECT_ROOT } from './pythonTraceback'
 import { pythonFilename } from './pythonFilename'
-import { pythonResultText } from './pythonLimits'
+import { PYTHON_OUTPUT_LIMIT_MESSAGE, pythonResultText } from './pythonLimits'
 
 const OUTPUT_LIMIT = 100_000
 
@@ -170,7 +170,9 @@ export function createPythonSandbox(py: PyodideInterface) {
     // Bound only the reply. Checks above can still inspect the full exception.
     if (limited) {
       if (limited === 'stderr') stderr = pythonResultText(stderr, OUTPUT_LIMIT, true)
-      stderr = 'Output is too long. Try printing less.' + (stderr ? '\n' + stderr : '')
+      stderr = PYTHON_OUTPUT_LIMIT_MESSAGE + (stderr ? '\n' + stderr : '')
+      // The check didn't start. Report the execution error to the output pane too.
+      if (checks !== undefined) traceback = stderr
     }
     return {
       stdout: pythonResultText(stdout, OUTPUT_LIMIT, limited === 'stdout'),

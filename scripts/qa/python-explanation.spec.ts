@@ -152,6 +152,14 @@ test('Python code and explanation survive editing, staff review and redo', async
       await expect.poll(() => control('editor').evaluate(el => el.contains(document.activeElement))).toBe(true)
       await expect(control('editor').locator('.view-lines')).toHaveCSS('font-size', '16px')
     }
+    await test.step('Run checks reports excess output as an execution error', async () => {
+      await enterCode('print("x" * 100001)')
+      await control('run-checks').click()
+      await expect(control('status')).toHaveAttribute('data-run-state', 'error', { timeout: 20000 })
+      await expect(control('status')).toContainText('Output is too long. Try printing less.')
+      await expect(control('output')).toContainText('Output is too long. Try printing less.')
+      await expect(block.locator('[data-check-status=failed]')).toHaveCount(2)
+    })
     await enterCode(source)
     await expect(explanation).toHaveAccessibleName('Your explanation')
     await expect(explanation).toHaveAttribute('rows', '5')

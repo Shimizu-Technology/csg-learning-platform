@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ExternalLink, Keyboard, ListChecks, Loader2, Maximize2, Minimize2, Play, RotateCcw, Square } from 'lucide-react'
 import { OverflowMenu } from '../ui/OverflowMenu'
 import { Button, IconButton } from '../ui/Button'
+import { PYTHON_OUTPUT_LIMIT_MESSAGE } from '../../python/pythonLimits'
 import { runPython, PYTHON_LOADING } from '../../python/pythonRunner'
 import { usePythonPreloading } from '../../lib/pythonPreload'
 import { HAFA_CODE_ORIGIN } from '../../lib/hafaStarterLinks'
@@ -150,7 +151,9 @@ export function PythonCodeRunner({ code, filename, workspace, checks = [] }: Pyt
       </div>
       <div className={`border-t border-code-line bg-code-header px-3 py-1.5 text-xs text-ink-muted${codeChecks.run ? '' : ' rounded-b-xl'}`}>
         <span data-testid="code-workspace-status" data-run-state={runStatus} role="status">
-          {STATUS_LABELS[runStatus]}
+          {runStatus === 'error' && runState.stderr.startsWith(PYTHON_OUTPUT_LIMIT_MESSAGE)
+            ? PYTHON_OUTPUT_LIMIT_MESSAGE
+            : STATUS_LABELS[runStatus]}
           {!active && codeChecks.run && checksAreCurrent && (
             <span className="sr-only"> · {codeChecks.run.passed} of {codeChecks.run.total} checks passed</span>
           )}
