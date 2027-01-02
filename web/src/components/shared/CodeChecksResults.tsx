@@ -4,13 +4,13 @@ import { codeChecksSummary, type CodeChecksRun } from '../../lib/codeChecks'
 /** One line per check: pass, fail or timed out, with the failure message. */
 export function CodeChecksList({ run, className = '', recording }: { run: CodeChecksRun; className?: string; recording?: boolean }) {
   return (
-    <ul data-testid={recording ? 'code-check-results' : undefined} aria-label="Check results" className={`divide-y divide-line rounded-xl border border-line bg-surface-sunken ${className}`}>
+    <ul aria-label="Check results" className={`divide-y divide-line rounded-xl border border-line bg-surface-sunken ${className}`}>
       {run.results.map((result) => (
         <li
           key={result.id}
-          data-testid={recording ? 'code-check-result' : undefined}
+          data-testid={recording ? 'code-workspace-check' : undefined}
           data-check-id={recording ? result.id : undefined}
-          data-check-state={!recording ? undefined : result.skipped ? 'not-run' : result.checkError ? 'error' : result.passed ? 'passed' : 'failed'}
+          data-check-status={!recording ? undefined : result.skipped ? 'not-run' : result.checkError ? 'error' : result.passed ? 'passed' : 'failed'}
           data-check-result={result.skipped ? 'skipped' : result.passed ? 'passed' : result.timedOut ? 'timed_out' : 'failed'}
           className="flex min-w-0 items-start gap-2 px-3 py-2 text-sm"
         >

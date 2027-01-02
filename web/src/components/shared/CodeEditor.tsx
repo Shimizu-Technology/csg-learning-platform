@@ -323,7 +323,7 @@ export function CodeEditor({
       <div
         ref={containerRef}
         data-code-editor=""
-        data-testid={monacoOnTouch && language === 'python' ? 'code-editor' : undefined}
+        data-testid={monacoOnTouch && language === 'python' ? 'code-workspace-editor' : undefined}
         onFocusCapture={onEditorActivity}
         onInputCapture={onEditorActivity}
         onBlur={handleContainerBlur}

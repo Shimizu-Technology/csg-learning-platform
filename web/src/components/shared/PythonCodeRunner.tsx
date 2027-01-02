@@ -96,12 +96,12 @@ export function PythonCodeRunner({ code, filename, warmingPython = false, worksp
     <div role="group" aria-label={`${filename || 'main.py'} code runner`} className="rounded-xl border border-line bg-surface-raised">
       <div className="flex flex-wrap items-center gap-1 border-b border-line p-1.5 sm:p-2">
         <div className="flex items-center gap-1 sm:gap-2">
-          <Button data-testid={running ? 'code-stop' : 'code-run'} size="sm" className="min-w-18 px-2! sm:min-w-20" onClick={running ? handleStop : handleRun} disabled={!running && (!code.trim() || codeChecks.running)}>
+          <Button data-testid={running ? 'code-workspace-stop' : 'code-workspace-run'} size="sm" className="min-w-18 px-2! sm:min-w-20" onClick={running ? handleStop : handleRun} disabled={!running && (!code.trim() || codeChecks.running)}>
             {running ? <Square className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
             {running ? 'Stop' : 'Run'}
           </Button>
           {checks.length > 0 && (
-            <Button data-testid="code-run-checks" variant="secondary" size="sm" className="px-2! max-sm:[&_svg]:hidden" onClick={() => void handleChecks()} disabled={!code.trim() || codeChecks.running || running}>
+            <Button data-testid="code-workspace-run-checks" variant="secondary" size="sm" className="px-2! max-sm:[&_svg]:hidden" onClick={() => void handleChecks()} disabled={!code.trim() || codeChecks.running || running}>
               {codeChecks.running
                 ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 : <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -113,7 +113,7 @@ export function PythonCodeRunner({ code, filename, warmingPython = false, worksp
           <div className="ml-auto flex items-center">
             <IconButton
               ref={workspace.toggleRef}
-              data-testid="code-fullsize"
+              data-testid="code-workspace-fullsize"
               label={workspace.fullSize ? 'Exit full size' : 'Full size'}
               onClick={workspace.toggleFullSize}
             >
@@ -121,9 +121,9 @@ export function PythonCodeRunner({ code, filename, warmingPython = false, worksp
             </IconButton>
             <OverflowMenu
               label="More"
-              testId="code-more"
+              testId="code-workspace-more"
               items={[
-                { key: 'reset', testId: 'code-reset-starter', label: 'Reset starter code', icon: <RotateCcw />,
+                { key: 'reset', testId: 'code-workspace-reset', label: 'Reset starter code', icon: <RotateCcw />,
                   disabled: !workspace.resetStarter || running || codeChecks.running, onSelect: () => workspace.resetStarter?.() },
                 { key: 'practice', label: 'Open in Hafa Code', icon: <ExternalLink />, to: HAFA_CODE_ORIGIN, newTab: true },
               ]}
@@ -131,7 +131,7 @@ export function PythonCodeRunner({ code, filename, warmingPython = false, worksp
           </div>
         )}
       </div>
-      <div data-testid="code-output" role="status" aria-atomic="true" className="min-h-24 max-h-80 overflow-auto bg-code-bg px-3 py-3 font-mono text-xs leading-6 text-code-ink">
+      <div data-testid="code-workspace-output" role="status" aria-atomic="true" className="min-h-24 max-h-80 overflow-auto bg-code-bg px-3 py-3 font-mono text-xs leading-6 text-code-ink">
         {runState.status === 'running' && (
           <div className="flex items-center gap-2 text-ink-muted">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -147,7 +147,7 @@ export function PythonCodeRunner({ code, filename, warmingPython = false, worksp
         {runState.stderr && <pre className="whitespace-pre-wrap break-words text-danger-ink">{runState.stderr}</pre>}
       </div>
       <div className="flex items-center justify-between rounded-b-xl border-t border-code-line bg-code-header px-3 py-1.5 text-xs tabular-nums text-ink-muted">
-        <span data-testid="code-run-status" data-run-state={runStatus} role="status">{STATUS_LABELS[runStatus]}</span>
+        <span data-testid="code-workspace-status" data-run-state={runStatus} role="status">{STATUS_LABELS[runStatus]}</span>
         <span>{runState.durationMs === null ? `${PYTHON_TIMEOUT_MS / 1000} s limit` : `${runState.durationMs}ms`}</span>
       </div>
       {codeChecks.run && (

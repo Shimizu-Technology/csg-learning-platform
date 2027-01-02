@@ -198,7 +198,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   {hasRedoRequest ? 'Revise and resubmit' : block.submissions && block.submissions.length > 0 ? 'Revise your answer' : 'Write your solution'}
                 </h3>
                 {editorFilename && (
-                  <span data-testid={pythonRunner ? 'code-filename' : undefined} className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-line/60 px-2 py-1 font-mono text-xs text-ink-secondary [overflow-wrap:anywhere]">
+                  <span data-testid={pythonRunner ? 'code-workspace-filename' : undefined} className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-line/60 px-2 py-1 font-mono text-xs text-ink-secondary [overflow-wrap:anywhere]">
                     <Code className="h-3 w-3 shrink-0" aria-hidden="true" />
                     {editorFilename}
                   </span>
@@ -257,7 +257,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 {aiGradingDisclosure}
                 <Button
                   className={aiGradingDisclosure ? 'ml-auto' : undefined}
-                  data-testid={pythonRunner ? 'submission-submit' : undefined}
+                  data-testid={pythonRunner ? 'code-workspace-submit' : undefined}
                   onClick={() => void handleSubmit()}
                   disabled={workLocked || isSubmitting || !submissionText.trim()}
                 >

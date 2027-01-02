@@ -37,6 +37,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   act(() => root.unmount())
+  vi.unstubAllGlobals()
   container.remove()
   localStorage.clear()
 })
@@ -63,7 +64,7 @@ it('starts from the starter code, can reset it, and runs the checks against the 
   expect(runCodeChecks).toHaveBeenCalledWith(expect.objectContaining({ language: 'javascript', code: solution, checks: CHECKS }))
   expect(container.textContent).toContain('1 of 1 check passed')
   expect(container.querySelector('[data-check-result="passed"]')).toBeTruthy()
-  expect(container.querySelector('[data-check-state], [data-check-id]')).toBeNull()
+  expect(container.querySelector('[data-check-status], [data-check-id]')).toBeNull()
 
   await act(async () => button('Reset starter code')!.click())
   expect(editor().value).toBe(STARTER)
@@ -84,26 +85,42 @@ it('keeps the Python editor mounted in full size and groups secondary actions in
   ))
   const find = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`)
   expect(find('code-workspace')?.dataset.blockId).toBe('8')
-  expect(find('code-run-status')?.dataset.runState).toBe('idle')
-  const monaco = find('code-editor')?.querySelector('[data-monaco]')
+  expect(find('code-workspace-status')?.dataset.runState).toBe('idle')
+  const monaco = find('code-workspace-editor')?.querySelector('[data-monaco]')
   expect(monaco).toBeTruthy()
-  expect(find('code-filename')?.textContent).toBe('main.py')
-  expect(find('code-run-checks')).toBeNull()
-  expect(find('code-run-status')?.textContent).toBe('Ready')
-  await act(async () => find('code-fullsize')!.click())
+  expect(find('code-workspace-filename')?.textContent).toBe('main.py')
+  expect(find('code-workspace-run-checks')).toBeNull()
+  expect(find('code-workspace-status')?.textContent).toBe('Ready')
+  let start!: () => void
+  vi.stubGlobal('Worker', class {
+    onmessage?: (event: { data: { id: string; type: string } }) => void
+    postMessage({ id }: { id: string }) {
+      start = () => this.onmessage?.({ data: { id, type: 'started' } })
+    }
+    terminate = vi.fn()
+  })
+  await act(async () => find('code-workspace-run')!.click())
+  expect(find('code-workspace-status')?.dataset.runState).toBe('loading')
+  await act(async () => start())
+  expect(find('code-workspace-status')?.dataset.runState).toBe('running')
+  expect(find('code-workspace-run')).toBeNull()
+  await act(async () => find('code-workspace-stop')!.click())
+  expect(find('code-workspace-status')?.dataset.runState).toBe('stopped')
+  expect(find('code-workspace-run')).toBeTruthy()
+  await act(async () => find('code-workspace-fullsize')!.click())
   expect(container.querySelector('[role="dialog"]')).toBeTruthy()
-  await act(async () => find('code-more')!.click())
+  await act(async () => find('code-workspace-more')!.click())
   expect(container.querySelector('[role="menu"]')?.getAttribute('role')).toBe('menu')
-  expect(find('code-reset-starter')?.hasAttribute('disabled')).toBe(true)
+  expect(find('code-workspace-reset')?.hasAttribute('disabled')).toBe(true)
   expect(container.querySelector('a[role="menuitem"]')?.getAttribute('target')).toBe('_blank')
-  const escape = () => find('code-editor')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  const escape = () => find('code-workspace-editor')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await act(async () => { escape() })
   expect(container.querySelector('[role="menu"]')).toBeNull()
   expect(container.querySelector('[role="dialog"]')).toBeTruthy()
   await act(async () => { escape() })
   expect(container.querySelector('[role="dialog"]')).toBeNull()
-  expect(find('code-editor')?.querySelector('[data-monaco]')).toBe(monaco)
-  expect(document.activeElement).toBe(find('code-fullsize'))
+  expect(find('code-workspace-editor')?.querySelector('[data-monaco]')).toBe(monaco)
+  expect(document.activeElement).toBe(find('code-workspace-fullsize'))
 })
 
 it('reports Python recording states separately for a broken check, a failed assertion and a skipped check', async () => {
@@ -113,15 +130,15 @@ it('reports Python recording states separately for a broken check, a failed asse
   await act(async () => root.render(<StudentExperienceProvider v2><ContentBlockRenderer block={exercise} cohortId={1} /></StudentExperienceProvider>))
   const workspace = container.querySelector('[data-testid="code-workspace"][data-block-id="8"]')!
   const control = (id: string) => workspace.querySelector<HTMLElement>(`[data-testid="${id}"]`)
-  for (const id of ['code-editor', 'code-filename', 'code-run', 'code-run-checks', 'code-output', 'code-run-status', 'submission-submit']) expect(control(id)).toBeTruthy()
-  expect(control('code-filename')?.textContent).toBe('hello.py')
+  for (const id of ['code-workspace-editor', 'code-workspace-filename', 'code-workspace-run', 'code-workspace-run-checks', 'code-workspace-output', 'code-workspace-status', 'code-workspace-submit']) expect(control(id)).toBeTruthy()
+  expect(control('code-workspace-filename')?.textContent).toBe('hello.py')
   runCodeChecks.mockResolvedValue(summarizeCodeChecks(checks.map(({ id, name }) => ({
     id, name, passed: id === 'passed', skipped: id === 'not-run', checkError: id === 'error',
     timedOut: false, error: null, stdout: '1\n', durationMs: 2,
   }))))
-  await act(async () => control('code-run-checks')!.click())
-  expect(control('code-run-status')?.dataset.runState).toBe('success')
+  await act(async () => control('code-workspace-run-checks')!.click())
+  expect(control('code-workspace-status')?.dataset.runState).toBe('success')
   for (const state of states) {
-    expect(control('code-check-results')?.querySelector(`[data-testid="code-check-result"][data-check-id="${state}"][data-check-state="${state}"]`)).toBeTruthy()
+    expect(workspace.querySelector(`[data-testid="code-workspace-check"][data-check-id="${state}"][data-check-status="${state}"]`)).toBeTruthy()
   }
 })

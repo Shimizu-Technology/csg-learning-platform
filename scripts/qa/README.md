@@ -655,10 +655,11 @@ using `[data-testid="code-workspace"][data-block-id="<id>"]`.
 
 | Test ID | What to record |
 | --- | --- |
-| `code-editor`, `code-filename` | Editor wrapper (Monaco or fallback) and file label |
-| `code-run`, `code-stop`, `code-run-checks` | Execution buttons. No checks means no Run checks button. |
-| `code-output`, `code-run-status` | Output and live status. Read `data-run-state` on status for `idle`, `loading`, `running`, `success`, `error`, `timeout` or `stopped`. |
-| `code-check-results`, `code-check-result` | List and rows. Each row has `data-check-id` and `data-check-state` of `passed`, `failed`, `not-run` or `error`. A broken check reports `error`, an assertion failure reports `failed`. |
-| `code-fullsize`, `code-more` | Full size (Escape exits) and the More menu button |
-| `code-reset-starter` | Reset starter code inside More. Enabled for an edited starter before first submission. |
-| `submission-submit` | Submit the current text |
+| `code-workspace` | Per-exercise wrapper with `data-block-id`, only for Python runner blocks |
+| `code-workspace-editor`, `code-workspace-filename` | Editor wrapper (Monaco or fallback) and file label |
+| `code-workspace-run`, `code-workspace-stop`, `code-workspace-run-checks` | Execution buttons. No checks means no Run checks button. |
+| `code-workspace-output`, `code-workspace-status` | Output and live status. Read `data-run-state` on status for `idle`, `loading`, `running`, `success`, `error`, `timeout` or `stopped`. |
+| `code-workspace-check` | One row per check with `data-check-id` and `data-check-status` of `passed`, `failed`, `not-run` or `error`. A broken check reports `error`, an assertion failure reports `failed`. |
+| `code-workspace-fullsize`, `code-workspace-more` | Full size (Escape exits) and the More menu button |
+| `code-workspace-reset` | Reset starter code inside More. Enabled for an edited starter before first submission. |
+| `code-workspace-submit` | Submit the current text |
