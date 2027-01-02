@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { useExerciseFullSize } from './useExerciseFullSize'
+import { warmPython } from '../../python/pythonRunner'
 import { pythonFilename } from '../../python/pythonFilename'
 import { ViewerTimeText } from './ViewerTimeText'
 import { CheckCircle2, ChevronDown, ChevronUp, Code, History, Lock, RotateCcw, Send } from 'lucide-react'
@@ -19,7 +22,16 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
   const { v2, setRevisionOpen, reviewMode, reviewResponseTime, submissions, latestSubmission, hasRedoRequest, canEditSubmission, submissionText, setSubmissionText, repoUrl, setRepoUrl, prUrl, setPrUrl, liveUrl, setLiveUrl, branchName, setBranchName, commitSha, setCommitSha, submissionNotes, setSubmissionNotes, showAdvancedRepoFields, setShowAdvancedRepoFields, isSubmitting, isSubmissionCheckpoint, isWorkBlock, detectedLang, runnerConfig, writtenSubmission, submissionType, usesGithubSyncSubmission, usesTextSubmission, usesRepoArtifactSubmission, requiresLiveUrl, workLocked, latestStatus, editAnswer, lockCopy, handleDraftChange, handleSubmit, submissionArtifacts, submissionStatusMessage } = controller
   const { submissionTextRevision, resetStarterCode } = controller
   const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName, courseReview, studentPreview, submissionsLocked, aiGradingNoticeActive } = props
-  const pythonRunner = runnerConfig.enabled && runnerConfig.language === 'python'
+  const { pythonRunner } = controller
+  const { frame, toggleRef, fullSize, toggleFullSize } = useExerciseFullSize(pythonRunner && editAnswer && canEditSubmission && !readOnly && usesTextSubmission)
+  const [warmingPython, setWarmingPython] = useState(false)
+  const preparePython = () => {
+    if (warmingPython) return
+    const pending = warmPython()
+    if (!pending) return
+    setWarmingPython(true)
+    void pending.then(() => setWarmingPython(false))
+  }
   const editorFilename = pythonRunner ? pythonFilename(block.filename) : block.filename
   const starterCode = runnerConfig.enabled ? runnerConfig.starterCode ?? '' : ''
   // Only before the first submission: later attempts start from the student's own work.
@@ -165,13 +177,28 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
           ) : submissionType === 'manual_complete' ? null : !canEditSubmission ? (
             <p className="text-sm text-ink-secondary">{unreviewed ? 'Your work and feedback are above.' : 'Exercise reviewed. Your work and feedback are above.'}</p>
           ) : !editAnswer ? null : usesTextSubmission ? (
-            <div className="space-y-3 rounded-xl border border-line bg-surface-sunken/60 p-3">
+            <div
+              ref={frame}
+              role={fullSize ? 'dialog' : undefined}
+              aria-modal={fullSize || undefined}
+              aria-label={fullSize ? editorFilename ?? 'Code editor' : undefined}
+              onKeyDownCapture={(event) => {
+                if (fullSize && event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  toggleFullSize()
+                }
+              }}
+              className={fullSize
+                ? 'fixed inset-0 z-[100] m-0! space-y-3 overflow-auto overscroll-contain bg-surface-raised p-3 sm:p-6'
+                : 'space-y-3 rounded-xl border border-line bg-surface-sunken/60 p-3'}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-ink">
                   {hasRedoRequest ? 'Revise and resubmit' : block.submissions && block.submissions.length > 0 ? 'Revise your answer' : 'Write your solution'}
                 </h3>
                 {editorFilename && (
-                  <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-line/60 px-2 py-1 font-mono text-xs text-ink-secondary [overflow-wrap:anywhere]">
+                  <span data-testid={pythonRunner ? 'code-filename' : undefined} className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-line/60 px-2 py-1 font-mono text-xs text-ink-secondary [overflow-wrap:anywhere]">
                     <Code className="h-3 w-3 shrink-0" aria-hidden="true" />
                     {editorFilename}
                   </span>
@@ -196,7 +223,9 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   onChange={(value) => handleDraftChange(() => setSubmissionText(value))}
                   language={detectedLang}
                   monacoOnTouch={pythonRunner}
+                  onEditorActivity={pythonRunner && !workLocked ? preparePython : undefined}
                   minHeight={240}
+                  height={fullSize ? 'max(240px, calc(100dvh - 420px))' : undefined}
                   wordWrap={v2 ? 'off' : 'on'}
                   readOnly={workLocked}
                   // Freeze the draft while it is being sent so a later edit can't be dropped on success.
@@ -204,9 +233,9 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   showKeyboardHelp
                 />
               )}
-              {canResetStarter && (
+              {!pythonRunner && canResetStarter && (
                 <div className="flex justify-end">
-                  <Button data-testid="code-reset-starter" variant="quiet" size="sm" onClick={resetStarterCode}>
+                  <Button variant="quiet" size="sm" onClick={resetStarterCode}>
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     Reset starter code
                   </Button>
@@ -217,6 +246,8 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   code={submissionText}
                   language={runnerConfig.language}
                   filename={editorFilename}
+                  workspace={pythonRunner ? { fullSize, toggleRef, toggleFullSize, resetStarter: canResetStarter ? resetStarterCode : undefined } : undefined}
+                  warmingPython={pythonRunner && warmingPython}
                   timeoutMs={CODE_RUNNER_TIMEOUT_MS}
                   checks={activeRunnerChecks(runnerConfig)}
                 />
@@ -226,7 +257,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 {aiGradingDisclosure}
                 <Button
                   className={aiGradingDisclosure ? 'ml-auto' : undefined}
-                  data-testid="submission-submit"
+                  data-testid={pythonRunner ? 'submission-submit' : undefined}
                   onClick={() => void handleSubmit()}
                   disabled={workLocked || isSubmitting || !submissionText.trim()}
                 >

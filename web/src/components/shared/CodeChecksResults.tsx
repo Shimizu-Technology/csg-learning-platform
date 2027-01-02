@@ -2,15 +2,15 @@ import { CheckCircle2, Clock, MinusCircle, XCircle } from 'lucide-react'
 import { codeChecksSummary, type CodeChecksRun } from '../../lib/codeChecks'
 
 /** One line per check: pass, fail or timed out, with the failure message. */
-export function CodeChecksList({ run, className = '' }: { run: CodeChecksRun; className?: string }) {
+export function CodeChecksList({ run, className = '', recording }: { run: CodeChecksRun; className?: string; recording?: boolean }) {
   return (
-    <ul data-testid="code-check-results" aria-label="Check results" className={`divide-y divide-line rounded-xl border border-line bg-surface-sunken ${className}`}>
+    <ul data-testid={recording ? 'code-check-results' : undefined} aria-label="Check results" className={`divide-y divide-line rounded-xl border border-line bg-surface-sunken ${className}`}>
       {run.results.map((result) => (
         <li
           key={result.id}
-          data-testid="code-check-result"
-          data-check-id={result.id}
-          data-check-state={result.skipped ? 'not-run' : result.passed ? 'passed' : 'failed'}
+          data-testid={recording ? 'code-check-result' : undefined}
+          data-check-id={recording ? result.id : undefined}
+          data-check-state={!recording ? undefined : result.skipped ? 'not-run' : result.checkError ? 'error' : result.passed ? 'passed' : 'failed'}
           data-check-result={result.skipped ? 'skipped' : result.passed ? 'passed' : result.timedOut ? 'timed_out' : 'failed'}
           className="flex min-w-0 items-start gap-2 px-3 py-2 text-sm"
         >
@@ -38,7 +38,7 @@ export function CodeChecksList({ run, className = '' }: { run: CodeChecksRun; cl
 }
 
 /** The summary line ("3 of 3 checks passed") with the per-check list under it. */
-export function CodeChecksResults({ run }: { run: CodeChecksRun }) {
+export function CodeChecksResults({ run, recording }: { run: CodeChecksRun; recording?: boolean }) {
   const allPassed = run.passed === run.total
   return (
     <div className="space-y-2" data-code-checks={allPassed ? 'passed' : 'failed'}>
@@ -46,7 +46,7 @@ export function CodeChecksResults({ run }: { run: CodeChecksRun }) {
         {allPassed ? <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" /> : <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />}
         {codeChecksSummary(run)}
       </p>
-      <CodeChecksList run={run} />
+      <CodeChecksList run={run} recording={recording} />
     </div>
   )
 }

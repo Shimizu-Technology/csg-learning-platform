@@ -121,6 +121,8 @@ it('keeps stdout exact, separates stderr and traceback, and hides check exceptio
   expect(result).toMatchObject({ stdout: '7\n', stderr: '' })
   expect(result.traceback).toContain('ZeroDivisionError')
   for (const check of ['assert missing', 'raise ValueError("private")', 'print(']) {
-    expect(run('print(1)', 'hello.py', check).stderr).toBe("This check couldn't read your code. Did you rename something it looks for?")
+    expect(run('print(1)', 'hello.py', check)).toMatchObject({
+      checkError: true, stderr: "This check couldn't read your code. Did you rename something it looks for?",
+    })
   }
 })

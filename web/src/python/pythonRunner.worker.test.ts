@@ -18,6 +18,9 @@ it('signals startup, reuses the runtime, and only reports a check result after b
   vi.stubGlobal('__HAFA_PYODIDE_ASSET_DIRECTORY__', 'assets/pyodide/test/')
   await import('./pythonRunner.worker')
   const request = { id: 'one', code: 'print("PASS")', filename: 'test.py', check: 'assert False, "Try again"' }
+  await worker.onmessage({ data: { ...request, warmup: true } })
+  expect(send).toHaveBeenCalledExactlyOnceWith({ id: 'one', type: 'result', stdout: '', stderr: '' })
+  send.mockClear()
   await worker.onmessage({ data: request })
   expect(send.mock.calls.map(([message]) => message)).toEqual([
     { id: 'one', type: 'started' },

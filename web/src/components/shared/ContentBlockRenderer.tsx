@@ -71,7 +71,11 @@ export function ContentBlockRenderer(props: ContentBlockRendererProps) {
   }
 
   return (
-    <div className="app-surface overflow-hidden">
+    <div
+      className="app-surface overflow-hidden"
+      data-testid={controller.pythonRunner ? 'code-workspace' : undefined}
+      data-block-id={controller.pythonRunner ? block.id : undefined}
+    >
       <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface-sunken/60 px-4 py-2">
         <div className="text-ink-muted">{blockIcons[block.block_type]}</div>
         <span className="min-w-0 text-sm [overflow-wrap:anywhere]">

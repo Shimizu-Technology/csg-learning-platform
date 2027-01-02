@@ -5,16 +5,17 @@ import { MoreHorizontal } from 'lucide-react'
 import { IconButton } from './Button'
 
 export type OverflowMenuItem =
-  | { key: string; label: ReactNode; icon?: ReactNode; onSelect: () => void; tone?: 'danger'; disabled?: boolean; title?: string }
-  | { key: string; label: ReactNode; icon?: ReactNode; to: string; tone?: 'danger'; title?: string }
+  | { key: string; label: ReactNode; icon?: ReactNode; onSelect: () => void; testId?: string; tone?: 'danger'; disabled?: boolean; title?: string }
+  | { key: string; label: ReactNode; icon?: ReactNode; to: string; newTab?: boolean; tone?: 'danger'; title?: string }
 
 /**
  * A ⋯ button that opens a small menu of secondary actions (spec §4.2, §4.6).
  * Arrow keys move between items, Escape or choosing an action closes it and
  * returns focus to the button, and a tap outside closes it. Items can be buttons or real links.
  */
-export function OverflowMenu({ label, items, size = 'md', align = 'right', portaled = false, className = '' }: {
+export function OverflowMenu({ label, testId, items, size = 'md', align = 'right', portaled = false, className = '' }: {
   label: string
+  testId?: string
   items: OverflowMenuItem[]
   size?: 'sm' | 'md'
   align?: 'left' | 'right'
@@ -152,7 +153,7 @@ export function OverflowMenu({ label, items, size = 'md', align = 'right', porta
       }`}
     >
       {items.map((item) => 'to' in item ? (
-        <Link key={item.key} role="menuitem" to={item.to} onClick={() => setOpen(false)} className={itemClass(item.tone)}>
+        <Link key={item.key} role="menuitem" to={item.to} target={item.newTab ? '_blank' : undefined} rel={item.newTab ? 'noopener noreferrer' : undefined} onClick={() => setOpen(false)} className={itemClass(item.tone)}>
           {item.icon}
           <span className="min-w-0 flex-1 truncate">{item.label}</span>
         </Link>
@@ -161,6 +162,7 @@ export function OverflowMenu({ label, items, size = 'md', align = 'right', porta
           key={item.key}
           type="button"
           role="menuitem"
+          data-testid={item.testId}
           disabled={item.disabled}
           title={item.title}
           onClick={() => {
@@ -185,6 +187,7 @@ export function OverflowMenu({ label, items, size = 'md', align = 'right', porta
     <div className={`relative shrink-0 ${className}`}>
       <IconButton
         ref={buttonRef}
+        data-testid={testId}
         label={label}
         size={size}
         aria-haspopup="menu"

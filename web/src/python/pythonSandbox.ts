@@ -86,6 +86,7 @@ export function createPythonSandbox(py: PyodideInterface) {
     let stderr = ''
     let checking = false
     let skipped = false
+    let checkError = false
     let traceback = ''
     let limited = false
     function stream(write: (text: string) => void) {
@@ -126,6 +127,7 @@ export function createPythonSandbox(py: PyodideInterface) {
           else if (typeof verdict === 'string' && verdict.startsWith('fail:')) stderr = verdict.slice(5) || 'Assertion failed.'
           else if (verdict !== 'pass') stderr = 'Check failed.'
         } catch {
+          checkError = true
           stderr = "This check couldn't read your code. Did you rename something it looks for?"
         } finally {
           // Discard buffered check prints before the next run installs its streams.
@@ -137,6 +139,6 @@ export function createPythonSandbox(py: PyodideInterface) {
       restore()
       restore.destroy()
     }
-    return { stdout, ...(skipped && { skipped }), ...(traceback && { traceback }), stderr: limited ? 'Output is too long. Try printing less.' : stderr }
+    return { stdout, ...(checkError && { checkError }), ...(skipped && { skipped }), ...(traceback && { traceback }), stderr: limited ? 'Output is too long. Try printing less.' : stderr }
   }
 }

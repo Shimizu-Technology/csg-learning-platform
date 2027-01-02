@@ -16,6 +16,10 @@ self.onmessage = async ({ data }: MessageEvent<PythonRequest>) => {
       stdin: () => null,
       jsglobals: Object.create(null),
     }))
+    if (data.warmup) {
+      send({ id, type: 'result', stdout: '', stderr: '' })
+      return
+    }
     send({ id, type: 'started' })
     const result = execute(code, filename, check, () => send({ id, type: 'checking' }))
     send({ id, type: 'result', ...result })

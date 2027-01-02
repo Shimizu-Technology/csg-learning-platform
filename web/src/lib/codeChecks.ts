@@ -12,6 +12,7 @@ import { CODE_RUNNER_TIMEOUT_MS, type CodeRunnerCheck, type CodeRunnerLanguage }
 export interface CodeCheckResult {
   id: string
   name: string
+  checkError?: boolean
   skipped?: boolean
   traceback?: string
   passed: boolean
@@ -115,8 +116,8 @@ async function pythonChecks({ code, checks, filename, signal, timeoutMs, onStatu
   const results: CodeCheckResult[] = []
   for (const { id, name, code: check } of checks) {
     if (signal?.aborted) return failedCodeChecks(checks, 'Cancelled.')
-    const { stdout, stderr, durationMs, timedOut, stopChecks, skipped, traceback } = await runPython({ code, filename, check, signal, timeoutMs, onStatus })
-    results.push({ id, name, skipped, traceback: stopChecks ? stderr : traceback, passed: !skipped && !stderr, error: stderr || null, stdout, durationMs, timedOut })
+    const { stdout, stderr, durationMs, timedOut, stopChecks, skipped, checkError, traceback } = await runPython({ code, filename, check, signal, timeoutMs, onStatus })
+    results.push({ id, name, skipped, checkError, traceback: stopChecks ? stderr : traceback, passed: !skipped && !stderr, error: stderr || null, stdout, durationMs, timedOut })
     if (stopChecks) {
       results.push(...failedCodeChecks(checks.slice(results.length), stderr, timedOut).results)
       break

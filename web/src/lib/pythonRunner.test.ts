@@ -78,3 +78,39 @@ it('counts a skipped check separately from a pass or failure', async () => {
   expect(result).toMatchObject({ passed: 0, failed: 0, total: 1, results: [{ skipped: true, passed: false, error: null }] })
   expect(codeChecksSummary(result)).toContain('1 not run')
 })
+
+it('coalesces editor activity and queues Run behind a single warmup without executing the draft', async () => {
+  const { runPython, warmPython, PYTHON_LOADING } = await import('../python/pythonRunner')
+  expect(WorkerStub.all).toHaveLength(0)
+  const loading = warmPython()
+  expect(warmPython()).toBe(loading)
+  const onStatus = vi.fn()
+  const run = runPython({ code: 'print(1)', onStatus })
+  expect(onStatus).toHaveBeenCalledWith(PYTHON_LOADING)
+  await vi.advanceTimersByTimeAsync(10_000)
+  const [worker] = WorkerStub.all
+  expect(worker.requests).toMatchObject([{ warmup: true, code: '' }])
+  worker.send('result')
+  await loading
+  await vi.advanceTimersByTimeAsync(0)
+  expect(worker.requests[1].code).toBe('print(1)')
+  worker.send('started')
+  worker.send('result')
+  expect((await run).stdout).toBe('hello')
+  expect(warmPython()).toBeUndefined()
+  expect(WorkerStub.all).toHaveLength(1)
+})
+
+it('retries on Run if the background download failed', async () => {
+  const { runPython, warmPython } = await import('../python/pythonRunner')
+  const loading = warmPython()
+  await vi.advanceTimersByTimeAsync(0)
+  WorkerStub.all[0].onerror?.()
+  await loading
+  expect(WorkerStub.all[0].terminate).toHaveBeenCalledOnce()
+  const run = runPython({ code: 'print(1)' })
+  await vi.advanceTimersByTimeAsync(0)
+  WorkerStub.all[1].send('started')
+  WorkerStub.all[1].send('result')
+  expect((await run).stdout).toBe('hello')
+})

@@ -628,3 +628,37 @@ message containing `[timeout]` or `[error]` scripts that provider failure, and
 one containing `[slow]` takes 10 seconds, long enough to reload the page mid-turn
 (the panel shows "Thinking…" again, then the reply once).
 Nothing is sent to a provider and no key is needed.
+
+## Python recording fixture
+
+From the repo root, start a fresh local QA session with a unique database. Use
+the same shell for the fixture. This creates a synthetic five-exercise lesson
+with checks on the first four blocks and no checks on the last one.
+
+```sh
+export QA_DATABASE="csg_qa_python_recording_$$"
+export DATABASE_URL="postgresql://localhost/$QA_DATABASE" RAILS_ENV=test
+export PRIMARY_DATABASE_URL="$DATABASE_URL"
+(cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")') && scripts/qa/run start
+# Verify the target again before each new lesson.
+(cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")' && bundle exec ruby ../scripts/qa/python-runner-fixture.rb)
+# After recording
+scripts/qa/run clean
+```
+
+Open the printed lesson path on the local web origin. To adapt a single-file
+manifest, copy the string `files[0].content` directly to
+`submission_config.runner.starter_code` and use the filename on the block.
+
+The recording selectors are stable. Scope each action to the Python exercise
+using `[data-testid="code-workspace"][data-block-id="<id>"]`.
+
+| Test ID | What to record |
+| --- | --- |
+| `code-editor`, `code-filename` | Editor wrapper (Monaco or fallback) and file label |
+| `code-run`, `code-stop`, `code-run-checks` | Execution buttons. No checks means no Run checks button. |
+| `code-output`, `code-run-status` | Output and live status. Read `data-run-state` on status for `idle`, `loading`, `running`, `success`, `error`, `timeout` or `stopped`. |
+| `code-check-results`, `code-check-result` | List and rows. Each row has `data-check-id` and `data-check-state` of `passed`, `failed`, `not-run` or `error`. A broken check reports `error`, an assertion failure reports `failed`. |
+| `code-fullsize`, `code-more` | Full size (Escape exits) and the More menu button |
+| `code-reset-starter` | Reset starter code inside More. Enabled for an edited starter before first submission. |
+| `submission-submit` | Submit the current text |

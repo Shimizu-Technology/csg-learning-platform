@@ -19,6 +19,7 @@ interface CodeEditorProps {
   height?: string
   /** Use Monaco's pairing and indentation on phones too, with the usual load fallback. */
   monacoOnTouch?: boolean
+  onEditorActivity?: () => void
   ariaLabel?: string
   /** Shows the keyboard hint and Tab-behaviour toggle under an editable editor. */
   showKeyboardHelp?: boolean
@@ -99,6 +100,7 @@ export function CodeEditor({
   ariaLabel,
   showKeyboardHelp = false,
   monacoOnTouch = false,
+  onEditorActivity,
   busy = false,
   wordWrap = 'on',
 }: CodeEditorProps) {
@@ -245,6 +247,19 @@ export function CodeEditor({
       applyingExternalValueRef.current = false
     }
     editorRef.current = editor
+    // Monaco adds a second, unlabelled textarea on touch Macs/iOS. It appears
+    // after mount and is recreated when submission toggles read-only mode.
+    const overlays = monacoOnTouch && containerRef.current?.querySelector('.overlayWidgets')
+    if (overlays) {
+      const labelKeyboard = () => {
+        const keyboard = overlays.querySelector('textarea.iPadShowKeyboard')
+        keyboard?.setAttribute('aria-label', 'Show keyboard to edit your code')
+      }
+      labelKeyboard()
+      const observer = new MutationObserver(labelKeyboard)
+      observer.observe(overlays, { childList: true })
+      editor.onDidDispose(() => observer.disconnect())
+    }
     editor.onDidDispose(() => {
       editorRef.current = null
       tabMovesFocusRef.current = null
@@ -308,7 +323,9 @@ export function CodeEditor({
       <div
         ref={containerRef}
         data-code-editor=""
-        data-testid="code-editor"
+        data-testid={monacoOnTouch && language === 'python' ? 'code-editor' : undefined}
+        onFocusCapture={onEditorActivity}
+        onInputCapture={onEditorActivity}
         onBlur={handleContainerBlur}
         className="min-w-0 rounded-xl overflow-hidden border border-code-line bg-code-bg focus-within:border-focus focus-within:ring-2 focus-within:ring-focus"
         style={{ minHeight, height: height || minHeight }}
@@ -367,7 +384,7 @@ export function CodeEditor({
               }}
               onMount={handleMount}
               options={{
-                ariaLabel: ariaLabel || `${languageLabel(language)} code`,
+                ...(monacoOnTouch && { ariaLabel: ariaLabel || `${languageLabel(language)} code` }),
                 readOnly: readOnly || busy,
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
