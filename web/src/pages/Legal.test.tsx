@@ -32,6 +32,7 @@ it('renders platform legal copy and the home link for signed-out visitors', () =
   const html = pages()
   expect(html).toContain('Back to home')
   expect(html).toContain('Hafa Class for participating schools')
+  expect(html).toContain('Shimizu Technology operates Hafa Class.')
   expect(html).toContain('mailto:support@shimizu-technology.com')
 })
 
@@ -40,6 +41,9 @@ it.each(['csg', null])('keeps CSG legal copy and local navigation for a signed-i
   const html = pages()
   expect(html).toContain('Code School of Guam mobile app')
   expect(html).toContain('href="/privacy"')
+  expect(html).toContain('Who operates CSG Learn')
+  expect(html).toContain('Shimizu Technology operates CSG Learn for Code School of Guam.')
+  expect(html).not.toContain('operates Hafa Class')
   expect(html).not.toContain('https://example.test')
   expect(html).not.toContain('Hafa Class support')
 })
@@ -53,6 +57,7 @@ it.each([
   const html = pages()
   expect(html).toContain('Hafa Class for participating schools')
   expect(html).not.toContain('Code School of Guam mobile app')
+  expect(html).toContain('Shimizu Technology operates Hafa Class.')
   expect(html).not.toContain('https://example.test')
 })
 
@@ -65,6 +70,8 @@ it('presents published non-CSG policies under the school brand', () => {
   expect(html).toContain('href="https://example.test/terms"')
   expect(html).not.toContain('Who operates')
   expect(html).toContain('Hafa Class support (Shimizu Technology)')
+  expect(html).toContain('Shimizu Technology operates Hafa Class for Demo School.')
+  expect(html).not.toContain('operates Demo School')
 })
 
 it.each([
@@ -74,7 +81,11 @@ it.each([
   applySchoolBrand(school)
   Object.assign(auth, { isSignedIn: true, schoolSlug: 'demo', user: { community_policy: policy } })
   const html = pages()
-  expect(html).toContain('Who operates Demo School')
+  expect(html).toContain('Who operates Hafa Class')
+  expect(html).toContain('Shimizu Technology operates Hafa Class, on the web and in the Hafa Class app, for Demo School.')
+  expect(html).toContain('Shimizu Technology operates Hafa Class for Demo School.')
+  expect(html).not.toContain('operates Demo School')
+  expect(html).toContain('Demo School home')
   expect(html).toContain('in the Hafa Class app')
   expect(html).toContain('Community expectations')
   expect(html).not.toContain(`href="${location.origin}`)
