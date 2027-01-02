@@ -15,7 +15,7 @@ Rails.application.config.filter_parameters += [
   # quote a learner. Every request's top-level note and turns are filtered with it.
   /\Anote\z/, /\Aturns\z/,
   # Learner and author code and prose fields (submissions, code runners,
-  # content blocks, and uploaded file contents). Exact matches keep
-  # identifiers such as content_block_id visible in logs.
-  /\Atext\z/, /\Anotes\z/, /\Acontent\z/, /\Afiles\z/, /\Astdin\z/, /\Astarter_code\z/
+  # content blocks, author solutions, and uploaded file contents). Exact
+  # matches keep identifiers such as content_block_id visible in logs.
+  /\Atext\z/, /\Anotes\z/, /\Acontent\z/, /\Afiles\z/, /\Astdin\z/, /\Astarter_code\z/, /\Asolution\z/
 ]

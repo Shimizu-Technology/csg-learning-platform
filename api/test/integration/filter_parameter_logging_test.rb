@@ -60,6 +60,7 @@ class FilterParameterLoggingTest < ActionDispatch::IntegrationTest
       "files_count" => 2,
       "stdin_mode" => "pipe",
       "starter_code_language" => "ruby",
+      "include_solution" => true,
       "code" => "QA_MARKER_UNIT_CODE_1a2b",
       "text" => "QA_MARKER_UNIT_TEXT_3c4d",
       "notes" => "QA_MARKER_UNIT_NOTES_5e6f",
@@ -68,6 +69,7 @@ class FilterParameterLoggingTest < ActionDispatch::IntegrationTest
       "attachments" => [ { "path" => "helper.rb", "content" => "QA_MARKER_UNIT_NESTED_CONTENT_2e3f" } ],
       "stdin" => "QA_MARKER_UNIT_STDIN_4a5b",
       "starter_code" => "QA_MARKER_UNIT_STARTER_6c7d",
+      "solution" => "QA_MARKER_UNIT_SOLUTION_5d1c",
       "submission_config" => {
         "runner" => {
           "enabled" => true,
@@ -88,8 +90,9 @@ class FilterParameterLoggingTest < ActionDispatch::IntegrationTest
     assert_equal 2, filtered["files_count"]
     assert_equal "pipe", filtered["stdin_mode"]
     assert_equal "ruby", filtered["starter_code_language"]
+    assert_equal true, filtered["include_solution"]
 
-    %w[code text notes content files stdin starter_code].each do |key|
+    %w[code text notes content files stdin starter_code solution].each do |key|
       assert_equal "[FILTERED]", filtered[key], "Expected #{key} to be filtered"
     end
     assert_equal [ { "path" => "helper.rb", "content" => "[FILTERED]" } ], filtered["attachments"]
@@ -165,6 +168,7 @@ class FilterParameterLoggingTest < ActionDispatch::IntegrationTest
           params: {
             content_block_id: @exercise.id,
             title: "Updated QA Exercise",
+            solution: "def reference_solution\n  '#{markers[:solution]}'\nend",
             text: "Author text #{markers[:text]}",
             notes: "Author notes #{markers[:notes]}",
             content: "Author content #{markers[:content]}",
@@ -185,8 +189,10 @@ class FilterParameterLoggingTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :success
-    assert_includes @exercise.reload.submission_config.dig("runner", "starter_code"), markers[:starter_code]
-    assert_request_logs_scrubbed(logs, markers: markers, content_block_id: @exercise.id)
+    @exercise.reload
+    assert_includes @exercise.solution, markers[:solution]
+    assert_includes @exercise.submission_config.dig("runner", "starter_code"), markers[:starter_code]
+    assert_request_logs_scrubbed(logs, markers: markers, content_block_id: @exercise.id, filtered_keys: AUTHOR_FILTERED_KEYS)
   end
 
   test "refused author save of a content block filters code markers from request logs while logging content_block_id" do
@@ -198,6 +204,7 @@ class FilterParameterLoggingTest < ActionDispatch::IntegrationTest
           params: {
             content_block_id: @exercise.id,
             title: "Refused QA Exercise",
+            solution: "def reference_solution\n  '#{markers[:solution]}'\nend",
             text: "Refused author text #{markers[:text]}",
             notes: "Refused author notes #{markers[:notes]}",
             content: "Refused author content #{markers[:content]}",
@@ -218,10 +225,13 @@ class FilterParameterLoggingTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :unprocessable_entity
-    assert_request_logs_scrubbed(logs, markers: markers, content_block_id: @exercise.id)
+    assert_request_logs_scrubbed(logs, markers: markers, content_block_id: @exercise.id, filtered_keys: AUTHOR_FILTERED_KEYS)
   end
 
   private
+
+  HANDIN_FILTERED_KEYS = %w[text notes content files stdin starter_code].freeze
+  AUTHOR_FILTERED_KEYS = %w[text notes content files stdin starter_code solution].freeze
 
   def build_markers(tag)
     {
@@ -231,6 +241,7 @@ class FilterParameterLoggingTest < ActionDispatch::IntegrationTest
       file_content: "QA_MARKER_#{tag}_FILE_CONTENT_4d8e",
       stdin: "QA_MARKER_#{tag}_STDIN_3c5b",
       starter_code: "QA_MARKER_#{tag}_STARTER_CODE_8e4d",
+      solution: "QA_MARKER_#{tag}_SOLUTION_5d1c",
       code: "QA_MARKER_#{tag}_CODE_2f9a"
     }
   end
@@ -250,11 +261,11 @@ class FilterParameterLoggingTest < ActionDispatch::IntegrationTest
     ActionController::Base.logger = original_ac
   end
 
-  def assert_request_logs_scrubbed(logs, markers:, content_block_id:)
+  def assert_request_logs_scrubbed(logs, markers:, content_block_id:, filtered_keys: HANDIN_FILTERED_KEYS)
     assert_includes logs, "Parameters:"
     assert_match(/"content_block_id"\s*=>\s*#{content_block_id}\b/, logs)
 
-    %w[text notes content files stdin starter_code].each do |key|
+    filtered_keys.each do |key|
       assert_match(/"#{key}"\s*=>\s*"\[FILTERED\]"/, logs, "Expected #{key} to be logged as [FILTERED]")
     end
 
