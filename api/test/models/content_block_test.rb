@@ -74,6 +74,29 @@ class ContentBlockTest < ActiveSupport::TestCase
     assert_equal "total = 0", block.reload.runner_config.dig("files", 0, "content")
   end
 
+  test "discarding runner confirmation tolerates a non-object config on a validation-free save" do
+    block = @lesson.content_blocks.create!(block_type: :exercise, position: 0)
+    block.submission_config = []
+    assert_not block.valid?
+    assert_includes block.errors[:submission_config], "must be an object"
+    block.save!(validate: false)
+    assert_equal [], block.reload.submission_config
+  end
+
+  test "a disabled Python runner still protects starter code and checks from legacy edits" do
+    block = @lesson.content_blocks.create!(block_type: :exercise, position: 0, submission_type: :text_submission)
+    disabled = { enabled: false, language: "python" }
+    [ { starter_code: "print(1)" }, { checks: [ { id: "ok", name: "Runs", code: "assert error is None" } ] } ].each do |content|
+      block.update!(submission_config: { runner: disabled.merge(content) })
+      assert_not block.update(submission_config: { runner: { enabled: false, language: "ruby" } })
+      assert_equal "python", block.reload.runner_config["language"]
+    end
+    block.update!(submission_config: { runner: disabled })
+    assert_not block.update(submission_config: { runner: { enabled: true, language: "ruby" } })
+    block.update!(submission_config: { runner: { enabled: false, language: "ruby" }, confirm_python_change_to: "ruby" })
+    assert_equal "ruby", block.reload.runner_config["language"]
+  end
+
   test "runner config refuses malformed shapes, oversized code, duplicate ids, too many checks and other languages" do
     check = ->(id = "c1", **overrides) { { "id" => id, "name" => "Check", "code" => "assert true" }.merge(overrides.stringify_keys) }
     invalid = {

@@ -2,10 +2,12 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ExternalLink, Keyboard, ListChecks, Loader2, Maximize2, Minimize2, Play, RotateCcw, Square } from 'lucide-react'
 import { OverflowMenu } from '../ui/OverflowMenu'
 import { Button, IconButton } from '../ui/Button'
+import { PYTHON_OUTPUT_LIMIT_MESSAGE } from '../../python/pythonLimits'
 import { runPython, PYTHON_LOADING } from '../../python/pythonRunner'
 import { usePythonPreloading } from '../../lib/pythonPreload'
 import { HAFA_CODE_ORIGIN } from '../../lib/hafaStarterLinks'
 import type { CodeRunnerCheck } from '../../lib/codeRunner'
+import { codeChecksSummary } from '../../lib/codeChecks'
 import { useCodeChecks } from '../../lib/useCodeChecks'
 import { CodeChecksResults } from './CodeChecksResults'
 
@@ -41,6 +43,21 @@ const EMPTY_STATE: RunState = {
   status: 'idle',
   stdout: '',
   stderr: '',
+}
+
+// Keep each group of frame, source and caret lines aligned. Everything else,
+// including the exception suggestion and ordinary stderr, fits the output width.
+function PythonErrorOutput({ text }: { text: string }) {
+  const parts = text.split(/((?:^ {2}File "[^"\n]+", line \d+.*\n(?:^ {4}.*\n)*)+)/m)
+  return (
+    <div className="text-danger-ink leading-4 sm:leading-6">
+      {parts.map((part, index) => part && (
+        <pre key={index} className={index % 2 ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]'}>
+          {part}
+        </pre>
+      ))}
+    </div>
+  )
 }
 
 export function PythonCodeRunner({ code, filename, workspace, checks = [] }: PythonRunnerProps) {
@@ -90,6 +107,9 @@ export function PythonCodeRunner({ code, filename, workspace, checks = [] }: Pyt
   const running = runState.status === 'running'
   const active = running || codeChecks.running
   const loading = active ? (running ? status : codeChecks.status) === PYTHON_LOADING : warmingPython && runState.status !== 'stopped'
+  const activity = running ? status || 'Running Python…'
+    : codeChecks.running ? codeChecks.status || 'Running checks…'
+      : loading ? PYTHON_LOADING : null
   const runStatus = loading ? 'loading' : active ? 'running' : runState.status
 
   return (
@@ -134,34 +154,31 @@ export function PythonCodeRunner({ code, filename, workspace, checks = [] }: Pyt
         )}
       </div>
       <div data-testid="code-workspace-output" role="region" aria-label={`Output for ${filename || 'main.py'}${workspace ? ', ' + workspace.exerciseName : ''}`} tabIndex={0} className="h-36 overflow-auto bg-code-bg px-3 py-3 font-mono text-sm leading-6 text-code-ink">
-        {runState.status === 'running' && (
+        {activity && (
           <div className="flex items-center gap-2 text-ink-muted">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {status}
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+            {activity}
           </div>
         )}
-        {codeChecks.running && <p className="text-ink-muted">{codeChecks.status || 'Running checks…'}</p>}
-        {!active && loading && <p className="text-ink-muted">{PYTHON_LOADING}</p>}
         {!active && !loading && outputIsEmpty && (
           <p className="text-ink-muted">{runState.status === 'success' ? 'Finished without output.' : 'Output will appear here.'}</p>
         )}
         {runState.stdout && <pre className="whitespace-pre-wrap break-words text-code-ink">{runState.stdout}</pre>}
-        {runState.stderr && <pre className="whitespace-pre text-danger-ink">{runState.stderr}</pre>}
+        {runState.stderr && <PythonErrorOutput text={runState.stderr} />}
       </div>
       <div className={`border-t border-code-line bg-code-header px-3 py-1.5 text-xs text-ink-muted${codeChecks.run ? '' : ' rounded-b-xl'}`}>
-        <span data-testid="code-workspace-status" data-run-state={runStatus} role="status">
-          {STATUS_LABELS[runStatus]}
+        <span data-testid="code-workspace-status" data-run-state={runStatus} role={active || runState.status !== 'idle' ? 'status' : undefined}>
+          {runStatus === 'error' && runState.stderr.startsWith(PYTHON_OUTPUT_LIMIT_MESSAGE)
+            ? PYTHON_OUTPUT_LIMIT_MESSAGE
+            : STATUS_LABELS[runStatus]}
           {!active && codeChecks.run && checksAreCurrent && (
-            <span className="sr-only"> · {codeChecks.run.passed} of {codeChecks.run.total} checks passed</span>
+            <span className="sr-only"> · {codeChecksSummary(codeChecks.run, 'passed')}</span>
           )}
         </span>
       </div>
       {codeChecks.run && (
         <div className="space-y-2 border-t border-line px-3 py-3">
-          <CodeChecksResults run={codeChecks.run} recording />
-          {!checksAreCurrent && !codeChecks.running && (
-            <p className="text-xs text-ink-muted">Your code changed since these checks ran. Run checks again to update them.</p>
-          )}
+          <CodeChecksResults run={codeChecks.run} recording stale={!checksAreCurrent} />
         </div>
       )}
     </div>

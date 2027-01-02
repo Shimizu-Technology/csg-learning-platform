@@ -1,5 +1,5 @@
 {
-  "_about": "Saves of a Python runner exercise in the one-file format (api/app/models/python_runner_files.rb). The phone payloads are what mobile/src/lib/lesson-editor.ts sends: submissionConfigWithRunner echoes every stored runner key (mobile/src/lib/__tests__/code-runner.test.ts checks these against it). Today's phone build reads Python as Ruby, so phone_python_to_ruby is its real save; phone_rename is the same echo from a build that keeps Python.",
+  "_about": "Saves of a Python runner exercise in the one-file format (api/app/models/python_runner_files.rb). The phone payloads are what mobile/src/lib/lesson-editor.ts sends: submissionConfigWithRunner echoes every stored runner key (mobile/src/lib/__tests__/code-runner.test.ts checks these against it). Today's phone build reads Python as Ruby, so phone_python_to_ruby is its real save; phone_rename is the same echo from a build that keeps Python. web_save is what the web lesson editor's draftPayload sends for the stored exercise after a rename, on the next unrelated save and for a renamed duplicate (web/src/pages/admin/lessonEditor/blockDraft.test.ts checks it against draftPayload): the derived entry_path and files are left out.",
   "stored": {
     "filename": "receipt.py",
     "submission_config": {
@@ -7,9 +7,20 @@
         "enabled": true,
         "language": "python",
         "starter_code": "total = 0\n",
-        "checks": [{ "id": "total", "name": "Adds the prices", "code": "assert_equal(7, total)" }],
+        "checks": [
+          {
+            "id": "total",
+            "name": "Adds the prices",
+            "code": "assert_equal(7, total)"
+          }
+        ],
         "entry_path": "receipt.py",
-        "files": [{ "path": "receipt.py", "content": "total = 0\n" }]
+        "files": [
+          {
+            "path": "receipt.py",
+            "content": "total = 0\n"
+          }
+        ]
       }
     }
   },
@@ -20,9 +31,20 @@
         "enabled": true,
         "language": "python",
         "starter_code": "total = 0\n",
-        "checks": [{ "id": "total", "name": "Adds the prices", "code": "assert_equal(7, total)" }],
+        "checks": [
+          {
+            "id": "total",
+            "name": "Adds the prices",
+            "code": "assert_equal(7, total)"
+          }
+        ],
         "entry_path": "receipt.py",
-        "files": [{ "path": "receipt.py", "content": "total = 0\n" }]
+        "files": [
+          {
+            "path": "receipt.py",
+            "content": "total = 0\n"
+          }
+        ]
       }
     }
   },
@@ -33,9 +55,20 @@
         "enabled": true,
         "language": "ruby",
         "starter_code": "total = 0\n",
-        "checks": [{ "id": "total", "name": "Adds the prices", "code": "assert_equal(7, total)" }],
+        "checks": [
+          {
+            "id": "total",
+            "name": "Adds the prices",
+            "code": "assert_equal(7, total)"
+          }
+        ],
         "entry_path": "receipt.py",
-        "files": [{ "path": "receipt.py", "content": "total = 0\n" }]
+        "files": [
+          {
+            "path": "receipt.py",
+            "content": "total = 0\n"
+          }
+        ]
       }
     }
   },
@@ -43,7 +76,34 @@
     "enabled": true,
     "language": "python",
     "entry_path": "receipt.py",
-    "files": [{ "path": "receipt.py", "content": "prices = [3, 4]\ntotal = 0\n" }],
-    "checks": [{ "id": "total", "name": "Adds the prices", "code": "assert_equal(7, total)" }]
+    "files": [
+      {
+        "path": "receipt.py",
+        "content": "prices = [3, 4]\ntotal = 0\n"
+      }
+    ],
+    "checks": [
+      {
+        "id": "total",
+        "name": "Adds the prices",
+        "code": "assert_equal(7, total)"
+      }
+    ]
+  },
+  "web_save": {
+    "submission_config": {
+      "runner": {
+        "enabled": true,
+        "language": "python",
+        "starter_code": "total = 0\n",
+        "checks": [
+          {
+            "id": "total",
+            "name": "Adds the prices",
+            "code": "assert_equal(7, total)"
+          }
+        ]
+      }
+    }
   }
 }

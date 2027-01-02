@@ -42,8 +42,8 @@ function stop() {
   worker = active = undefined
 }
 addEventListener('pagehide', stop)
-onmessage = async ({source, data}) => {
-  if (source !== parent || !data || typeof data.id !== 'string') return
+onmessage = async ({source, origin, data}) => {
+  if (source !== parent || origin !== new URL(base).origin || !data || typeof data.id !== 'string') return
   if (data.type === 'stop') return stop()
   if (active || typeof data.code !== 'string' || typeof data.filename !== 'string') return
   active = data.id
@@ -103,7 +103,7 @@ export class PythonFrame {
   }
 
   private receive = (event: MessageEvent) => {
-    if (!this.request || event.source !== this.frame.contentWindow || event.origin !== 'null') return
+    if (!this.request || !this.frame.contentWindow || event.source !== this.frame.contentWindow || event.origin !== 'null') return
     if (!validReply(event.data, this.request.id)) return
     this.onmessage?.(event)
   }

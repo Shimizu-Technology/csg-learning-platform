@@ -51,6 +51,11 @@ it.each([
   expect(run('print(7)\nprint()', 'main.py', check).stderr).toBe('')
 })
 
+it('explains missing output when assert_output expects a value', () => {
+  expect(run('answer = 7', 'main.py', 'assert_output("7")').stderr).toBe('Expected 7, got no output')
+  expect(run('print()', 'main.py', 'assert_output("")').stderr).toBe('')
+})
+
 it('preserves whitespace in source and output and keeps partial output on errors', () => {
   expect(run('print(7, end=" ")', 'main.py', 'assert_output("7")').stderr).toBeTruthy()
   const code = 'print("before", end="")\n1 / 0  \n'
@@ -190,4 +195,11 @@ it.each(['stdout', 'stderr'] as const)('marks clipped %s and keeps the next run 
   expect(result.stdout.length).toBeLessThanOrEqual(100_000)
   expect(result.stderr).toContain('Output is too long.')
   expect(run('print(1)', 'next.py')).toEqual({ stdout: '1\n', stderr: '' })
+})
+
+it('reports the output limit as the execution error when checks cannot start', () => {
+  const result = run('print("x" * 100001)', 'large.py', 'assert True')
+  expect(result.stderr).toBe('Output is too long. Try printing less.')
+  expect(result.traceback).toBe(result.stderr)
+  expect(run('print(1)', 'next.py', 'assert_output("1")').stderr).toBe('')
 })

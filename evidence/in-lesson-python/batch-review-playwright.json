@@ -1,8 +1,8 @@
 {
   "source": "scripts/qa/python-isolation.spec.ts",
   "stats": {
-    "startTime": "2027-01-02T05:25:58.261Z",
-    "duration": 117281.277,
+    "startTime": "2027-01-02T06:29:27.742Z",
+    "duration": 185003.817,
     "expected": 20,
     "skipped": 0,
     "unexpected": 0,
@@ -13,121 +13,121 @@
       "project": "chromium-1280",
       "test": "short exceptions, oversized exceptions and oversized assertions settle without timeouts",
       "status": "passed",
-      "durationMs": 1956
+      "durationMs": 2768
     },
     {
       "project": "chromium-1280",
       "test": "opaque worker policy, timeouts and independent staff submissions",
       "status": "passed",
-      "durationMs": 16287
+      "durationMs": 29139
     },
     {
       "project": "chromium-390",
       "test": "short exceptions, oversized exceptions and oversized assertions settle without timeouts",
       "status": "passed",
-      "durationMs": 1853
+      "durationMs": 2510
     },
     {
       "project": "chromium-390",
       "test": "opaque worker policy, timeouts and independent staff submissions",
       "status": "passed",
-      "durationMs": 16510
+      "durationMs": 40843
     },
     {
       "project": "webkit-1280",
       "test": "short exceptions, oversized exceptions and oversized assertions settle without timeouts",
       "status": "passed",
-      "durationMs": 1566
+      "durationMs": 1840
     },
     {
       "project": "webkit-1280",
       "test": "opaque worker policy, timeouts and independent staff submissions",
       "status": "passed",
-      "durationMs": 13440
+      "durationMs": 14149
     },
     {
       "project": "webkit-390",
       "test": "short exceptions, oversized exceptions and oversized assertions settle without timeouts",
       "status": "passed",
-      "durationMs": 1259
+      "durationMs": 1302
     },
     {
       "project": "webkit-390",
       "test": "opaque worker policy, timeouts and independent staff submissions",
       "status": "passed",
-      "durationMs": 13010
+      "durationMs": 14630
     },
     {
       "project": "chromium-1280",
       "test": "Escape attempt blocked",
       "status": "passed",
-      "durationMs": 2953
+      "durationMs": 4930
     },
     {
       "project": "chromium-1280",
       "test": "Escape attempt blocked through the worker policy diagnostic",
       "status": "passed",
-      "durationMs": 2864
+      "durationMs": 3979
     },
     {
       "project": "chromium-1280",
       "test": "No cross-card bleed",
       "status": "passed",
-      "durationMs": 7832
+      "durationMs": 11675
     },
     {
       "project": "chromium-390",
       "test": "Escape attempt blocked",
       "status": "passed",
-      "durationMs": 2876
+      "durationMs": 9926
     },
     {
       "project": "chromium-390",
       "test": "Escape attempt blocked through the worker policy diagnostic",
       "status": "passed",
-      "durationMs": 3002
+      "durationMs": 4507
     },
     {
       "project": "chromium-390",
       "test": "No cross-card bleed",
       "status": "passed",
-      "durationMs": 8132
+      "durationMs": 11960
     },
     {
       "project": "webkit-1280",
       "test": "Escape attempt blocked",
       "status": "passed",
-      "durationMs": 2799
+      "durationMs": 3378
     },
     {
       "project": "webkit-1280",
       "test": "Escape attempt blocked through the worker policy diagnostic",
       "status": "passed",
-      "durationMs": 2649
+      "durationMs": 3557
     },
     {
       "project": "webkit-1280",
       "test": "No cross-card bleed",
       "status": "passed",
-      "durationMs": 5450
+      "durationMs": 7382
     },
     {
       "project": "webkit-390",
       "test": "Escape attempt blocked",
       "status": "passed",
-      "durationMs": 2617
+      "durationMs": 3279
     },
     {
       "project": "webkit-390",
       "test": "Escape attempt blocked through the worker policy diagnostic",
       "status": "passed",
-      "durationMs": 2590
+      "durationMs": 3328
     },
     {
       "project": "webkit-390",
       "test": "No cross-card bleed",
       "status": "passed",
-      "durationMs": 5368
+      "durationMs": 6144
     }
   ]
 }

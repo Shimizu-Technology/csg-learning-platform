@@ -103,6 +103,23 @@ export function buildSubmissionConfigWithRunner(
   }
 }
 
+/**
+ * The saved submission config without a Python runner's derived file fields.
+ * The API keeps `entry_path` and `files[0]` equal to the block's filename and
+ * `starter_code`, and re-derives them on a save that omits them. The editor
+ * edits only those two, so sending the stored paths after a rename would
+ * conflict with the new name.
+ */
+export function withoutDerivedRunnerFiles(config: Record<string, unknown>): Record<string, unknown> {
+  const runner = config.runner
+  if (!runner || typeof runner !== 'object' || (runner as Record<string, unknown>).language !== 'python') return config
+  if (!('entry_path' in runner) && !('files' in runner)) return config
+  const rest = { ...(runner as Record<string, unknown>) }
+  delete rest.entry_path
+  delete rest.files
+  return { ...config, runner: rest }
+}
+
 /** A new check id, unique among `existing`. */
 export function newCheckId(existing: CodeRunnerCheck[]): string {
   const taken = new Set(existing.map((check) => check.id))

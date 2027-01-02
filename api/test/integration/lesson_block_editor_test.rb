@@ -167,6 +167,48 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
     assert student_blocks.none? { |item| item.key?("study_helper_setting") }
   end
 
+  test "legacy edits keep a disabled empty Python runner while saving the title" do
+    @exercise.update!(filename: "tickets.py", submission_type: :manual_complete,
+      submission_config: { runner: { enabled: false, language: "python" } })
+
+    save_disabled_runner_from_mobile
+
+    assert_response :success
+    assert_equal "Revised title", @lesson.reload.title
+    assert_equal "Revised instructions", @exercise.reload.body
+    assert_equal python_file_runner({ "enabled" => false, "language" => "python" }, "tickets.py"), @exercise.runner_config
+  end
+
+  test "legacy edits also preserve Python when stored optional runner fields are explicitly empty" do
+    # Bypass normalization to exercise explicit empty values in stored JSON.
+    @exercise.update_columns(filename: "tickets.py", submission_config: {
+      runner: { enabled: false, language: "python", starter_code: "", checks: [] }
+    })
+
+    save_disabled_runner_from_mobile
+
+    assert_response :success
+    assert_equal "Revised title", @lesson.reload.title
+    assert_equal python_file_runner({ "enabled" => false, "language" => "python" }, "tickets.py"), @exercise.reload.runner_config
+  end
+
+  test "legacy edits return 422 and roll back when a disabled Python runner has starter code or checks" do
+    [ { starter_code: "print(1)" }, { checks: [ { id: "clean", name: "Runs", code: "assert error is None" } ] } ].each do |content|
+      runner = { enabled: false, language: "python" }.merge(content)
+      @exercise.update!(filename: "tickets.py", submission_config: { runner: runner })
+      original_title = @lesson.title
+      original_body = @exercise.body
+
+      save_disabled_runner_from_mobile
+
+      assert_response :unprocessable_entity
+      assert_match(/web lesson editor/, response.body)
+      assert_equal original_title, @lesson.reload.title
+      assert_equal original_body, @exercise.reload.body
+      assert_equal python_file_runner(runner.deep_stringify_keys, "tickets.py"), @exercise.runner_config
+    end
+  end
+
   test "an old mobile save cannot replace Python, but a confirmed web edit can" do
     @exercise.update!(submission_config: { runner: { enabled: true, language: "python" } })
     replacement = { runner: { enabled: true, language: "ruby" } }
@@ -898,8 +940,29 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
 
   private
 
+  # A Python runner as saved in the one-file format (PythonRunnerFiles).
+  def python_file_runner(runner, path)
+    content = runner["starter_code"].to_s
+    runner.merge("starter_code" => content, "entry_path" => path, "files" => [ { "path" => path, "content" => content } ])
+  end
+
   def user(role, slug)
     User.create!(clerk_id: "clerk_block_editor_#{slug}", email: "#{slug}-block-editor@example.invalid", first_name: slug.titleize, last_name: "Tester", role: role)
+  end
+
+  def save_disabled_runner_from_mobile
+    # Old mobile keeps the other settings and defaults an unknown language to Ruby.
+    runner = @exercise.reload.runner_config.merge("enabled" => false, "language" => "ruby")
+    as_user(@admin) do
+      patch "/api/v1/lessons/#{@lesson.id}/editor", params: {
+        editor: {
+          base_updated_at: @lesson.reload.updated_at.iso8601(6), title: "Revised title",
+          requires_submission: !@exercise.submission_type_manual_complete?,
+          exercise: { id: @exercise.id, body: "Revised instructions", filename: @exercise.filename,
+                      submission_type: @exercise.submission_type, submission_config: { runner: runner } }
+        }
+      }, headers: auth_headers, as: :json
+    end
   end
 
   def block_payload(block)

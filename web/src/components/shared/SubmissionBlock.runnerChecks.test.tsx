@@ -87,6 +87,7 @@ it('keeps the Python editor mounted in full size and groups secondary actions in
   const find = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`)
   expect(find('code-workspace')?.dataset.blockId).toBe('8')
   expect(find('code-workspace-status')?.dataset.runState).toBe('idle')
+  expect(find('code-workspace-status')?.hasAttribute('role')).toBe(false)
   const monaco = find('code-workspace-editor')?.querySelector('[data-monaco]')
   expect(monaco).toBeTruthy()
   expect(find('code-workspace-filename')?.textContent).toBe('main.py')
@@ -102,6 +103,7 @@ it('keeps the Python editor mounted in full size and groups secondary actions in
   })
   await act(async () => find('code-workspace-run')!.click())
   expect(find('code-workspace-status')?.dataset.runState).toBe('loading')
+  expect(find('code-workspace-status')?.getAttribute('role')).toBe('status')
   await act(async () => start())
   expect(find('code-workspace-status')?.dataset.runState).toBe('running')
   expect(find('code-workspace-run')).toBeNull()
@@ -139,7 +141,35 @@ it('reports Python recording states separately for a broken check, a failed asse
   }))))
   await act(async () => control('code-workspace-run-checks')!.click())
   expect(control('code-workspace-status')?.dataset.runState).toBe('success')
+  expect(workspace.querySelector('[data-code-checks] > p')?.textContent).toBe('1 of 4 checks passed · 1 not run')
+  expect(control('code-workspace-status')?.textContent).toContain('1 of 4 checks passed · 1 not run')
   for (const state of states) {
     expect(workspace.querySelector(`[data-testid="code-workspace-check"][data-check-id="${state}"][data-check-status="${state}"]`)).toBeTruthy()
   }
+})
+
+it('shows a spinner during Python checks and wraps stderr around the aligned frame and caret', async () => {
+  const checks = [{ id: 'clean', name: 'Runs', code: 'assert error is None' }]
+  const exercise = { ...block, filename: 'hello.py', submission_config: { runner: { enabled: true, language: 'python', starter_code: 'print(totl)', checks } } }
+  await act(async () => root.render(<StudentExperienceProvider v2><ContentBlockRenderer block={exercise} cohortId={1} /></StudentExperienceProvider>))
+  const frame = '  File "hello.py", line 1, in <module>\n    print(totl)\n          ^^^^\n'
+  const message = "NameError: name 'totl' is not defined. Did you mean: 'total'?"
+  const traceback = 'A warning on stderr\nTraceback (most recent call last):\n' + frame + message
+  const result = summarizeCodeChecks([{
+    ...checks[0], passed: false, skipped: false, timedOut: false, error: null, stdout: '', durationMs: 2, traceback,
+  }])
+  let finish!: () => void
+  runCodeChecks.mockImplementation(() => new Promise(resolve => { finish = () => resolve(result) }))
+  const output = container.querySelector('[data-testid="code-workspace-output"]')!
+  await act(async () => button('Run checks')!.click())
+  expect(output.querySelector('.animate-spin')).toBeTruthy()
+  await act(async () => finish())
+  expect(output.textContent).toBe(traceback)
+  const [warning, source, exception] = output.querySelectorAll('pre')
+  expect(warning.classList.contains('whitespace-pre-wrap')).toBe(true)
+  expect(source.textContent).toBe(frame)
+  expect(source.classList.contains('whitespace-pre')).toBe(true)
+  expect(source.classList.contains('overflow-x-auto')).toBe(true)
+  expect(exception.textContent).toBe(message)
+  expect(exception.classList.contains('whitespace-pre-wrap')).toBe(true)
 })
