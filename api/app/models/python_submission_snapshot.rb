@@ -41,29 +41,73 @@ module PythonSubmissionSnapshot
 
   module_function
 
-  # A Python exercise: the browser runner is on and runs Python (the web
-  # client's `pythonRunner` test).
-  def applies?(submission_config)
-    runner = runner_of(submission_config)
-    runner["enabled"] == true && runner["language"] == "python"
+  # The editor languages a file name or the block's language hint names, in
+  # the web's order (detectLanguageFromName, web/src/lib/codeLanguage.ts).
+  NAMED_LANGUAGES = [
+    [ "ruby", [ ".rb", "ruby", "rails" ] ],
+    [ "python", [ ".py", "python" ] ],
+    [ "typescript", [ ".tsx", ".ts", "typescript" ] ],
+    [ "javascript", [ ".jsx" ] ],
+    [ "json", [ ".json", "json" ] ],
+    [ "javascript", [ ".js", "javascript" ] ],
+    [ "html", [ ".html", "html" ] ],
+    [ "css", [ ".css", "css" ] ],
+    [ "sql", [ ".sql", "sql" ] ],
+    [ "shell", [ ".sh", "bash", "shell" ] ]
+  ].freeze
+
+  # The runner's language as the lesson page resolves it
+  # (normalizeCodeRunnerConfig with the editor's fallback): an explicit
+  # ruby / javascript / python wins; otherwise the file name, then the block's
+  # language hint, names it (TypeScript runs as JavaScript); otherwise Ruby.
+  # Exercises saved without a runner language (valid today) resolve the same
+  # way on every read, so existing rows need no backfill.
+  def effective_language(submission_config:, filename: nil, metadata: nil)
+    explicit = runner_of(submission_config)["language"]
+    return explicit if ContentBlock::RUNNER_LANGUAGES.include?(explicit)
+
+    hint = metadata.is_a?(Hash) ? metadata.stringify_keys["language"] : nil
+    named = [ filename, hint ].lazy.filter_map { |value| named_language(value) }.first
+    { "python" => "python", "javascript" => "javascript", "typescript" => "javascript" }.fetch(named, "ruby")
+  end
+
+  def named_language(value)
+    return unless value.is_a?(String)
+
+    name = value.downcase
+    named = NAMED_LANGUAGES.find { |_, markers| markers.any? { |marker| name.include?(marker) } }&.first
+    named || ("markdown" if name.end_with?(".md") || name.include?("markdown"))
+  end
+
+  # A Python exercise: the browser runner is on and resolves to Python (the
+  # web client's `pythonRunner` test).
+  def applies?(submission_config, filename: nil, metadata: nil)
+    runner_of(submission_config)["enabled"] == true && python?(submission_config, filename: filename, metadata: metadata)
+  end
+
+  def python?(submission_config, filename: nil, metadata: nil)
+    effective_language(submission_config: submission_config, filename: filename, metadata: metadata) == "python"
   end
 
   # The checks revision: a hash of what decides a check result, which is the
-  # language, the entry file name (checks run against that path) and every
-  # check. Starter code is not part of it.
-  def revision(filename:, submission_config:)
-    "sha256:#{Digest::SHA256.hexdigest(JSON.generate(canonical(filename: filename, submission_config: submission_config)))}"
+  # effective language, the entry file name (checks run against that path)
+  # and every check. Starter code is not part of it.
+  def revision(filename:, submission_config:, metadata: nil)
+    document = canonical(filename: filename, submission_config: submission_config, metadata: metadata)
+    "sha256:#{Digest::SHA256.hexdigest(JSON.generate(document))}"
   end
 
   # The revision a lesson page reports back, for a Python exercise only.
   def revision_for(block)
-    revision(filename: block.filename, submission_config: block.submission_config) if applies?(block.submission_config)
+    return unless applies?(block.submission_config, filename: block.filename, metadata: block.metadata)
+
+    revision(filename: block.filename, submission_config: block.submission_config, metadata: block.metadata)
   end
 
-  def canonical(filename:, submission_config:)
+  def canonical(filename:, submission_config:, metadata: nil)
     runner = runner_of(submission_config)
     document = {
-      "language" => runner["language"].to_s,
+      "language" => effective_language(submission_config: submission_config, filename: filename, metadata: metadata),
       "entry_path" => PythonRunnerFiles.read(filename: filename, runner: runner)["entry_path"],
       "checks" => checks_of(runner).map { |check| canonical_check(check) }
     }
@@ -71,10 +115,10 @@ module PythonSubmissionSnapshot
     document
   end
 
-  def build(filename:, submission_config:, text:, loaded_checks_revision:)
+  def build(filename:, submission_config:, text:, loaded_checks_revision:, metadata: nil)
     runner = runner_of(submission_config)
     path = PythonRunnerFiles.read(filename: filename, runner: runner)["entry_path"]
-    current = revision(filename: filename, submission_config: submission_config)
+    current = revision(filename: filename, submission_config: submission_config, metadata: metadata)
     {
       "format" => FORMAT,
       "language" => "python",

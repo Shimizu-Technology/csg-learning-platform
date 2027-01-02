@@ -18277,7 +18277,7 @@
           "runner_checks_revision": {
             "type": "string",
             "pattern": "^sha256:[0-9a-f]{64}$",
-            "description": "The checks revision of a Python exercise (runner on, language python). Absent on other blocks and for observers. The web lesson page sends it back as `loaded_checks_revision` when it submits."
+            "description": "The checks revision of a Python exercise: the runner is on and its language is python, or, with no runner language, the file name or language hint names Python (the lesson page's rule). Absent on other blocks and for observers. The web lesson page sends it back as `loaded_checks_revision` when it submits."
           }
         },
         "required": [

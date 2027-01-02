@@ -29,7 +29,6 @@ class AddRunnerSnapshotToSubmissionsTest < ActiveSupport::TestCase
         assert_equal [ :jsonb, true, nil ], [ column.type, column.null, column.default ]
       end
     end
-    ActiveSupport::Notifications.unsubscribe(subscriber)
 
     # No row was written (same tuple location and version) and the table was not rewritten.
     assert_equal before, rows.call
@@ -40,6 +39,7 @@ class AddRunnerSnapshotToSubmissionsTest < ActiveSupport::TestCase
     assert_equal [ 'ALTER TABLE "submissions" DROP COLUMN "runner_snapshot"', 'ALTER TABLE "submissions" ADD "runner_snapshot" jsonb' ],
       changes.uniq.grep_v(/schema_migrations/)
   ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
     Submission.reset_column_information
     ActiveRecord::Base.with_connection(&:clear_cache!)
   end

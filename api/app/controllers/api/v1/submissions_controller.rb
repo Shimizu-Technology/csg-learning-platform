@@ -602,13 +602,22 @@ module Api
                       :commit_sha, :notes)
       end
 
-      # A staff update that would change a Python attempt's evidence: its code
-      # (text), its notes, or a file or entry name sent alongside.
+      # A staff update that would change a snapshotted attempt's evidence: its
+      # code (text), its notes, or its file or entry name. Each sent value is
+      # compared with the stored one as it is, so an identical echo passes and
+      # null and "" notes are different values.
       def staff_python_evidence_change?
-        return true if params.key?(:files) || params.key?(:entry_path)
-
-        %w[text notes].any? { |field| params.key?(field) && params[field].to_s != @submission.public_send(field).to_s }
+        sent = params.to_unsafe_h
+        stored = {
+          "text" => @submission.text,
+          "notes" => @submission.notes,
+          "files" => @submission.runner_snapshot["files"],
+          "entry_path" => @submission.runner_snapshot["entry_path"]
+        }
+        stored.any? { |field, value| sent.key?(field) && plain_json(sent[field]) != value }
       end
+
+      def plain_json(value) = JSON.parse(JSON.generate(value))
 
       def requested_grading_base_updated_at
         value = params[:base_submission_updated_at]

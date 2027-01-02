@@ -108,7 +108,9 @@ class PythonSubmissionSnapshotRequestTest < ActionDispatch::IntegrationTest
     id = submit(text: "print(1)", notes: "Mine.", loaded_checks_revision: lesson_block(@block.id).fetch("runner_checks_revision")).dig("submission", "id")
     submission = Submission.find(id)
     snapshot = submission.runner_snapshot
-    refused = [ { text: "print('staff')" }, { notes: "Staff notes" }, { files: [ { path: "receipt.py", content: "print(1)" } ] }, { entry_path: "receipt.py" } ]
+    refused = [ { text: "print('staff')" }, { notes: "Staff notes" }, { notes: nil }, { notes: "" },
+      { files: [ { path: "other.py", content: "print(1)" } ] }, { files: [ { path: "receipt.py", content: "print(2)" } ] },
+      { files: [] }, { files: "print(1)" }, { entry_path: "other.py" } ]
 
     assert_staff_refusals(submission, refused, "ungraded")
 
@@ -130,10 +132,87 @@ class PythonSubmissionSnapshotRequestTest < ActionDispatch::IntegrationTest
     Submission.where(id: id).update_all(grade: nil)
     assert_staff_refusals(submission.reload, refused, "runner off, ungraded")
 
-    # A staff save that changes none of the evidence still succeeds.
-    as_user(@instructor) { patch "/api/v1/submissions/#{id}", params: { text: "print(1)", checks: [] }, headers: auth_headers, as: :json }
+    # A staff save that echoes the stored evidence exactly still succeeds.
+    echo = { text: "print(1)", notes: "Mine.", files: [ { content: "print(1)", path: "receipt.py" } ], entry_path: "receipt.py", checks: [] }
+    as_user(@instructor) { patch "/api/v1/submissions/#{id}", params: echo, headers: auth_headers, as: :json }
     assert_response :success
     assert_equal snapshot, submission.reload.runner_snapshot
+  end
+
+  test "staff notes between null and empty count as a change on a snapshotted attempt, both ways" do
+    id = submit(text: "print(1)").dig("submission", "id")
+    submission = Submission.find(id)
+    assert_nil submission.notes
+    assert_staff_refusals(submission, [ { notes: "" } ], "null to empty")
+    as_user(@instructor) { patch "/api/v1/submissions/#{id}", params: { notes: nil }, headers: auth_headers, as: :json }
+    assert_response :success
+
+    edit(id, notes: "")
+    assert_equal "", submission.reload.notes
+    assert_staff_refusals(submission, [ { notes: nil } ], "empty to null")
+    as_user(@instructor) { patch "/api/v1/submissions/#{id}", params: { notes: "" }, headers: auth_headers, as: :json }
+    assert_response :success
+  end
+
+  test "staff keep today's edits on an attempt without a snapshot until a learner edit captures one" do
+    legacy = Submission.create!(user: @student, enrollment: @enrollment, content_block: @block, submission_type: :text_submission, text: "print(0)")
+    as_user(@instructor) { patch "/api/v1/submissions/#{legacy.id}", params: { text: "print('staff')", notes: "Staff note" }, headers: auth_headers, as: :json }
+    assert_response :success
+    assert_equal [ "print('staff')", "Staff note", nil ], legacy.reload.then { |s| [ s.text, s.notes, s.runner_snapshot ] }
+
+    edit(legacy.id, text: "print(1)")
+    assert_response :success
+    assert_equal "print(1)", legacy.reload.runner_snapshot.dig("files", 0, "content")
+    assert_staff_refusals(legacy, [ { text: "print('staff again')" }, { notes: "Another" } ], "captured")
+    @block.update!(submission_config: { runner: { enabled: false, language: "python" } })
+    assert_staff_refusals(legacy, [ { text: "print('staff again')" }, { notes: "Another" } ], "captured, runner off")
+  end
+
+  test "a learner edit after the runner is turned off rebuilds the snapshot with the authored checks, empty when deleted" do
+    id = submit(text: "print(1)").dig("submission", "id")
+    @block.update!(submission_config: { runner: @block.runner_config.merge("enabled" => false).except("entry_path", "files") })
+    edit(id, notes: "Still here.")
+    assert_response :success
+    snapshot = Submission.find(id).runner_snapshot
+    assert_equal [ "python", [ { "path" => "receipt.py", "content" => "print(1)" } ], CHECKS ], snapshot.values_at("language", "files", "checks")
+
+    @block.update!(submission_config: { runner: { enabled: false, language: "python" } })
+    edit(id, text: "print(2)")
+    assert_response :success
+    snapshot = Submission.find(id).runner_snapshot
+    assert_equal [ [ { "path" => "receipt.py", "content" => "print(2)" } ], [] ], snapshot.values_at("files", "checks")
+    assert_equal PythonSubmissionSnapshot.revision(filename: "receipt.py", submission_config: @block.reload.submission_config), snapshot["checks_revision"]
+  end
+
+  test "a runner with no language on a .py file is Python on GET, POST and PATCH; an explicit Ruby runner on a .py file is not" do
+    inferred = ContentBlock.create!(lesson: @lesson, block_type: :exercise, position: 2, title: "Inferred", body: "Add it up",
+      submission_type: :text_submission, filename: "receipt.py", submission_config: { runner: { enabled: true, checks: CHECKS } })
+    assert_nil inferred.reload.runner_config["language"]
+    revision = lesson_block(inferred.id).fetch("runner_checks_revision")
+    assert_match PythonSubmissionSnapshot::REVISION, revision
+
+    created = submit(block: inferred, text: "print(1)", loaded_checks_revision: revision)
+    assert_response :created
+    snapshot = created.dig("submission", "runner_snapshot")
+    assert_equal [ "python", "receipt.py", CHECKS, revision, "same" ], snapshot.values_at("language", "entry_path", "checks", "checks_revision", "loaded_checks")
+    edit(created.dig("submission", "id"), text: "print(2)", loaded_checks_revision: revision)
+    assert_response :success
+    assert_equal [ "print(2)", "same" ], Submission.find(created.dig("submission", "id")).runner_snapshot.then { |s| [ s.dig("files", 0, "content"), s["loaded_checks"] ] }
+
+    # The block's language hint names Python when there is no file name.
+    hinted = ContentBlock.create!(lesson: @lesson, block_type: :exercise, position: 3, title: "Hinted", body: "Add it up",
+      submission_type: :text_submission, metadata: { language: "python" }, submission_config: { runner: { enabled: true } })
+    assert_match PythonSubmissionSnapshot::REVISION, lesson_block(hinted.id).fetch("runner_checks_revision")
+    assert_equal "main.py", submit(block: hinted, text: "print(1)").dig("submission", "runner_snapshot", "entry_path")
+
+    ruby = ContentBlock.create!(lesson: @lesson, block_type: :exercise, position: 4, title: "Ruby on .py", body: "Add it up",
+      submission_type: :text_submission, filename: "receipt.py", submission_config: { runner: { enabled: true, language: "ruby", checks: CHECKS } })
+    refute lesson_block(ruby.id).key?("runner_checks_revision")
+    body = submit(block: ruby, text: "puts 1")
+    assert_response :created
+    refute body.fetch("submission").key?("runner_snapshot")
+    edit(body.dig("submission", "id"), text: "puts 2")
+    assert_nil Submission.find(body.dig("submission", "id")).runner_snapshot
   end
 
   test "staff can still edit the text of work that isn't Python" do

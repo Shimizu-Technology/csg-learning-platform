@@ -85,6 +85,29 @@ class PythonSubmissionSnapshotTest < ActiveSupport::TestCase
     assert_equal [ "main.py", [ { "path" => "main.py", "content" => "" } ], [] ], snapshot.values_at("entry_path", "files", "checks")
   end
 
+  test "the effective language follows the lesson page: explicit first, then the file name, then the hint, else Ruby" do
+    language = ->(runner, filename = nil, hint = nil) do
+      PythonSubmissionSnapshot.effective_language(submission_config: { "runner" => runner }, filename: filename, metadata: hint && { "language" => hint })
+    end
+    assert_equal "python", language.({ "enabled" => true }, "receipt.py")
+    assert_equal "python", language.({ "enabled" => true }, "RECEIPT.PY")
+    assert_equal "python", language.({ "enabled" => true }, nil, "Python")
+    assert_equal "python", language.({ "enabled" => true, "language" => "cobol" }, "receipt.py")
+    assert_equal "ruby", language.({ "enabled" => true, "language" => "ruby" }, "receipt.py")
+    assert_equal "javascript", language.({ "enabled" => true, "language" => "javascript" }, "receipt.py")
+    assert_equal "javascript", language.({ "enabled" => true }, "app.ts")
+    assert_equal "ruby", language.({ "enabled" => true }, "notes.md", "python"), "a named non-runner language wins over the hint, as on the web"
+    assert_equal "ruby", language.({ "enabled" => true }, "script.rb.py"), "the web checks .rb first"
+    assert_equal "python", language.({ "enabled" => true }, "python.md"), "the web checks Markdown last"
+    assert_equal "ruby", language.({ "enabled" => true })
+    assert_equal "python", language.({ "enabled" => true }, "data", "python")
+
+    assert PythonSubmissionSnapshot.applies?({ "runner" => { "enabled" => true } }, filename: "receipt.py")
+    refute PythonSubmissionSnapshot.applies?({ "runner" => { "enabled" => true, "language" => "ruby" } }, filename: "receipt.py")
+    assert_equal revision, PythonSubmissionSnapshot.revision(filename: "receipt.py", submission_config: { "runner" => config["runner"].except("language") }),
+      "an inferred Python runner has the explicit one's revision"
+  end
+
   test "only an enabled Python runner is a Python exercise, and observers lose the check code" do
     assert PythonSubmissionSnapshot.applies?(config)
     refute PythonSubmissionSnapshot.applies?(config("enabled" => false))

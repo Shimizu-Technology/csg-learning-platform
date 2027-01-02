@@ -15105,7 +15105,7 @@ export interface components {
             /** @description Authoritative duration of the original hosted upload (staff only). */
             s3_video_duration_seconds?: number | null;
             video_progress_sources?: components["schemas"]["VideoProgressSources"];
-            /** @description The checks revision of a Python exercise (runner on, language python). Absent on other blocks and for observers. The web lesson page sends it back as `loaded_checks_revision` when it submits. */
+            /** @description The checks revision of a Python exercise: the runner is on and its language is python, or, with no runner language, the file name or language hint names Python (the lesson page's rule). Absent on other blocks and for observers. The web lesson page sends it back as `loaded_checks_revision` when it submits. */
             runner_checks_revision?: string;
         };
         Rubric: {

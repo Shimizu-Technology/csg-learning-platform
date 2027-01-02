@@ -120,19 +120,32 @@ class Submission < ApplicationRecord
   validate :runner_snapshot_holds_text, if: -> { runner_snapshot.present? }
 
   # Builds the Python snapshot from the exercise as stored right now (a fresh
-  # read, not the request's copy of the block), or clears it when the block is
-  # no longer a Python exercise. Only the learner create and edit paths call
-  # this: source, file, entry name, language and checks change together.
+  # read, not the request's copy of the block). Only the learner create and
+  # edit paths call this: source, file, entry name, language and checks change
+  # together.
+  #
+  # - A Python exercise (runner on) gets a snapshot.
+  # - An attempt that already has one keeps being rebuilt while the exercise
+  #   is still Python, also after its runner is turned off or its checks are
+  #   deleted (the checks are then an empty list), so an edit never erases
+  #   the evidence.
+  # - Once the exercise is another language, the snapshot is cleared.
   def capture_runner_snapshot(loaded_checks_revision: nil)
-    filename, config = ContentBlock.uncached { ContentBlock.where(id: content_block_id).pick(:filename, :submission_config) }
-    self.runner_snapshot = if PythonSubmissionSnapshot.applies?(config)
-      PythonSubmissionSnapshot.build(filename: filename, submission_config: config, text: text, loaded_checks_revision: loaded_checks_revision)
+    filename, config, metadata = ContentBlock.uncached { ContentBlock.where(id: content_block_id).pick(:filename, :submission_config, :metadata) }
+    language = { filename: filename, metadata: metadata }
+    python = PythonSubmissionSnapshot.applies?(config, **language) ||
+      (runner_snapshot_in_database.present? && PythonSubmissionSnapshot.python?(config, **language))
+    self.runner_snapshot = if python
+      PythonSubmissionSnapshot.build(filename: filename, submission_config: config, metadata: metadata, text: text,
+        loaded_checks_revision: loaded_checks_revision)
     end
   end
 
-  # A Python attempt's code, file and notes are the learner's evidence.
+  # A snapshotted attempt's code, file and notes are the learner's evidence.
+  # Only the stored row decides: attempts from before the release (no
+  # snapshot) keep today's staff edits, whatever the block is now.
   def python_evidence?
-    runner_snapshot.present? || PythonSubmissionSnapshot.applies?(content_block&.submission_config)
+    runner_snapshot_in_database.present?
   end
 
   private
