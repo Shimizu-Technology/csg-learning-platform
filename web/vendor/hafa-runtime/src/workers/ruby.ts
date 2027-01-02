@@ -125,7 +125,10 @@ $hafa_loaded = {}
 module Kernel
   def gets(*) = $hafa_gets.call
   def require_relative(path)
-    candidate = $hafa_code_resolve_path.call(caller_locations(1, 1)&.first&.path.to_s, path)
+    from = caller_locations(1, 1)&.first&.path.to_s
+    # Ruby's own libraries use this too, and load from their own folders.
+    return require(File.expand_path(path, File.dirname(from))) if from.start_with?("/")
+    candidate = $hafa_code_resolve_path.call(from, path)
     full = "/csg/project/#{candidate}"
     raise LoadError, "cannot load such file -- #{path}" unless File.file?(full)
     return false if $hafa_loaded[candidate]

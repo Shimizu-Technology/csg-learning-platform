@@ -82,7 +82,8 @@ class HafaInputUnsupported(BaseException):
     pass
 
 def run(entry_file, lines, read_line, write_prompt):
-    saved = vars(builtins).copy()
+    namespace = vars(builtins)
+    saved = namespace.copy()
     modules = sys.modules.copy()
     path = sys.path.copy()
     streams = sys.stdout, sys.stderr
@@ -121,8 +122,8 @@ def run(entry_file, lines, read_line, write_prompt):
         sys.path[:] = path
         sys.modules.clear()
         sys.modules.update(modules)
-        vars(builtins).clear()
-        vars(builtins).update(saved)
+        namespace.clear()
+        namespace.update(saved)
 `
 
 export async function runPython(py: PyodideInterface, request: RunRequest, { post, onInputBridge }: {

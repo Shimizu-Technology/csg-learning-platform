@@ -27,8 +27,10 @@ export const RUBY_HARNESS = String.raw`
   Kernel.module_eval do
     define_method(:gets) { |*| next_line.call }
     define_method(:require_relative) do |path|
-      folder = File.dirname(caller_locations(1, 1).first.path)
-      name = File.expand_path(path, "/#{folder}").delete_prefix("/")
+      from = caller_locations(1, 1).first.path
+      # Ruby's own libraries use this too, and load from their own folders.
+      return require(File.expand_path(path, File.dirname(from))) if from.start_with?("/")
+      name = File.expand_path(path, "/#{File.dirname(from)}").delete_prefix("/")
       name += ".rb" unless name.end_with?(".rb")
       source = files[name] or raise_error.bind_call(nil, LoadError, "cannot load such file -- #{path}")
       return false if loaded[name]
