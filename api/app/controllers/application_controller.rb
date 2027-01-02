@@ -1,5 +1,6 @@
 class ApplicationController < ActionController::API
   include ClerkAuthenticatable
+  include CodeWorkspaceRefusalHandling
 
   # Controllers opt in once their boundary is reviewed. During activation an
   # authenticated action without a reviewed policy fails closed.
