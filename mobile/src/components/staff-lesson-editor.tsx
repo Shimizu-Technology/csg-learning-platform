@@ -8,7 +8,7 @@ import { themedAlert as Alert } from '@/lib/alerts';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { AlertCircle, Check, Cloud, Eye, FileCode2, Film, Pencil, RefreshCw, Save, Trash2 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -92,6 +92,8 @@ function AdminLessonEditor({ lesson, userId, onBack, onOpenWeb, onSave, onReload
   const initialFields = useMemo(() => fieldsForLesson(initialLesson), [initialLesson]);
   const [sourceLesson, setSourceLesson] = useState(initialLesson);
   const [fields, setFields] = useState(initialFields);
+  const latestFields = useRef(fields);
+  useLayoutEffect(() => { latestFields.current = fields; }, [fields]);
   const [baseUpdatedAt, setBaseUpdatedAt] = useState(initialLesson.updated_at || '');
   const [draftReady, setDraftReady] = useState(false);
   const [draftStatus, setDraftStatus] = useState<DraftStatus>('loading');
@@ -128,7 +130,7 @@ function AdminLessonEditor({ lesson, userId, onBack, onOpenWeb, onSave, onReload
           instructions: draft.instructions,
           solution: draft.solution,
           submission_type: draft.submission_type,
-          runner: runnerForDraft(initialFields.runner, draft.runner),
+          runner: runnerForDraft(initialFields.runner, draft.runner, draft.base_updated_at === initialLesson.updated_at),
           ...(draft.objective_alignments ? { objective_alignments: draft.objective_alignments } : {}),
           ...(draft.rubric_id !== undefined ? { rubric_id: draft.rubric_id } : {}),
           retrieval_check: retrievalCheckForDraft(initialFields.retrieval_check, draft.retrieval_check),
@@ -239,7 +241,8 @@ function AdminLessonEditor({ lesson, userId, onBack, onOpenWeb, onSave, onReload
     try {
       const latest = await onReload();
       if (!latest.updated_at) throw new Error('The latest lesson version is unavailable.');
-      const rebased = { ...fields, runner: runnerForDraft(fieldsForLesson(latest).runner, fields.runner) };
+      const current = latestFields.current;
+      const rebased = { ...current, runner: runnerForDraft(fieldsForLesson(latest).runner, current.runner) };
       setFields(rebased);
       setSourceLesson(latest); setBaseUpdatedAt(latest.updated_at); setConflict(false); setStaleDraft(false);
       setNotice('Latest version loaded underneath your draft. Review your edits, then save again.');

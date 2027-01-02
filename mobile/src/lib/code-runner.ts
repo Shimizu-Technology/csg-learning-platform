@@ -34,11 +34,12 @@ function canChangeLanguage(from: string, to: string) {
   return isEditableRunnerLanguage(from) && isEditableRunnerLanguage(to);
 }
 
-// A draft can override the server only with an explicit choice between editable languages.
-export function runnerForDraft(server: CodeRunnerConfig, draft?: CodeRunnerConfig): CodeRunnerConfig {
+export function runnerForDraft(server: CodeRunnerConfig, draft?: CodeRunnerConfig, sameVersion = false): CodeRunnerConfig {
   if (!draft) return server;
-  if (draft.languagePicked === true && canChangeLanguage(server.language, draft.language)) {
-    return draft;
+  // Older pickers saved only the language. A difference proves a pick only on the same revision.
+  const legacyPick = sameVersion && draft.languagePicked === undefined && draft.language !== server.language;
+  if ((draft.languagePicked === true || legacyPick) && canChangeLanguage(server.language, draft.language)) {
+    return { ...draft, languagePicked: true };
   }
   return { enabled: draft.enabled, language: server.language };
 }

@@ -116,6 +116,22 @@ describe('native staff lesson editor', () => {
     })));
   });
 
+  it('recovers a legacy language-only pick on the same lesson version and records it for future refreshes', async () => {
+    const runner = { enabled: true, language: 'ruby' };
+    const original = { ...lesson, content_blocks: lesson.content_blocks.map((block) => block.id === 203 ? { ...block, submission_config: { runner } } : block) };
+    mockLoadDraft.mockResolvedValue({
+      ...fieldsForLesson(original), base_updated_at: original.updated_at, saved_at: '2026-09-12T01:30:00Z',
+      runner: { enabled: true, language: 'javascript' },
+    });
+    const screen = render(<StaffLessonEditor {...uploadProps} lesson={original} userId={7} onBack={jest.fn()} onSave={jest.fn()} onReload={async () => original} />);
+
+    expect(await screen.findByText('Draft recovered')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'JavaScript', checked: true })).toBeTruthy();
+    await waitFor(() => expect(mockSaveDraft).toHaveBeenCalledWith(7, 101, expect.objectContaining({
+      runner: { enabled: true, language: 'javascript', languagePicked: true },
+    }), original.updated_at));
+  });
+
   it('edits browser runner settings as part of the guarded lesson save', async () => {
     const runnerLesson = { ...lesson, content_blocks: lesson.content_blocks.map((block) => block.id === 203 ? { ...block, submission_config: { runner: { enabled: false, language: 'ruby' } } } : block) };
     const onSave = jest.fn(async (input) => lessonForEditorInput(runnerLesson, input, '2026-09-12T02:00:00.000000Z'));
@@ -232,7 +248,8 @@ describe('native staff lesson editor', () => {
     const onSave = jest.fn().mockRejectedValue(new ApiError('Lesson changed', 409, 'stale_editor'));
     const latest = { ...lesson, content_blocks: lesson.content_blocks.map((block) => block.id === 203
       ? { ...block, submission_config: { runner: { enabled: true, language: 'python' } } } : block), title: 'Updated elsewhere', updated_at: '2026-09-12T03:00:00.000000Z' };
-    const onReload = jest.fn().mockResolvedValue(latest);
+    let finishReload!: (value: typeof latest) => void;
+    const onReload = jest.fn(() => new Promise<typeof latest>((resolve) => { finishReload = resolve; }));
     const screen = render(<StaffLessonEditor {...uploadProps} lesson={lesson} userId={7} onBack={jest.fn()} onSave={onSave} onReload={onReload} />);
     await waitFor(() => expect(screen.getByLabelText('Save lesson')).toBeDisabled());
 
@@ -242,11 +259,13 @@ describe('native staff lesson editor', () => {
     fireEvent.press(screen.getByText('Refresh base and keep draft'));
 
     await waitFor(() => expect(onReload).toHaveBeenCalled());
+    fireEvent.changeText(screen.getByLabelText('Lesson title'), 'Typed during refresh');
+    await act(async () => { finishReload(latest); });
     expect(await screen.findByText('Latest version loaded underneath your draft. Review your edits, then save again.')).toBeTruthy();
-    expect(screen.getByDisplayValue('My safe draft')).toBeTruthy();
+    expect(screen.getByDisplayValue('Typed during refresh')).toBeTruthy();
     expect(screen.getByText('Python')).toBeTruthy();
     expect(mockSaveDraft).toHaveBeenCalledWith(7, 101, expect.objectContaining({
-      title: 'My safe draft', runner: { enabled: false, language: 'python' },
+      title: 'Typed during refresh', runner: { enabled: false, language: 'python' },
     }), latest.updated_at);
   });
 });
