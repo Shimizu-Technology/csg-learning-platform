@@ -4,7 +4,7 @@ const stateFile = new URL('../../.qa-local/state.json', import.meta.url)
 if (!existsSync(stateFile)) throw new Error('QA harness state is missing; run scripts/qa/run start first')
 const state = JSON.parse(readFileSync(stateFile, 'utf8'))
 const schoolSwitcher = process.env.QA_SPEC === 'school-switcher.spec.ts'
-const pythonExercise = ['python-explanation.spec.ts', 'python-isolation.spec.ts'].includes(process.env.QA_SPEC ?? '')
+const pythonExercise = ['python-explanation.spec.ts', 'python-isolation.spec.ts', 'python-download.spec.ts'].includes(process.env.QA_SPEC ?? '')
 const gradingComposer = process.env.QA_SPEC === 'grading-composer.spec.ts'
 // p1.21, p1.23, p1.24 and p2.05 measure at 390×844 and 1280×800 in both engines.
 const hintConversations = ['study-helper-conversations.spec.ts', 'study-helper-ask-leon.spec.ts', 'study-helper-ask-leon-self-paced.spec.ts', 'study-helper-pilot-eval-case.spec.ts'].includes(process.env.QA_SPEC ?? '')
