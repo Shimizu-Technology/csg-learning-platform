@@ -529,7 +529,7 @@ describe('BatchReviewView drafts across a reload (GRD-01)', () => {
   })
 })
 
-it('does not auto-select a submission with a skipped Python check and exposes its details', async () => {
+it('reopens skipped Python check details without selecting the batch card', async () => {
   runCodeChecks.mockResolvedValue(summarizeCodeChecks([
     { id: 'c1', name: 'Prints', passed: false, skipped: true, timedOut: false, error: null, stdout: '', durationMs: 2 },
   ]))
@@ -540,6 +540,10 @@ it('does not auto-select a submission with a skipped Python check and exposes it
   const details = container.querySelector<HTMLDetailsElement>('[data-batch-submission] details')!
   const toggle = details.querySelector('summary')!
   expect(toggle.textContent).toContain('Check details')
+  expect(details.open).toBe(false)
+  await act(async () => toggle.click())
+  expect(details.open).toBe(true)
+  await act(async () => toggle.click())
   expect(details.open).toBe(false)
   await act(async () => toggle.click())
   expect(details.open).toBe(true)

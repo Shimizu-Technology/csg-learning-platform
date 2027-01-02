@@ -136,6 +136,12 @@ print(7, file=sys.__stdout__)
 print("test", file=sys.__stderr__)`, 'next.py')).toEqual({ stdout: '7\n', stderr: 'test\n' })
 })
 
+it("passes assert_output('1') after the previous run replaces stdout", () => {
+  expect(run('import io, sys\nsys.stdout = io.StringIO()\nprint(99)', 'first.py'))
+    .toEqual({ stdout: '', stderr: '' })
+  expect(run('print(1)', 'next.py', "assert_output('1')")).toEqual({ stdout: '1\n', stderr: '' })
+})
+
 it('flushes the original wrappers after replacement and keeps the next run clean', () => {
   expect(run(`import io, sys
 print("before", end="")

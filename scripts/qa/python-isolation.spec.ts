@@ -37,7 +37,9 @@ function policyWorker() {
   }).outputFiles[0].text
 }
 
-async function observePolicy(page: Page, baseURL: string, beforeSubmission?: Promise<void>) {
+type BatchProbe = { mode: 'shipped' | 'instrumented'; ready: Promise<void> }
+
+async function observePolicy(page: Page, baseURL: string, batch?: BatchProbe) {
   const blocked = [baseURL + '/api/v1/qa-blocked', 'https://qa-api.invalid/qa-blocked']
   const reached: string[] = []
   for (const url of blocked) await page.route(url, route => {
@@ -50,7 +52,8 @@ async function observePolicy(page: Page, baseURL: string, beforeSubmission?: Pro
     if (text.startsWith('QA policy ')) reports.push(text.slice('QA policy '.length))
   })
   await page.route('**/assets/pyodide/*/python-*.mjs', async route => {
-    await beforeSubmission
+    await batch?.ready
+    if (batch?.mode === 'shipped') return route.continue()
     const response = await route.fetch()
     expect(response.headers()['access-control-allow-origin']).toBe('*')
     const diagnostics = `self.reportPolicy = async () => {
@@ -71,10 +74,15 @@ async function observePolicy(page: Page, baseURL: string, beforeSubmission?: Pro
     };\n`
     // Batch Review calls the diagnostic from Python via registerJsModule.
     // The standalone case runs it at boot alongside the exact shipped bundle.
-    const script = beforeSubmission ? policyWorker() : 'self.reportPolicy();\n' + await response.text()
+    const script = batch ? policyWorker() : 'self.reportPolicy();\n' + await response.text()
     await route.fulfill({ response, body: diagnostics + script })
   }, { times: 1 })
   return async () => {
+    if (batch?.mode === 'shipped') {
+      expect(reports).toEqual([])
+      expect(reached).toEqual([])
+      return
+    }
     await expect.poll(() => reports.length).toBe(1)
     expect(JSON.parse(reports[0])).toMatchObject({
       origin: 'null', window: 'undefined', parent: 'undefined', document: 'undefined',
@@ -122,11 +130,11 @@ test('opaque worker policy, timeouts and independent staff submissions', async (
 })
 
 test.describe('Staff Batch Review', () => {
-  test('Escape attempt blocked', async ({ page, baseURL }) => {
+  async function checkBrowserAccess(page: Page, baseURL: string, mode: BatchProbe['mode']) {
     // Pause the first asset until the reviewer has unsaved work in this tab.
     let start!: () => void
     const ready = new Promise<void>(resolve => { start = resolve })
-    const verifyPolicy = await observePolicy(page, baseURL!, ready)
+    const verifyPolicy = await observePolicy(page, baseURL, { mode, ready })
     const view = await openBatch(page, restricted, 1)
     const card = view.locator('[data-batch-submission]')
     const feedback = view.getByRole('textbox', { name: /Feedback for every approved submission/ })
@@ -146,12 +154,21 @@ test.describe('Staff Batch Review', () => {
     const before = await markers()
     expect(before).toMatchObject({ document: 'present', storage: 'present', cookie: true })
     start()
-    // Exact stdout requires all five negative imports, including fetch and cookieStore.
+    // The grouped import stops at the first missing name. Require each one
+    // separately too, including both document.cookie and Cookie Store paths.
     await expect(card).toContainText('1 of 1 check passed', { timeout: 30_000 })
     await verifyPolicy()
     await expect(page.locator('iframe[title="Python runtime"]')).toHaveCount(0)
     expect(await markers()).toEqual(before)
     await expect(feedback).toHaveValue('QA review in progress')
+  }
+
+  test('Escape attempt blocked', async ({ page, baseURL }) => {
+    await checkBrowserAccess(page, baseURL!, 'shipped')
+  })
+
+  test('Escape attempt blocked through the worker policy diagnostic', async ({ page, baseURL }) => {
+    await checkBrowserAccess(page, baseURL!, 'instrumented')
   })
 
   test('No cross-card bleed', async ({ page }) => {

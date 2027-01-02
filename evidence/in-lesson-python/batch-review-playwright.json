@@ -1,0 +1,109 @@
+{
+  "source": "scripts/qa/python-isolation.spec.ts",
+  "stats": {
+    "startTime": "2027-01-02T05:15:19.173Z",
+    "duration": 109070.88500000001,
+    "expected": 16,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "results": [
+    {
+      "project": "chromium-1280",
+      "test": "opaque worker policy, timeouts and independent staff submissions",
+      "status": "passed",
+      "durationMs": 15390
+    },
+    {
+      "project": "chromium-390",
+      "test": "opaque worker policy, timeouts and independent staff submissions",
+      "status": "passed",
+      "durationMs": 15482
+    },
+    {
+      "project": "webkit-1280",
+      "test": "opaque worker policy, timeouts and independent staff submissions",
+      "status": "passed",
+      "durationMs": 13735
+    },
+    {
+      "project": "webkit-390",
+      "test": "opaque worker policy, timeouts and independent staff submissions",
+      "status": "passed",
+      "durationMs": 13380
+    },
+    {
+      "project": "chromium-1280",
+      "test": "Escape attempt blocked",
+      "status": "passed",
+      "durationMs": 2891
+    },
+    {
+      "project": "chromium-1280",
+      "test": "Escape attempt blocked through the worker policy diagnostic",
+      "status": "passed",
+      "durationMs": 3543
+    },
+    {
+      "project": "chromium-1280",
+      "test": "No cross-card bleed",
+      "status": "passed",
+      "durationMs": 7122
+    },
+    {
+      "project": "chromium-390",
+      "test": "Escape attempt blocked",
+      "status": "passed",
+      "durationMs": 3084
+    },
+    {
+      "project": "chromium-390",
+      "test": "Escape attempt blocked through the worker policy diagnostic",
+      "status": "passed",
+      "durationMs": 3072
+    },
+    {
+      "project": "chromium-390",
+      "test": "No cross-card bleed",
+      "status": "passed",
+      "durationMs": 7464
+    },
+    {
+      "project": "webkit-1280",
+      "test": "Escape attempt blocked",
+      "status": "passed",
+      "durationMs": 2685
+    },
+    {
+      "project": "webkit-1280",
+      "test": "Escape attempt blocked through the worker policy diagnostic",
+      "status": "passed",
+      "durationMs": 2594
+    },
+    {
+      "project": "webkit-1280",
+      "test": "No cross-card bleed",
+      "status": "passed",
+      "durationMs": 5751
+    },
+    {
+      "project": "webkit-390",
+      "test": "Escape attempt blocked",
+      "status": "passed",
+      "durationMs": 2547
+    },
+    {
+      "project": "webkit-390",
+      "test": "Escape attempt blocked through the worker policy diagnostic",
+      "status": "passed",
+      "durationMs": 2669
+    },
+    {
+      "project": "webkit-390",
+      "test": "No cross-card bleed",
+      "status": "passed",
+      "durationMs": 5579
+    }
+  ]
+}

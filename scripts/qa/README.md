@@ -673,10 +673,13 @@ blocked** checks unavailable browser bindings, worker policy and unsaved
 staff feedback. **No cross-card bleed** compares the same answer in the
 last two queues, after a submission changes Python state and on its own.
 
-Run the access case through Playwright. It registers a test-only JavaScript
-module named `qa_policy` so the Python submission can request a fixed report
-from its own worker. The module accepts no URLs and does not ship with the app.
-The standalone case also tests the regular worker bundle.
+Playwright runs the same access submission twice. **Escape attempt blocked**
+uses the shipped worker unchanged. It verifies the Pyodide version binding,
+then checks both the grouped import and each browser binding separately.
+**Escape attempt blocked through the worker policy diagnostic** registers
+a test-only JavaScript module named `qa_policy` so Python can request a fixed
+report from inside that worker. The module accepts no URLs and does not ship
+with the app. Both cases verify that the review page markers and draft survive.
 
 ```sh
 (cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")' && bundle exec ruby ../scripts/qa/python-review-fixture.rb)

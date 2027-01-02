@@ -39,8 +39,17 @@ mixed = batch([
 bindings = %w[parent document localStorage cookieStore fetch]
 access = <<~PYTHON
   import pyodide_js
-  from qa_policy import report
-  report()
+  assert pyodide_js.version
+  try:
+      from js import fetch, localStorage, document
+  except ImportError:
+      print("group unavailable")
+  try:
+      from qa_policy import report
+  except ModuleNotFoundError:
+      pass  # The regular worker has no test instrumentation.
+  else:
+      report()
 PYTHON
 bindings.each do |name|
   access << <<~PYTHON
@@ -50,7 +59,7 @@ bindings.each do |name|
         print("#{name} unavailable")
   PYTHON
 end
-restricted = batch([ access ], expected: bindings.map { |name| "#{name} unavailable" }.join("\n"))
+restricted = batch([ access ], expected: ([ "group unavailable" ] + bindings.map { |name| "#{name} unavailable" }).join("\n"))
 
 mutator = <<~PYTHON
   import builtins, math
