@@ -51,6 +51,11 @@ it.each([
   expect(run('print(7)\nprint()', 'main.py', check).stderr).toBe('')
 })
 
+it('explains missing output when assert_output expects a value', () => {
+  expect(run('answer = 7', 'main.py', 'assert_output("7")').stderr).toBe('Expected 7, got no output')
+  expect(run('print()', 'main.py', 'assert_output("")').stderr).toBe('')
+})
+
 it('preserves whitespace in source and output and keeps partial output on errors', () => {
   expect(run('print(7, end=" ")', 'main.py', 'assert_output("7")').stderr).toBeTruthy()
   const code = 'print("before", end="")\n1 / 0  \n'

@@ -62,7 +62,7 @@ def run_checks(scope, output, source, error, check, execute=exec, compile_check=
     def assert_output(expected):
         wanted, actual = expected.rstrip("\\n"), output.rstrip("\\n")
         if wanted != actual:
-            raise AssertionError(f"Expected {wanted}, got {actual}")
+            raise AssertionError(f"Expected {wanted}, got {actual or 'no output'}")
     scope.update(output=output, source=source, error=error, assert_output=assert_output,
                  assert_equal=assert_equal, assert_includes=assert_includes)
     try:

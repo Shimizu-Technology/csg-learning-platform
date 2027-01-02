@@ -319,7 +319,9 @@ export function CodeEditor({
         onInputCapture={onEditorActivity}
         onBlur={handleContainerBlur}
         onClick={monacoOnTouch && !busy && !readOnly ? (event) => {
-          if ((event.target as Element).closest('.view-lines')) editorRef.current?.focus()
+          const target = event.target as Element
+          if (target.closest('.find-widget, .suggest-widget')) return
+          if (target.closest('.view-lines, .editor-scrollable')) editorRef.current?.focus()
         } : undefined}
         className={`min-w-0 rounded-xl overflow-hidden border border-code-line bg-code-bg focus-within:border-focus focus-within:ring-2 focus-within:ring-focus${monacoOnTouch ? ' rounded-t-none [&_.iPadShowKeyboard]:hidden!' : ''}`}
         style={{ minHeight, height: height || minHeight }}

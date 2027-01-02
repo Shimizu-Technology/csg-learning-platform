@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock, MinusCircle, XCircle } from 'lucide-react'
+import { CheckCircle2, Clock, MinusCircle, RotateCcw, XCircle } from 'lucide-react'
 import { codeChecksSummary, type CodeChecksRun } from '../../lib/codeChecks'
 
 /** One line per check: pass, fail or timed out, with the failure message. */
@@ -38,13 +38,17 @@ export function CodeChecksList({ run, className = '', recording }: { run: CodeCh
 }
 
 /** The summary line ("3 of 3 checks passed") with the per-check list under it. */
-export function CodeChecksResults({ run, recording }: { run: CodeChecksRun; recording?: boolean }) {
+export function CodeChecksResults({ run, recording, stale }: { run: CodeChecksRun; recording?: boolean; stale?: boolean }) {
   const allPassed = run.passed === run.total
+  const summary = codeChecksSummary(run, recording ? 'passed' : 'failed')
+  const Icon = stale ? RotateCcw : allPassed ? CheckCircle2 : XCircle
+  const tone = stale ? 'border-line bg-surface-sunken text-ink-secondary'
+    : allPassed ? 'border-success-line bg-success-soft text-success-ink' : 'border-danger-line bg-danger-soft text-danger-ink'
   return (
     <div className="space-y-2" data-code-checks={allPassed ? 'passed' : 'failed'}>
-      <p role={recording ? undefined : 'status'} className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold ${allPassed ? 'border-success-line bg-success-soft text-success-ink' : 'border-danger-line bg-danger-soft text-danger-ink'}`}>
-        {allPassed ? <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" /> : <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />}
-        {recording ? `${run.passed} of ${run.total} ${run.total === 1 ? 'check' : 'checks'} passed` : codeChecksSummary(run)}
+      <p role={recording ? undefined : 'status'} className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold ${tone}`}>
+        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {stale ? 'Code changed. Rerun checks.' : summary}
       </p>
       <CodeChecksList run={run} recording={recording} />
     </div>

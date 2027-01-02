@@ -256,9 +256,9 @@ function runOnWorker(
 }
 
 /** "3 of 3 checks passed" or "1 of 3 checks failed". */
-export function codeChecksSummary(run: Pick<CodeChecksRun, 'passed' | 'failed' | 'total'>): string {
+export function codeChecksSummary(run: Pick<CodeChecksRun, 'passed' | 'failed' | 'total'>, count: 'passed' | 'failed' = 'failed'): string {
   const noun = run.total === 1 ? 'check' : 'checks'
   const skipped = run.total - run.passed - run.failed
   if (skipped) return `${run.passed} of ${run.total} ${noun} passed · ${skipped} not run`
-  return run.failed === 0 ? `${run.passed} of ${run.total} ${noun} passed` : `${run.failed} of ${run.total} ${noun} failed`
+  return run.failed === 0 || count === 'passed' ? `${run.passed} of ${run.total} ${noun} passed` : `${run.failed} of ${run.total} ${noun} failed`
 }
