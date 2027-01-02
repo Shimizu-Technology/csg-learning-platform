@@ -225,6 +225,27 @@ class Ai::Grading::EligibilityCheckerTest < ActiveSupport::TestCase
     assert_equal :code_runner_enabled, runner_res.reason
   end
 
+  test "a Python snapshot leaves AI grading eligibility unchanged" do
+    submission = Submission.create!(user: @learner, enrollment: @pilot_enrollment, content_block: @text_block,
+      submission_type: :text_submission, text: "GET reads and POST creates.")
+    outcome = lambda do
+      result = Ai::Grading::EligibilityChecker.call(school_context: @assigned_context, actor: @assigned_instructor, submission: Submission.find(submission.id))
+      [ result.status, result.reason, result.eligible_for_provider? ]
+    end
+    python = { "runner" => { "enabled" => true, "language" => "python", "checks" => [ { "id" => "c1", "name" => "Check", "code" => "assert True" } ] } }
+    snapshot = PythonSubmissionSnapshot.build(filename: "answer.py", submission_config: python, text: submission.text, loaded_checks_revision: nil)
+
+    without = outcome.call
+    submission.update!(runner_snapshot: snapshot)
+    assert_equal without, outcome.call, "runner off"
+
+    @text_block.update!(filename: "answer.py", submission_config: python)
+    assert_equal :code_runner_enabled, outcome.call[1]
+    with_runner = outcome.call
+    submission.update!(runner_snapshot: nil)
+    assert_equal with_runner, outcome.call, "runner on"
+  end
+
   test "local zero-call short-circuits handle written, bare link, mixed notes-only, all-reflection notes-only, and attested excerpt" do
     # Ensure no provider client is ever invoked during eligibility checks.
     assert_zero_provider_calls do

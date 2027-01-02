@@ -117,8 +117,33 @@ class Submission < ApplicationRecord
   validates :user_id, presence: true
   validates :github_repository_id, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
   validate :preserve_captured_github_revision, on: :update
+  validate :runner_snapshot_holds_text, if: -> { runner_snapshot.present? }
+
+  # Builds the Python snapshot from the exercise as stored right now (a fresh
+  # read, not the request's copy of the block), or clears it when the block is
+  # no longer a Python exercise. Only the learner create and edit paths call
+  # this: source, file, entry name, language and checks change together.
+  def capture_runner_snapshot(loaded_checks_revision: nil)
+    filename, config = ContentBlock.uncached { ContentBlock.where(id: content_block_id).pick(:filename, :submission_config) }
+    self.runner_snapshot = if PythonSubmissionSnapshot.applies?(config)
+      PythonSubmissionSnapshot.build(filename: filename, submission_config: config, text: text, loaded_checks_revision: loaded_checks_revision)
+    end
+  end
+
+  # A Python attempt's code, file and notes are the learner's evidence.
+  def python_evidence?
+    runner_snapshot.present? || PythonSubmissionSnapshot.applies?(content_block&.submission_config)
+  end
 
   private
+
+  # The snapshot's one file is the submission text, so neither changes alone.
+  def runner_snapshot_holds_text
+    files = runner_snapshot.is_a?(Hash) ? runner_snapshot["files"] : nil
+    return if files.is_a?(Array) && files.length == 1 && files.first.is_a?(Hash) && files.first["content"] == text.to_s
+
+    errors.add(:runner_snapshot, "must hold the submitted text")
+  end
 
   def preserve_captured_github_revision
     return if github_revision_in_database.blank?

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_060000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_02_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -3187,6 +3187,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_060000) do
     t.bigint "school_id"
     t.bigint "curriculum_id"
     t.bigint "rubric_id"
+    t.jsonb "runner_snapshot"
     t.index "to_tsvector('simple'::regconfig, ((COALESCE(text, ''::text) || ' '::text) || COALESCE(notes, ''::text)))", name: "index_submissions_search_document", using: :gin
     t.index ["content_block_id", "user_id"], name: "index_submissions_on_content_block_id_and_user_id"
     t.index ["content_block_id"], name: "index_submissions_on_content_block_id"

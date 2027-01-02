@@ -18273,6 +18273,11 @@
           },
           "video_progress_sources": {
             "$ref": "#/components/schemas/VideoProgressSources"
+          },
+          "runner_checks_revision": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "The checks revision of a Python exercise (runner on, language python). Absent on other blocks and for observers. The web lesson page sends it back as `loaded_checks_revision` when it submits."
           }
         },
         "required": [
@@ -19934,6 +19939,99 @@
           },
           "attendance": {
             "$ref": "#/components/schemas/AttendanceSummary"
+          },
+          "runner_snapshot": {
+            "type": "object",
+            "description": "The server-built Python submission snapshot (p1.02), stored on learner create and on every learner edit of an ungraded attempt of a Python exercise. Absent for other languages and for submissions from before the release, so their responses are unchanged. Observers get it without `checks`. `loaded_checks` says whether the learner's page had the same checks the server stored (`same`, `different`, or `not_known` when the client sent no revision); it never says the learner ran them.",
+            "properties": {
+              "format": {
+                "type": "integer",
+                "const": 1
+              },
+              "language": {
+                "type": "string",
+                "const": "python"
+              },
+              "engine": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": {}
+              },
+              "entry_path": {
+                "type": "string"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "content"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "code"
+                  ],
+                  "additionalProperties": {}
+                }
+              },
+              "checks_revision": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "loaded_checks": {
+                "type": "string",
+                "enum": [
+                  "same",
+                  "different",
+                  "not_known"
+                ]
+              }
+            },
+            "required": [
+              "format",
+              "language",
+              "engine",
+              "entry_path",
+              "files",
+              "checks_revision",
+              "loaded_checks"
+            ],
+            "additionalProperties": {}
           }
         },
         "required": [

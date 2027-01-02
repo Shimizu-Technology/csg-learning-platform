@@ -110,6 +110,28 @@ class ContentBlockTest < ActiveSupport::TestCase
     assert_equal [ "receipt.py", "receipt.py" ], [ block.reload.filename, block.runner_config["entry_path"] ]
   end
 
+  test "a reload after a failed save forgets the assigned runner, so a name-only save treats the stored paths as unsent" do
+    block = @lesson.content_blocks.create!(block_type: :exercise, position: 0, submission_type: :text_submission, filename: "receipt.py",
+      submission_config: { runner: { enabled: true, language: "python", starter_code: "total = 0" } })
+    block = ContentBlock.find(block.id)
+    block.submission_config = { runner: { enabled: true, language: "python", starter_code: "x" * 20_001 } }
+    assert_not block.save
+    block.reload
+    block.update!(filename: nil)
+    assert_equal [ nil, "main.py", [ { "path" => "main.py", "content" => "total = 0" } ], "total = 0" ],
+      [ block.reload.filename, *block.runner_config.values_at("entry_path", "files", "starter_code") ]
+  end
+
+  test "two successful saves on one instance: the second, name-only save treats the stored paths as unsent" do
+    block = @lesson.content_blocks.create!(block_type: :exercise, position: 0, submission_type: :text_submission, filename: "receipt.py",
+      submission_config: { runner: { enabled: true, language: "python", starter_code: "total = 0" } })
+    block.update!(submission_config: block.runner_config.merge("starter_code" => "total = 1").then { |runner| { "runner" => runner.except("files") } })
+    assert_equal [ "receipt.py", "total = 1" ], [ block.runner_config["entry_path"], block.runner_config.dig("files", 0, "content") ]
+    block.update!(filename: nil)
+    assert_equal [ nil, "main.py", [ { "path" => "main.py", "content" => "total = 1" } ] ],
+      [ block.reload.filename, *block.runner_config.values_at("entry_path", "files") ]
+  end
+
   test "runner config refuses malformed shapes, oversized code, duplicate ids, too many checks and other languages" do
     check = ->(id = "c1", **overrides) { { "id" => id, "name" => "Check", "code" => "assert true" }.merge(overrides.stringify_keys) }
     invalid = {

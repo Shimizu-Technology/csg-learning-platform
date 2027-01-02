@@ -12,6 +12,8 @@ export interface ContentBlock {
   effective_submission_type?: string | null
   submission_type?: string | null
   submission_config?: Record<string, any>
+  // A Python exercise's checks revision, as the page loaded it (null otherwise).
+  runner_checks_revision?: string | null
   solution?: string | null
   metadata: Record<string, any>
   knowledge_check?: import('../../types/api').KnowledgeCheck | null

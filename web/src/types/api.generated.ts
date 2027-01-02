@@ -15105,6 +15105,8 @@ export interface components {
             /** @description Authoritative duration of the original hosted upload (staff only). */
             s3_video_duration_seconds?: number | null;
             video_progress_sources?: components["schemas"]["VideoProgressSources"];
+            /** @description The checks revision of a Python exercise (runner on, language python). Absent on other blocks and for observers. The web lesson page sends it back as `loaded_checks_revision` when it submits. */
+            runner_checks_revision?: string;
         };
         Rubric: {
             id: number;
@@ -15486,6 +15488,35 @@ export interface components {
                 };
             };
             attendance?: components["schemas"]["AttendanceSummary"];
+            /** @description The server-built Python submission snapshot (p1.02), stored on learner create and on every learner edit of an ungraded attempt of a Python exercise. Absent for other languages and for submissions from before the release, so their responses are unchanged. Observers get it without `checks`. `loaded_checks` says whether the learner's page had the same checks the server stored (`same`, `different`, or `not_known` when the client sent no revision); it never says the learner ran them. */
+            runner_snapshot?: {
+                /** @constant */
+                format: 1;
+                /** @constant */
+                language: "python";
+                engine: {
+                    id: string;
+                } & {
+                    [key: string]: unknown;
+                };
+                entry_path: string;
+                files: {
+                    path: string;
+                    content: string;
+                }[];
+                checks?: ({
+                    id: string;
+                    name: string;
+                    code: string;
+                } & {
+                    [key: string]: unknown;
+                })[];
+                checks_revision: string;
+                /** @enum {string} */
+                loaded_checks: "same" | "different" | "not_known";
+            } & {
+                [key: string]: unknown;
+            };
         };
         GithubChecks: {
             head_sha: null | string;

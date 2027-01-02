@@ -336,9 +336,6 @@ class ContentBlock < ApplicationRecord
     runner.is_a?(Hash) ? runner : {}
   end
 
-  # A Python runner's one file, `{ "entry_path", "files" => [{ "path", "content" }] }`.
-  # Exercises saved before the file format read as the block file name (or
-  # main.py) holding starter_code. Nil for other languages.
   # Records that this save was given a submission_config (the model's own
   # callbacks write the attribute directly). A save without one, such as a
   # filename-only PATCH, doesn't send the stored runner's paths.
@@ -347,6 +344,16 @@ class ContentBlock < ApplicationRecord
     super
   end
 
+  # A reload discards unsaved attributes, so it also forgets that a
+  # submission_config was assigned (a failed save keeps the flag otherwise).
+  def reload(*)
+    @submission_config_sent = false
+    super
+  end
+
+  # A Python runner's one file, `{ "entry_path", "files" => [{ "path", "content" }] }`.
+  # Exercises saved before the file format read as the block file name (or
+  # main.py) holding starter_code. Nil for other languages.
   def python_runner_files
     return unless runner_config["language"] == "python"
 

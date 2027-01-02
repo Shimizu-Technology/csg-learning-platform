@@ -280,6 +280,37 @@ describe('submission drafts', () => {
     create.mockRestore()
   })
 
+  it('sends the checks revision the page loaded on a Python create and edit, and leaves it out when the page has none', async () => {
+    const revision = `sha256:${'a'.repeat(64)}`
+    const python = { runner: { enabled: true, language: 'python' } }
+    const create = vi.spyOn(api, 'createSubmission').mockResolvedValue({ data: null, error: 'Offline', status: 503 })
+    const update = vi.spyOn(api, 'updateSubmission').mockResolvedValue({ data: null, error: 'Offline', status: 503 })
+    const submit = async (block: Block) => {
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      const root = createRoot(container)
+      await act(async () => root.render(<ContentBlockRenderer block={block} cohortId={2} />))
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="code-workspace-submit"]')!.click())
+      act(() => root.unmount())
+      localStorage.clear()
+    }
+
+    await submit(checkpoint({ submission_config: python, runner_checks_revision: revision, submissions: [submission({ grade: 'R' })] }))
+    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ content_block_id: 138, loaded_checks_revision: revision }))
+    await submit(checkpoint({ submission_config: python, runner_checks_revision: revision, submissions: [submission()] }))
+    expect(update).toHaveBeenLastCalledWith(1, expect.objectContaining({ text: 'print("hi")', loaded_checks_revision: revision }))
+
+    // No revision on the page (an older API response): nothing is sent, and the server records "not known".
+    await submit(checkpoint({ submission_config: python, submissions: [submission({ grade: 'R' })] }))
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create.mock.lastCall![0]).not.toHaveProperty('loaded_checks_revision')
+    await submit(checkpoint({ submission_config: python, runner_checks_revision: null, submissions: [submission()] }))
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(update.mock.lastCall![1]).not.toHaveProperty('loaded_checks_revision')
+    create.mockRestore()
+    update.mockRestore()
+  })
+
   it('restores an unsent draft for the block with a discard option', async () => {
     localStorage.setItem('csg-learn:submission-draft:v1:me:2:138', JSON.stringify({ version: 1, text: 'if x:\n    print(x)', savedAt: '2026-10-18T07:00:00Z' }))
     const container = document.createElement('div')
