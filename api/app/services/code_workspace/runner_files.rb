@@ -1,8 +1,9 @@
 module CodeWorkspace
   # Stub — later Wave 1 tickets fill in multi-file exercise reading.
   module RunnerFiles
-    def self.read(block = nil, filename: nil, runner: nil)
-      nil
+    # Returns { entry_path:, files: } for the exercise block.
+    def self.read(block)
+      { entry_path: nil, files: [] }
     end
   end
 end

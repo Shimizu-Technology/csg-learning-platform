@@ -18,7 +18,7 @@ class CodeWorkspaceRefusalHandlingTest < ActionController::TestCase
         CodeWorkspace::Refusal.new(
           code: "workspace_course_rule",
           message: "1 exercises on Intro to Python need the new python workspace: Receipt. Fall 2027 and 2 other cohorts haven't switched python on.",
-          exercises: [ { id: 101, title: "Receipt" } ],
+          exercises: [ { id: 101, title: "Receipt", lesson_title: "Variables" } ],
           cohorts: [ { id: 202, name: "Fall 2027" } ],
           hidden_cohort_count: 2
         )
@@ -65,7 +65,7 @@ class CodeWorkspaceRefusalHandlingTest < ActionController::TestCase
     body = response.parsed_body
     assert_equal %w[error message exercises cohorts hidden_cohort_count], body.keys
     assert_equal "workspace_course_rule", body["error"]
-    assert_equal [ { "id" => 101, "title" => "Receipt" } ], body["exercises"]
+    assert_equal [ { "id" => 101, "title" => "Receipt", "lesson_title" => "Variables" } ], body["exercises"]
     assert_equal [ { "id" => 202, "name" => "Fall 2027" } ], body["cohorts"]
     assert_equal 2, body["hidden_cohort_count"]
   end

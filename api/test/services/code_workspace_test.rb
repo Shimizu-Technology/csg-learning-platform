@@ -51,9 +51,9 @@ class CodeWorkspaceTest < ActiveSupport::TestCase
     end
   end
 
-  test "Refusal and Refused expose pinned fields and defaults" do
+  test "Refusal and Refused expose pinned fields, defaults, and defensive copies" do
     minimal = CodeWorkspace::Refusal.new(
-      code: "workspace_not_released",
+      code: :workspace_not_released,
       message: "The new workspace for python isn't available to switch on yet."
     )
     assert_equal "workspace_not_released", minimal.code
@@ -62,13 +62,26 @@ class CodeWorkspaceTest < ActiveSupport::TestCase
     assert_equal [], minimal.cohorts
     assert_equal 0, minimal.hidden_cohort_count
 
+    exercises_input = [ { id: 10, title: "Receipt", lesson_title: "Variables" } ]
+    cohorts_input = [ { id: 20, name: "Fall 2027" } ]
     positional = CodeWorkspace::Refusal.new(
       "workspace_course_rule",
       "Exercises require the new workspace.",
-      [ { id: 10, title: "Receipt" } ],
-      [ { id: 20, name: "Fall 2027" } ],
+      exercises_input,
+      cohorts_input,
       2
     )
+
+    refute_predicate exercises_input, :frozen?
+    refute_predicate cohorts_input, :frozen?
+    assert_predicate positional.exercises, :frozen?
+    assert_predicate positional.cohorts, :frozen?
+
+    exercises_input << { id: 11, title: "Mutated", lesson_title: "Other" }
+    cohorts_input << { id: 21, name: "Mutated" }
+    assert_equal [ { id: 10, title: "Receipt", lesson_title: "Variables" } ], positional.exercises
+    assert_equal [ { id: 20, name: "Fall 2027" } ], positional.cohorts
+
     error = CodeWorkspace::Refused.new(positional)
     assert_kind_of StandardError, error
     assert_equal positional, error.refusal
@@ -77,12 +90,50 @@ class CodeWorkspaceTest < ActiveSupport::TestCase
       {
         error: "workspace_course_rule",
         message: "Exercises require the new workspace.",
-        exercises: [ { id: 10, title: "Receipt" } ],
+        exercises: [ { id: 10, title: "Receipt", lesson_title: "Variables" } ],
         cohorts: [ { id: 20, name: "Fall 2027" } ],
         hidden_cohort_count: 2
       },
       positional.to_response_body
     )
+  end
+
+  test "Refusal validates code against CODES and requires Hash entries for exercises and cohorts" do
+    assert_raises(ArgumentError) do
+      CodeWorkspace::Refusal.new(code: "workspace_unknown", message: "Nope")
+    end
+
+    assert_raises(ArgumentError) do
+      CodeWorkspace::Refusal.new(code: "", message: "Nope")
+    end
+
+    assert_raises(ArgumentError) do
+      CodeWorkspace::Refusal.new(code: nil, message: "Nope")
+    end
+
+    assert_raises(ArgumentError) do
+      CodeWorkspace::Refusal.new(
+        code: "workspace_course_rule",
+        message: "Nope",
+        exercises: [ "Receipt" ]
+      )
+    end
+
+    assert_raises(ArgumentError) do
+      CodeWorkspace::Refusal.new(
+        code: "workspace_course_rule",
+        message: "Nope",
+        exercises: { id: 10, title: "Receipt", lesson_title: "Variables" }
+      )
+    end
+
+    assert_raises(ArgumentError) do
+      CodeWorkspace::Refusal.new(
+        code: "workspace_course_rule",
+        message: "Nope",
+        cohorts: [ "Fall 2027" ]
+      )
+    end
   end
 
   test "Refusal::CODES includes every pinned refusal code" do
@@ -124,10 +175,16 @@ class CodeWorkspaceTest < ActiveSupport::TestCase
     assert_nil CodeWorkspace::CohortStart.latch!(nil)
 
     assert_equal false, CodeWorkspace::ExerciseShape.workspace_only?({}, "python")
+    assert_equal [ [ :req, :settings ], [ :req, :language ] ], CodeWorkspace::ExerciseShape.method(:workspace_only?).parameters
+    assert_raises(ArgumentError) { CodeWorkspace::ExerciseShape.workspace_only?({}) }
+
     assert_nil CodeWorkspace::EffectiveLanguage.of(nil)
     assert_equal "", CodeWorkspace::EffectiveStdin.for_check(runner: {}, check: {})
-    assert_nil CodeWorkspace::RunnerFiles.read(nil)
-    assert_nil CodeWorkspace::RunnerFiles.read(filename: "main.py", runner: {})
+
+    assert_equal({ entry_path: nil, files: [] }, CodeWorkspace::RunnerFiles.read(nil))
+    assert_equal [ [ :req, :block ] ], CodeWorkspace::RunnerFiles.method(:read).parameters
+    assert_raises(ArgumentError) { CodeWorkspace::RunnerFiles.read }
+    assert_raises(ArgumentError) { CodeWorkspace::RunnerFiles.read(nil, nil) }
   end
 
   private

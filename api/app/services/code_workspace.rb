@@ -9,13 +9,30 @@ module CodeWorkspace
     WAVES.find { |_, languages| languages.include?(language) }&.first
   end
 
+  # Refusal entries are exercises ({ id:, title:, lesson_title: }) and cohorts ({ id:, name: }),
+  # plus hidden_cohort_count for cohorts the viewer cannot see.
   Refusal = Data.define(:code, :message, :exercises, :cohorts, :hidden_cohort_count) do
     def initialize(code:, message:, exercises: [], cohorts: [], hidden_cohort_count: 0)
+      normalized_code = code.to_s
+      unless Refusal::CODES.include?(normalized_code)
+        raise ArgumentError, "Unknown refusal code: #{code.inspect}"
+      end
+
+      normalized_exercises = Array(exercises).dup
+      unless normalized_exercises.all?(Hash)
+        raise ArgumentError, "Refusal exercises must be Hash entries"
+      end
+
+      normalized_cohorts = Array(cohorts).dup
+      unless normalized_cohorts.all?(Hash)
+        raise ArgumentError, "Refusal cohorts must be Hash entries"
+      end
+
       super(
-        code: code.to_s,
+        code: normalized_code,
         message: message.to_s,
-        exercises: Array(exercises).freeze,
-        cohorts: Array(cohorts).freeze,
+        exercises: normalized_exercises.freeze,
+        cohorts: normalized_cohorts.freeze,
         hidden_cohort_count: hidden_cohort_count.to_i
       )
     end
