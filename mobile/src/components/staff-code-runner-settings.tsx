@@ -10,7 +10,7 @@ export function StaffCodeRunnerSettings({ value, onChange }: { value: CodeRunner
   const styles = useStyles();
   const { colors: c } = useTheme();
   const editable = isEditableRunnerLanguage(value.language);
-  const selectLanguage = (language: EditableRunnerLanguage) => onChange({ ...value, language });
+  const selectLanguage = (language: EditableRunnerLanguage) => onChange({ ...value, language, languagePicked: true });
 
   return <View style={styles.card}>
     <View style={styles.toggleRow}>

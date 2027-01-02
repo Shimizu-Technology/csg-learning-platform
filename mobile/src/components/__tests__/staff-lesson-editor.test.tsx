@@ -85,21 +85,34 @@ describe('native staff lesson editor', () => {
     expect(screen.getByText('Viewing as student: unsaved draft')).toBeTruthy();
   });
 
-  it('shows the web language when an older device draft substituted Ruby', async () => {
-    const runner = { enabled: true, language: 'python', starter_code: 'print(1)', checks: [] };
+  it.each([
+    ['python', 'ruby', false, 'Ruby'],
+    ['ruby', 'python', true, 'Python'],
+    ['javascript', 'ruby', false, 'Ruby'],
+    ['javascript', 'ruby', true, 'JavaScript'],
+    ['ruby', 'javascript', true, 'Ruby'],
+    ['future-lang', 'javascript', false, 'JavaScript'],
+    ['python', 'future-lang', false, 'future-lang'],
+  ] as const)('restores a %s draft over %s (picked=%s) as %s', async (draftLanguage, language, picked, label) => {
+    const runner = { enabled: false, language, starter_code: 'start', checks: [] };
     const runnerLesson = { ...lesson, content_blocks: lesson.content_blocks.map((block) => block.id === 203 ? { ...block, submission_config: { runner } } : block) };
     mockLoadDraft.mockResolvedValue({
-      title: 'Recovered lesson', required: false, video_url: '', filename: 'main.py', instructions: 'Print one', solution: '',
-      submission_type: 'text_submission', runner: { enabled: false, language: 'ruby' }, base_updated_at: lesson.updated_at, saved_at: '2026-09-12T01:30:00Z',
+      ...fieldsForLesson(runnerLesson), title: 'Recovered lesson', base_updated_at: 'older', saved_at: '2026-09-12T01:30:00Z',
+      runner: { enabled: true, language: draftLanguage, ...(picked && { languagePicked: true }) },
     });
     const onSave = jest.fn(async (input) => lessonForEditorInput(runnerLesson, input, '2026-09-12T02:00:00.000000Z'));
     const screen = render(<StaffLessonEditor {...uploadProps} lesson={runnerLesson} userId={7} onBack={jest.fn()} onSave={onSave} onReload={async () => runnerLesson} />);
 
     expect(await screen.findByText('Draft recovered')).toBeTruthy();
-    expect(screen.getByText('Python')).toBeTruthy();
+    if (label === 'Ruby' || label === 'JavaScript') {
+      expect(screen.getByRole('radio', { name: label, checked: true })).toBeTruthy();
+    } else {
+      expect(screen.getByText(label)).toBeTruthy();
+      expect(screen.queryByLabelText('Runner language')).toBeNull();
+    }
     fireEvent.press(screen.getByLabelText('Save lesson'));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
-      exercise: expect.objectContaining({ submission_config: { runner: { ...runner, enabled: false } } }),
+      exercise: expect.objectContaining({ submission_config: { runner: { ...runner, enabled: true, language: label.toLowerCase() } } }),
     })));
   });
 
@@ -217,7 +230,8 @@ describe('native staff lesson editor', () => {
 
   it('keeps edits safe through a stale-version conflict and rebases on demand', async () => {
     const onSave = jest.fn().mockRejectedValue(new ApiError('Lesson changed', 409, 'stale_editor'));
-    const latest = { ...lesson, title: 'Updated elsewhere', updated_at: '2026-09-12T03:00:00.000000Z' };
+    const latest = { ...lesson, content_blocks: lesson.content_blocks.map((block) => block.id === 203
+      ? { ...block, submission_config: { runner: { enabled: true, language: 'python' } } } : block), title: 'Updated elsewhere', updated_at: '2026-09-12T03:00:00.000000Z' };
     const onReload = jest.fn().mockResolvedValue(latest);
     const screen = render(<StaffLessonEditor {...uploadProps} lesson={lesson} userId={7} onBack={jest.fn()} onSave={onSave} onReload={onReload} />);
     await waitFor(() => expect(screen.getByLabelText('Save lesson')).toBeDisabled());
@@ -230,7 +244,10 @@ describe('native staff lesson editor', () => {
     await waitFor(() => expect(onReload).toHaveBeenCalled());
     expect(await screen.findByText('Latest version loaded underneath your draft. Review your edits, then save again.')).toBeTruthy();
     expect(screen.getByDisplayValue('My safe draft')).toBeTruthy();
-    expect(mockSaveDraft).toHaveBeenCalledWith(7, 101, expect.objectContaining({ title: 'My safe draft' }), latest.updated_at);
+    expect(screen.getByText('Python')).toBeTruthy();
+    expect(mockSaveDraft).toHaveBeenCalledWith(7, 101, expect.objectContaining({
+      title: 'My safe draft', runner: { enabled: false, language: 'python' },
+    }), latest.updated_at);
   });
 });
 

@@ -33,6 +33,6 @@ describe('staff code runner settings', () => {
 
     screen.rerender(<StaffCodeRunnerSettings value={{ enabled: true, language: 'ruby' }} onChange={onChange} />);
     fireEvent.press(screen.getByRole('radio', { name: 'JavaScript' }));
-    expect(onChange).toHaveBeenLastCalledWith({ enabled: true, language: 'javascript' });
+    expect(onChange).toHaveBeenLastCalledWith({ enabled: true, language: 'javascript', languagePicked: true });
   });
 });

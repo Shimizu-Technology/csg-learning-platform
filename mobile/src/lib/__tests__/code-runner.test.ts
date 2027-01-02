@@ -27,6 +27,11 @@ describe('mobile curriculum code runner settings', () => {
     expect(submissionConfigWithRunner({ runner }, { enabled: true, language: 'ruby' }, true).runner.language).toBe(language);
   });
 
+  it.each([['python', 'ruby'], ['future-lang', 'javascript']])('never writes a stale %s over %s', (stale, language) => {
+    const runner = { enabled: false, language };
+    expect(submissionConfigWithRunner({ runner }, { enabled: true, language: stale }, true).runner).toEqual({ enabled: true, language });
+  });
+
   it('preserves unrelated submission configuration and disables execution outside text submissions', () => {
     expect(submissionConfigWithRunner({ review: { mode: 'guided' } }, { enabled: true, language: 'javascript' }, false)).toEqual({
       review: { mode: 'guided' },

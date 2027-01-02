@@ -11,6 +11,7 @@ export function isRunnerLanguage(value: unknown): value is string {
 
 export interface CodeRunnerConfig {
   enabled: boolean;
+  languagePicked?: boolean; // Device draft only. A toggle does not imply a language choice.
   language: string; // Preserve languages introduced on the web before the next app update.
 }
 
@@ -29,9 +30,17 @@ export function normalizeCodeRunnerConfig(config: unknown, fallback: string): Co
   };
 }
 
-// Older drafts may contain a filename fallback in place of the web's language.
-export function runnerLanguageForEdit(existing: unknown, selected: string): string {
-  return isRunnerLanguage(existing) && !isEditableRunnerLanguage(existing) ? existing : selected;
+function canChangeLanguage(from: string, to: string) {
+  return isEditableRunnerLanguage(from) && isEditableRunnerLanguage(to);
+}
+
+// A draft can override the server only with an explicit choice between editable languages.
+export function runnerForDraft(server: CodeRunnerConfig, draft?: CodeRunnerConfig): CodeRunnerConfig {
+  if (!draft) return server;
+  if (draft.languagePicked === true && canChangeLanguage(server.language, draft.language)) {
+    return draft;
+  }
+  return { enabled: draft.enabled, language: server.language };
 }
 
 // Starter code and automated checks are authored on the web; keep them when the phone edits the runner.
@@ -42,7 +51,9 @@ export function submissionConfigWithRunner(existing: Record<string, unknown> | u
     runner: {
       ...current,
       enabled: isTextSubmission && runner.enabled,
-      language: runnerLanguageForEdit(current.language, runner.language),
+      language: isRunnerLanguage(current.language) && !canChangeLanguage(current.language, runner.language)
+        ? current.language
+        : runner.language,
     },
   };
 }

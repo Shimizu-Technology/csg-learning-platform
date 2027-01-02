@@ -17,7 +17,7 @@ import { LessonObjectives } from '@/components/lesson-objectives';
 import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { RubricPanel } from '@/components/rubric-panel';
-import { runnerLanguageForEdit } from '@/lib/code-runner';
+import { runnerForDraft } from '@/lib/code-runner';
 import { StaffCodeRunnerSettings } from '@/components/staff-code-runner-settings';
 import { StaffLearningDesignEditor } from '@/components/staff-learning-design-editor';
 import { StaffMarkdownEditor } from '@/components/staff-markdown-editor';
@@ -128,10 +128,7 @@ function AdminLessonEditor({ lesson, userId, onBack, onOpenWeb, onSave, onReload
           instructions: draft.instructions,
           solution: draft.solution,
           submission_type: draft.submission_type,
-          runner: draft.runner ? {
-            enabled: draft.runner.enabled,
-            language: runnerLanguageForEdit(initialFields.runner.language, draft.runner.language),
-          } : initialFields.runner,
+          runner: runnerForDraft(initialFields.runner, draft.runner),
           ...(draft.objective_alignments ? { objective_alignments: draft.objective_alignments } : {}),
           ...(draft.rubric_id !== undefined ? { rubric_id: draft.rubric_id } : {}),
           retrieval_check: retrievalCheckForDraft(initialFields.retrieval_check, draft.retrieval_check),
@@ -242,9 +239,11 @@ function AdminLessonEditor({ lesson, userId, onBack, onOpenWeb, onSave, onReload
     try {
       const latest = await onReload();
       if (!latest.updated_at) throw new Error('The latest lesson version is unavailable.');
+      const rebased = { ...fields, runner: runnerForDraft(fieldsForLesson(latest).runner, fields.runner) };
+      setFields(rebased);
       setSourceLesson(latest); setBaseUpdatedAt(latest.updated_at); setConflict(false); setStaleDraft(false);
       setNotice('Latest version loaded underneath your draft. Review your edits, then save again.');
-      await saveLessonEditorDraft(userId, latest.id, fields, latest.updated_at);
+      await saveLessonEditorDraft(userId, latest.id, rebased, latest.updated_at);
     } catch (reloadError) {
       setError((reloadError as Error).message || 'The latest lesson could not be loaded.');
     } finally {
