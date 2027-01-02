@@ -97,6 +97,19 @@ class ContentBlockTest < ActiveSupport::TestCase
     assert_equal "ruby", block.reload.runner_config["language"]
   end
 
+  test "a Python save that doesn't send the runner treats its stored paths as unsent" do
+    block = @lesson.content_blocks.create!(block_type: :exercise, position: 0, submission_type: :text_submission, filename: "receipt.py",
+      submission_config: { runner: { enabled: true, language: "python", starter_code: "total = 0" } })
+    block = ContentBlock.find(block.id)
+    block.update!(filename: nil)
+    assert_equal [ nil, "main.py", [ { "path" => "main.py", "content" => "total = 0" } ], "total = 0" ],
+      [ block.reload.filename, *block.runner_config.values_at("entry_path", "files", "starter_code") ]
+
+    # The same runner sent back (an echo) names a blank block.
+    block.update!(filename: nil, submission_config: { runner: block.runner_config.merge("entry_path" => "receipt.py", "files" => [ { "path" => "receipt.py", "content" => "total = 0" } ]) })
+    assert_equal [ "receipt.py", "receipt.py" ], [ block.reload.filename, block.runner_config["entry_path"] ]
+  end
+
   test "runner config refuses malformed shapes, oversized code, duplicate ids, too many checks and other languages" do
     check = ->(id = "c1", **overrides) { { "id" => id, "name" => "Check", "code" => "assert true" }.merge(overrides.stringify_keys) }
     invalid = {

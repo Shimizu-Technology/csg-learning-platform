@@ -40,6 +40,7 @@ class ContentBlock < ApplicationRecord
   validate :submission_runner_is_valid
   validate :python_runner_change_confirmed, on: :update
   before_save :discard_runner_confirmation
+  after_save { @submission_config_sent = false }
   validate :study_helper_setting_allowed_for_block_type
   validate :study_helper_final_project_allowed_for_block_type
   validate :course_review_work_allowed_for_block_type
@@ -338,6 +339,14 @@ class ContentBlock < ApplicationRecord
   # A Python runner's one file, `{ "entry_path", "files" => [{ "path", "content" }] }`.
   # Exercises saved before the file format read as the block file name (or
   # main.py) holding starter_code. Nil for other languages.
+  # Records that this save was given a submission_config (the model's own
+  # callbacks write the attribute directly). A save without one, such as a
+  # filename-only PATCH, doesn't send the stored runner's paths.
+  def submission_config=(value)
+    @submission_config_sent = true
+    super
+  end
+
   def python_runner_files
     return unless runner_config["language"] == "python"
 
@@ -524,7 +533,7 @@ class ContentBlock < ApplicationRecord
 
     config = submission_config.deep_stringify_keys
     runner = config["runner"]
-    return self.submission_config = config unless runner.is_a?(Hash)
+    return self[:submission_config] = config unless runner.is_a?(Hash)
 
     runner = without_empty_runner_fields(runner)
     runner["language"] = runner["language"].strip.downcase if runner["language"].is_a?(String)
@@ -556,7 +565,7 @@ class ContentBlock < ApplicationRecord
         runner["language"] = "python"
       end
     end
-    self.submission_config = config.merge("runner" => runner)
+    self[:submission_config] = config.merge("runner" => runner)
   end
 
   # Keeps a Python runner's file name, entry_path, files[0] and starter_code
@@ -573,10 +582,13 @@ class ContentBlock < ApplicationRecord
 
     previous = submission_config_in_database
     previous_runner = previous.is_a?(Hash) && previous["runner"].is_a?(Hash) && previous["runner"]["language"] == "python" ? previous["runner"] : nil
+    # When the save didn't send the runner, its stored paths weren't sent
+    # either: they follow the block file name, and the code and checks stay.
+    runner = runner.except("entry_path", "files") if persisted? && !@submission_config_sent
     result = PythonRunnerFiles.map(filename: filename, runner: runner, previous_runner: persisted? ? previous_runner : nil)
     if result.ok?
       self.filename = result.filename if result.filename != filename
-      self.submission_config = submission_config.merge("runner" => result.runner)
+      self[:submission_config] = submission_config.merge("runner" => result.runner)
     else
       @python_runner_file_errors = result.errors
     end
@@ -620,7 +632,7 @@ class ContentBlock < ApplicationRecord
   def discard_runner_confirmation
     return unless submission_config.is_a?(Hash)
 
-    self.submission_config = submission_config.except("confirm_python_change_to") if submission_config.key?("confirm_python_change_to")
+    self[:submission_config] = submission_config.except("confirm_python_change_to") if submission_config.key?("confirm_python_change_to")
   end
 
   def submission_runner_is_valid

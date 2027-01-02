@@ -59,6 +59,28 @@ class PythonRunnerFilesRequestTest < ActionDispatch::IntegrationTest
     assert_equal [ "main.py", [ { "path" => "main.py", "content" => "print(1)" } ] ], @exercise.runner_config.values_at("entry_path", "files")
   end
 
+  test "clearing the name without sending the runner falls back to main.py and keeps the code and checks" do
+    # A filename-only PATCH.
+    as_user(@author) { patch "/api/v1/content_blocks/#{@exercise.id}", params: { filename: nil }, headers: auth_headers, as: :json }
+    assert_response :success
+    assert_cleared_to_main_py
+
+    # A lesson PUT that clears the name and leaves submission_config out.
+    reset_exercise
+    save_web(filename: "", runner: nil)
+    assert_response :success
+    assert_cleared_to_main_py(filename: "")
+  end
+
+  test "clearing the name while echoing the stored paths keeps the stored name" do
+    save_web(filename: "", runner: stored_runner)
+    assert_response :success
+    @exercise.reload
+    assert_equal [ "receipt.py", "receipt.py", [ { "path" => "receipt.py", "content" => "total = 0\n" } ], "total = 0\n" ],
+      [ @exercise.filename, *@exercise.runner_config.values_at("entry_path", "files", "starter_code") ]
+    assert_equal stored_runner["checks"], @exercise.runner_config["checks"]
+  end
+
   test "a save that changes only files[0].path or only entry_path to disagree is refused" do
     refused_web(DISAGREE, filename: "receipt.py", runner: stored_runner.merge("files" => [ { "path" => "main.py", "content" => "total = 0\n" } ]))
     refused_web(DISAGREE, filename: "receipt.py", runner: stored_runner.merge("entry_path" => "main.py"))
@@ -241,6 +263,19 @@ class PythonRunnerFilesRequestTest < ActionDispatch::IntegrationTest
 
   def stored_runner = SAVES.dig("stored", "submission_config", "runner").deep_dup
 
+  def reset_exercise
+    @exercise.update_columns(filename: SAVES.dig("stored", "filename"), submission_config: SAVES.dig("stored", "submission_config"))
+  end
+
+  def assert_cleared_to_main_py(filename: nil)
+    @exercise.reload
+    filename.nil? ? assert_nil(@exercise.filename) : assert_equal(filename, @exercise.filename)
+    assert_equal [ "main.py", [ { "path" => "main.py", "content" => "total = 0\n" } ], "total = 0\n" ],
+      @exercise.runner_config.values_at("entry_path", "files", "starter_code")
+    assert_equal stored_runner["checks"], @exercise.runner_config["checks"]
+    assert_equal({ "entry_path" => "main.py", "files" => [ { "path" => "main.py", "content" => "total = 0\n" } ] }, @exercise.python_runner_files)
+  end
+
   # The lesson and every block row, reloaded, timestamps included.
   def snapshot
     [ @lesson.reload.attributes, @lesson.content_blocks.reload.order(:id).map(&:attributes) ]
@@ -251,7 +286,10 @@ class PythonRunnerFilesRequestTest < ActionDispatch::IntegrationTest
       { id: block.id, block_type: block.block_type, title: block.title, body: block.body, filename: block.filename,
         submission_type: block.submission_type, submission_config: block.submission_config }
     end
-    blocks.find { |block| block[:id] == @exercise.id }.merge!(filename: filename, submission_config: { runner: runner })
+    exercise = blocks.find { |block| block[:id] == @exercise.id }
+    exercise[:filename] = filename
+    # runner: nil leaves the exercise's submission_config out of the request.
+    runner.nil? ? exercise.delete(:submission_config) : exercise[:submission_config] = { runner: runner }
     blocks.find { |block| block[:id] == @reading.id }[:body] = reading_body if reading_body
     body = { base_updated_at: @lesson.reload.updated_at.iso8601(6), title: title || @lesson.title, required: true, blocks: blocks + extra_blocks }
     as_user(@author) { put "/api/v1/lessons/#{@lesson.id}/block_editor", params: { lesson: body }, headers: auth_headers, as: :json }
