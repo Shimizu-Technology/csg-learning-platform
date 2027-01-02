@@ -19,10 +19,13 @@ function useLegalContext() {
   const viewer = useAuthContext()
   const school = useSchoolBrand()
   const context = legalContextForViewer(viewer, school)
-  return { ...context, policy: context.nonCsgSchool ? viewer.user?.community_policy : undefined }
+  // Shimizu Technology operates the Hafa Class platform for a non-CSG school; the school's own name
+  // stays the display brand, but the operator line must not read as if we run the school itself.
+  const serviceName = context.nonCsgSchool ? hafaClassBrand.productName : context.brand.productName
+  return { ...context, serviceName, policy: context.nonCsgSchool ? viewer.user?.community_policy : undefined }
 }
 
-function LegalShell({ brand, eyebrow, title, intro, children, published, lastUpdated = updatedAt }: { brand: Readonly<Brand>; eyebrow: string; title: string; intro: string; children: ReactNode; published?: boolean; lastUpdated?: string }) {
+function LegalShell({ brand, serviceName = brand.productName, eyebrow, title, intro, children, published, lastUpdated = updatedAt }: { brand: Readonly<Brand>; serviceName?: string; eyebrow: string; title: string; intro: string; children: ReactNode; published?: boolean; lastUpdated?: string }) {
   const { user, isSignedIn, isLoading } = useAuthContext()
   const { v2 } = useStudentExperience()
   const returnToToday = Boolean(!isLoading && isSignedIn && user && (user.is_staff || v2))
@@ -52,7 +55,7 @@ function LegalShell({ brand, eyebrow, title, intro, children, published, lastUpd
         </article>
         <p className="flex items-center gap-3 rounded-md border border-brand-line bg-surface-raised p-4 text-sm text-ink-secondary">
           <ShieldCheck className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
-          <span>{brand.operatorName} operates {brand.productName}{brand !== hafaClassBrand && <> for {brand.schoolName}</>}.</span>
+          <span>{brand.operatorName} operates {serviceName}{brand !== hafaClassBrand && <> for {brand.schoolName}</>}.</span>
         </p>
       </main>
       <PublicFooter displayBrand={brand} />
@@ -60,25 +63,25 @@ function LegalShell({ brand, eyebrow, title, intro, children, published, lastUpd
   )
 }
 
-function PublishedPolicy({ brand, eyebrow, title, href }: { brand: Readonly<Brand>; eyebrow: string; title: string; href: string }) {
+function PublishedPolicy({ brand, serviceName, eyebrow, title, href }: { brand: Readonly<Brand>; serviceName: string; eyebrow: string; title: string; href: string }) {
   return (
-    <LegalShell brand={brand} eyebrow={eyebrow} title={title} intro={`Read the policy published by ${brand.schoolName}.`} published>
+    <LegalShell brand={brand} serviceName={serviceName} eyebrow={eyebrow} title={title} intro={`Read the policy published by ${brand.schoolName}.`} published>
       <AnchorButton href={href} shape="brand" className="not-prose no-underline">Read {brand.schoolShortName}’s {title.toLowerCase()}</AnchorButton>
     </LegalShell>
   )
 }
 
 export function PrivacyPolicyPage() {
-  const { brand, policy, nonCsgSchool } = useLegalContext()
+  const { brand, serviceName, policy, nonCsgSchool } = useLegalContext()
   const { schoolFeatures } = useAuthContext()
   const discloseOpenAI = nonCsgSchool && schoolFeatures?.voice_dictation
   const privacyEmail = brand.privacyEmail
   const href = publishedPolicyUrl(policy?.privacy_url)
-  if (href) return <PublishedPolicy brand={brand} eyebrow="Privacy" title="Privacy policy" href={href} />
+  if (href) return <PublishedPolicy brand={brand} serviceName={serviceName} eyebrow="Privacy" title="Privacy policy" href={href} />
   return (
-    <LegalShell brand={brand} eyebrow="Privacy" title="Privacy policy" lastUpdated={privacyUpdatedAt} intro={`This policy explains what ${brand.productName} handles, why it is needed for the classroom, and the choices available to students, instructors, and administrators.`}>
-      <h2>Who operates {brand.productName}</h2>
-      <p>{brand.operatorName} operates {brand.productName}{brand === hafaClassBrand ? ' for participating schools' : <>, on the web and in the {nonCsgSchool ? `${hafaClassBrand.productName} app` : `${brand.schoolName} mobile app`}, for {brand.schoolName}</>}. Privacy questions may be sent to <a href={mailtoHref(privacyEmail)}>{privacyEmail}</a>.</p>
+    <LegalShell brand={brand} serviceName={serviceName} eyebrow="Privacy" title="Privacy policy" lastUpdated={privacyUpdatedAt} intro={`This policy explains what ${brand.productName} handles, why it is needed for the classroom, and the choices available to students, instructors, and administrators.`}>
+      <h2>Who operates {serviceName}</h2>
+      <p>{brand.operatorName} operates {serviceName}{brand === hafaClassBrand ? ' for participating schools' : <>, on the web and in the {nonCsgSchool ? `${hafaClassBrand.productName} app` : `${brand.schoolName} mobile app`}, for {brand.schoolName}</>}. Privacy questions may be sent to <a href={mailtoHref(privacyEmail)}>{privacyEmail}</a>.</p>
 
       <h2>Information we handle</h2>
       <ul>
@@ -127,13 +130,13 @@ export function PrivacyPolicyPage() {
 }
 
 export function TermsPage() {
-  const { brand, policy } = useLegalContext()
+  const { brand, serviceName, policy } = useLegalContext()
   const privacyEmail = brand.privacyEmail
   const href = publishedPolicyUrl(policy?.terms_url)
-  if (href) return <PublishedPolicy brand={brand} eyebrow="Community & service" title="Terms and community guidelines" href={href} />
+  if (href) return <PublishedPolicy brand={brand} serviceName={serviceName} eyebrow="Community & service" title="Terms and community guidelines" href={href} />
   const schoolName = brand === hafaClassBrand ? 'your school' : brand.schoolName
   return (
-    <LegalShell brand={brand} eyebrow="Community & service" title="Terms and community guidelines" intro={`${brand.productName} is a learning community. These terms keep classroom collaboration useful, respectful, and safe.`}>
+    <LegalShell brand={brand} serviceName={serviceName} eyebrow="Community & service" title="Terms and community guidelines" intro={`${brand.productName} is a learning community. These terms keep classroom collaboration useful, respectful, and safe.`}>
       <h2>Authorized educational use</h2>
       <p>{brand.productName} is provided to invited {brand === hafaClassBrand ? 'school' : brand.schoolName} students, instructors, and administrators. Keep account access private, provide accurate information, and use the service for legitimate learning, teaching, support, and community activities.</p>
 
@@ -162,10 +165,10 @@ export function TermsPage() {
 }
 
 export function AccountDeletionPage() {
-  const { brand, platformDeletion } = useLegalContext()
+  const { brand, serviceName, platformDeletion } = useLegalContext()
   const privacyEmail = platformDeletion ? hafaClassBrand.privacyEmail : brand.privacyEmail
   return (
-    <LegalShell brand={brand} eyebrow="Account control" title="Request account and data deletion" intro={`You can ask us to delete your ${brand.productName} account and associated personal data without needing the app installed.`}>
+    <LegalShell brand={brand} serviceName={serviceName} eyebrow="Account control" title="Request account and data deletion" intro={`You can ask us to delete your ${brand.productName} account and associated personal data without needing the app installed.`}>
       <h2>Request from the app</h2>
       <p>In the mobile app, open <strong>You → Privacy &amp; safety → Request account deletion</strong>. On the web, open your account menu and choose <strong>Profile and settings → Privacy &amp; safety → Request account deletion</strong>. This records a pending request for authorized staff to review.</p>
 
