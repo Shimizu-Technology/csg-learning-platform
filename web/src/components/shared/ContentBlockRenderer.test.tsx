@@ -193,6 +193,72 @@ describe('submission drafts', () => {
     document.body.innerHTML = ''
   })
 
+  it('restores an explanation-only edit, retains it after a failed PATCH and discards both fields together', async () => {
+    const key = 'csg-learn:submission-draft:v1:me:2:138'
+    const notes = 'The answer is seven.\n\nI counted twice.'
+    const text = 'print(7)'
+    const block = checkpoint({
+      submission_config: { runner: { enabled: true, language: 'python' } },
+      submissions: [submission({ text, notes: 'Previous explanation' })],
+    })
+    const update = vi.spyOn(api, 'updateSubmission').mockResolvedValue({ data: null, error: 'Offline', status: 503 })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const form = <ContentBlockRenderer block={block} cohortId={2} />
+    const explanation = () => container.querySelector<HTMLTextAreaElement>('[data-testid="code-workspace-explanation"]')!
+    let root = createRoot(container)
+    await act(async () => root.render(form))
+    expect(explanation().value).toBe('Previous explanation')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(explanation(), notes)
+      explanation().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    window.dispatchEvent(new Event('pagehide'))
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ text, notes })
+    act(() => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(form))
+    expect(explanation().value).toBe(notes)
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="code-workspace-submit"]')!.click())
+    expect(update).toHaveBeenCalledWith(1, { cohort_id: 2, text, notes })
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ text, notes })
+    expect(explanation().value).toBe(notes)
+    act(() => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(form))
+    const discard = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Discard draft')!
+    await act(async () => discard.click())
+    expect(explanation().value).toBe('Previous explanation')
+    expect(container.querySelector('[data-editor]')?.textContent).toBe(text)
+    expect(localStorage.getItem(key)).toBeNull()
+    act(() => root.unmount())
+    update.mockRestore()
+  })
+
+  it('prefills a Python redo, accepts an empty explanation and keeps existing notes with older code-only drafts', async () => {
+    const key = 'csg-learn:submission-draft:v1:me:2:138'
+    const text = 'print(7)'
+    const block = checkpoint({
+      submission_config: { runner: { enabled: true, language: 'python' } },
+      submissions: [submission({ text, grade: 'R', notes: 'Previous explanation' })],
+    })
+    const create = vi.spyOn(api, 'createSubmission').mockResolvedValue({ data: null, error: 'Offline', status: 503 })
+    localStorage.setItem(key, JSON.stringify({ version: 1, text: 'print(8)', savedAt: '2026-10-18T07:00:00Z' }))
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<ContentBlockRenderer block={block} cohortId={2} />))
+    const explanation = container.querySelector<HTMLTextAreaElement>('[data-testid="code-workspace-explanation"]')!
+    expect(explanation.value).toBe('Previous explanation')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(explanation, '')
+      explanation.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="code-workspace-submit"]')!.click())
+    expect(create).toHaveBeenCalledWith({ cohort_id: 2, content_block_id: 138, text: 'print(8)', notes: '' })
+    act(() => root.unmount())
+    create.mockRestore()
+  })
+
   it('restores an unsent draft for the block with a discard option', async () => {
     localStorage.setItem('csg-learn:submission-draft:v1:me:2:138', JSON.stringify({ version: 1, text: 'if x:\n    print(x)', savedAt: '2026-10-18T07:00:00Z' }))
     const container = document.createElement('div')

@@ -1,0 +1,118 @@
+import { expect, test } from '../../web/node_modules/@playwright/test/index.mjs'
+import { checkedLifecycle } from './ownership.mjs'
+
+// One fresh python-runner-fixture.rb lesson per suite. Each project owns one of its four checked blocks.
+const lesson = process.env.QA_PYTHON_LESSON
+const session = process.env.DEV_LIFECYCLE_SESSION
+if (!lesson || !/^\/lessons\/\d+\?cohort_id=\d+&qa_user=3$/.test(lesson) || !session) {
+  throw new Error('Set QA_PYTHON_LESSON to the printed fixture path and DEV_LIFECYCLE_SESSION to your session.')
+}
+
+test('Python code and explanation survive editing, staff review and redo', async ({ page }, info) => {
+  test.setTimeout(100_000)
+  const owner = `python-explanation-${info.project.name}`
+  checkedLifecycle(session, 'claim', owner)
+  try {
+    const index = ['chromium-1280', 'chromium-390', 'webkit-1280', 'webkit-390'].indexOf(info.project.name)
+    expect(index).toBeGreaterThanOrEqual(0)
+    const block = page.getByTestId('code-workspace').nth(index)
+    const control = (id: string) => block.getByTestId(`code-workspace-${id}`)
+    const explanation = control('explanation')
+    const source = index % 2 === 0 ? 'total = 2 + 5\nprint(total)' : [
+      'amounts = [', ...Array.from({ length: 56 }, (_, i) => `    ${i % 8 === 0 ? 1 : 0},`),
+      ']', 'total = sum(amounts)', 'print(total)',
+    ].join('\n')
+    const notes = 'Output: 7\n\nI printed the total. I checked the result by hand.'
+    const editor = (action?: 'focus' | { paste: string }) => control('editor').evaluate((el, command) => {
+      type Editor = {
+        getDomNode(): HTMLElement
+        focus(): void
+        getValue(): string
+        trigger(source: string, action: string, payload: { text: string }): void
+      }
+      const { monaco } = window as unknown as { monaco: { editor: { getEditors(): Editor[] } } }
+      const current = monaco.editor.getEditors().find(item => el.contains(item.getDomNode()))
+      if (!current) throw new Error('Missing exercise editor')
+      if (command === 'focus') current.focus()
+      else if (command) current.trigger('keyboard', 'paste', { text: command.paste })
+      return current.getValue()
+    }, action)
+    const enterCode = async (value: string) => {
+      await control('editor').locator('.monaco-editor').waitFor()
+      await editor('focus')
+      await page.keyboard.press('ControlOrMeta+a')
+      // insertText simulates typing and compounds Monaco's automatic indentation.
+      if (value.includes('    ')) await editor({ paste: value })
+      else await page.keyboard.insertText(value)
+      await expect.poll(() => editor()).toBe(value)
+    }
+    const checkDraft = async (text: string, prose: string) => {
+      await control('editor').locator('.monaco-editor').waitFor()
+      await expect.poll(() => editor()).toBe(text)
+      await expect(explanation).toHaveValue(prose)
+    }
+    const submit = async (method: 'POST' | 'PATCH', text: string, prose: string) => {
+      const response = page.waitForResponse(r => r.url().includes('/api/v1/submissions') && r.request().method() === method)
+      await control('submit').click()
+      const saved = await response
+      expect(saved.status()).toBe(method === 'POST' ? 201 : 200)
+      const { submission } = await saved.json()
+      expect(submission).toMatchObject({ text, notes: prose })
+      await expect(block.getByText('Edit and resubmit')).toBeVisible()
+      const attempt = block.locator('details').filter({ hasText: 'View attempt' }).first()
+      await attempt.locator('summary').click()
+      await expect(attempt).toContainText(prose)
+      await attempt.locator('summary').click()
+      return submission.id as number
+    }
+    const review = async (id: number, prose: string) => {
+      await page.goto(`/admin/submissions/${id}?qa_user=2`)
+      const heading = page.getByRole('heading', { name: 'Student explanation' })
+      await expect(heading).toBeVisible()
+      expect(await heading.locator('..').locator('p').textContent()).toBe(prose)
+      await expect(page.locator('[data-runner-checks=passed]')).toContainText('All 2 checks passed', { timeout: 20000 })
+      await page.getByTestId('code-workspace-run').click()
+      await expect(page.getByTestId('code-workspace-status')).toHaveAttribute('data-run-state', 'success')
+      await expect(page.getByTestId('code-workspace-output')).toHaveText('7')
+    }
+
+    await page.goto(lesson)
+    await enterCode(source)
+    await explanation.fill(notes)
+    await page.reload()
+    await checkDraft(source, notes)
+    await control('run-checks').click()
+    await expect(block.locator('[data-check-status=passed]')).toHaveCount(2, { timeout: 20000 })
+    const first = await submit('POST', source, notes)
+    await block.getByText('Edit and resubmit').click()
+    await checkDraft(source, notes)
+    const edited = notes + '\n\nThe sum is seven.'
+    await explanation.fill(edited)
+    await page.reload()
+    await checkDraft(source, edited)
+    expect(await submit('PATCH', source, edited)).toBe(first)
+    await review(first, edited)
+
+    await page.getByRole('textbox', { name: 'Overall feedback' }).fill('Explain how you checked the output.')
+    await page.locator('[data-grade-bar]').getByRole('button', { name: /^Redo/ }).click()
+    await page.getByRole('button', { name: 'Save grade' }).click()
+    await expect(page.getByRole('heading', { name: /Saved feedback/ })).toBeVisible()
+    await page.goto(lesson)
+    await checkDraft(source, edited)
+    const revised = source.replace('print(total)', 'print(total + 0)')
+    const finalNotes = edited + '\n\nI added the amounts twice and got 7 each time.'
+    await enterCode(revised)
+    await explanation.fill(finalNotes)
+    await page.reload()
+    await checkDraft(revised, finalNotes)
+    const second = await submit('POST', revised, finalNotes)
+    expect(second).not.toBe(first)
+    await review(second, finalNotes)
+    await page.goto(lesson)
+    await block.getByText('Edit and resubmit').click()
+    await checkDraft(revised, finalNotes)
+  } finally {
+    await page.close()
+    checkedLifecycle(session, 'release', owner)
+  }
+})

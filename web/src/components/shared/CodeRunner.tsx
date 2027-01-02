@@ -11,7 +11,6 @@ interface CodeRunnerProps {
   language: CodeRunnerLanguage
   timeoutMs: number
   filename?: string | null
-  warmingPython?: boolean
   workspace?: PythonWorkspace
   /** The exercise's automated checks: shows Run checks beside Run. */
   checks?: CodeRunnerCheck[]

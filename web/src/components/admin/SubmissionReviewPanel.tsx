@@ -616,6 +616,7 @@ export function SubmissionReviewPanel({
     codeRunnerLanguageFromEditor(language) || 'ruby',
   )
   // The author's checks from the exercise, run here against the saved text (text submissions only).
+  const pythonExplanation = runner.enabled && runner.language === 'python' && submission.submission_type === 'text_submission' && submission.text && submission.notes
   const runnerChecks = submission.submission_type === 'text_submission' && submission.text?.trim() ? activeRunnerChecks(runner) : []
   const suggestion = submission.grade_suggestion
   const gradeChoices = gradeChoicesFor(submission.grading_scale)
@@ -1030,7 +1031,7 @@ export function SubmissionReviewPanel({
           )}
         </div>
       )}
-      {submission.notes && (
+      {submission.notes && !pythonExplanation && (
         <p className="whitespace-pre-wrap break-words rounded-xl bg-surface-sunken p-3 text-sm text-ink-secondary">
           {submission.notes}
         </p>
@@ -1077,6 +1078,12 @@ export function SubmissionReviewPanel({
               namedLanguage={namedLanguage(submission.filename, submission.language_hint)}
               preferSource={runner.enabled}
             />
+            {pythonExplanation && (
+              <div className="rounded-xl bg-surface-sunken p-3">
+                <h4 className="mb-1 text-sm font-semibold">Student explanation</h4>
+                <p className="whitespace-pre-wrap text-sm leading-6 text-ink-secondary [overflow-wrap:anywhere]">{pythonExplanation}</p>
+              </div>
+            )}
             {runner.enabled && (
               <CodeRunner
                 code={submission.text}

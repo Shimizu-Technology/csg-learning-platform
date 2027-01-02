@@ -3,6 +3,7 @@ import { ExternalLink, ListChecks, Loader2, Maximize2, Minimize2, Play, RotateCc
 import { OverflowMenu } from '../ui/OverflowMenu'
 import { Button, IconButton } from '../ui/Button'
 import { runPython, PYTHON_LOADING, PYTHON_TIMEOUT_MS } from '../../python/pythonRunner'
+import { usePythonPreloading } from '../../lib/pythonPreload'
 import { HAFA_CODE_ORIGIN } from '../../lib/hafaStarterLinks'
 import type { CodeRunnerCheck } from '../../lib/codeRunner'
 import { useCodeChecks } from '../../lib/useCodeChecks'
@@ -18,7 +19,6 @@ export interface PythonWorkspace {
 interface PythonRunnerProps {
   code: string
   filename?: string | null
-  warmingPython?: boolean
   workspace?: PythonWorkspace
   checks?: CodeRunnerCheck[]
 }
@@ -42,7 +42,8 @@ const EMPTY_STATE: RunState = {
   durationMs: null,
 }
 
-export function PythonCodeRunner({ code, filename, warmingPython = false, workspace, checks = [] }: PythonRunnerProps) {
+export function PythonCodeRunner({ code, filename, workspace, checks = [] }: PythonRunnerProps) {
+  const warmingPython = usePythonPreloading()
   const [runState, setRunState] = useState<RunState>(EMPTY_STATE)
   const codeChecks = useCodeChecks('python', checks, filename ?? undefined)
   const python = useRef<AbortController | null>(null)
@@ -109,6 +110,12 @@ export function PythonCodeRunner({ code, filename, warmingPython = false, worksp
             </Button>
           )}
         </div>
+        {loading && (
+          <span className="order-last flex w-full items-center gap-1.5 px-1 py-1 text-xs text-ink-muted sm:order-none sm:w-auto">
+            <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+            Getting Python ready…
+          </span>
+        )}
         {workspace && (
           <div className="ml-auto flex items-center">
             <IconButton

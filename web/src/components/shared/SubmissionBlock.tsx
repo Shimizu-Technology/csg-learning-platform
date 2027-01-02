@@ -1,6 +1,5 @@
-import { useState } from 'react'
 import { useExerciseFullSize } from './useExerciseFullSize'
-import { warmPython } from '../../python/pythonRunner'
+import { preparePython } from '../../lib/pythonPreload'
 import { pythonFilename } from '../../python/pythonFilename'
 import { ViewerTimeText } from './ViewerTimeText'
 import { CheckCircle2, ChevronDown, ChevronUp, Code, History, Lock, RotateCcw, Send } from 'lucide-react'
@@ -24,14 +23,6 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
   const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName, courseReview, studentPreview, submissionsLocked, aiGradingNoticeActive } = props
   const { pythonRunner } = controller
   const { frame, toggleRef, fullSize, toggleFullSize } = useExerciseFullSize(pythonRunner && editAnswer && canEditSubmission && !readOnly && usesTextSubmission)
-  const [warmingPython, setWarmingPython] = useState(false)
-  const preparePython = () => {
-    if (warmingPython) return
-    const pending = warmPython()
-    if (!pending) return
-    setWarmingPython(true)
-    void pending.then(() => setWarmingPython(false))
-  }
   const editorFilename = pythonRunner ? pythonFilename(block.filename) : block.filename
   const starterCode = runnerConfig.enabled ? runnerConfig.starterCode ?? '' : ''
   // Only before the first submission: later attempts start from the student's own work.
@@ -247,10 +238,23 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   language={runnerConfig.language}
                   filename={editorFilename}
                   workspace={pythonRunner ? { fullSize, toggleRef, toggleFullSize, resetStarter: canResetStarter ? resetStarterCode : undefined } : undefined}
-                  warmingPython={pythonRunner && warmingPython}
                   timeoutMs={CODE_RUNNER_TIMEOUT_MS}
                   checks={activeRunnerChecks(runnerConfig)}
                 />
+              )}
+              {pythonRunner && (
+                <label className="block">
+                  <span className="mb-1 block text-sm font-semibold text-ink">Your explanation</span>
+                  <textarea
+                    data-testid="code-workspace-explanation"
+                    value={submissionNotes}
+                    onChange={(event) => handleDraftChange(() => setSubmissionNotes(event.target.value))}
+                    disabled={workLocked || isSubmitting}
+                    rows={3}
+                    placeholder="Include any output or explanation the exercise asks for."
+                    className="app-control block w-full resize-y text-base sm:text-sm"
+                  />
+                </label>
               )}
               {submissionStatusMessage}
               <div className={aiGradingDisclosure ? 'flex flex-wrap items-center justify-between gap-3' : 'flex items-center justify-end'}>

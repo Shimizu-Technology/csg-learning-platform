@@ -1,3 +1,4 @@
+import { observePythonExercise } from '../../lib/pythonPreload'
 import { githubRedoInstruction, GithubRedoIssue } from './GithubRedo'
 import { CheckCircle2, ChevronDown, ChevronUp, Circle, Code, RotateCcw } from 'lucide-react'
 import { SubmissionDraftGuard } from '../student/SubmissionDraftGuard'
@@ -73,6 +74,7 @@ export function ContentBlockRenderer(props: ContentBlockRendererProps) {
   return (
     <div
       className="app-surface overflow-hidden"
+      ref={controller.pythonRunner && !isStaff && !readOnly && controller.usesTextSubmission ? observePythonExercise : undefined}
       data-testid={controller.pythonRunner ? 'code-workspace' : undefined}
       data-block-id={controller.pythonRunner ? block.id : undefined}
     >

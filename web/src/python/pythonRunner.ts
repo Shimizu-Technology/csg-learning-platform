@@ -39,7 +39,7 @@ let worker: Worker | undefined
 let queue = Promise.resolve()
 let warming: Promise<void> | undefined
 
-/** First editor interaction starts only the interpreter. Never execute the draft on focus. */
+/** Start only the interpreter. Preloading must never execute the learner’s draft. */
 export function warmPython(): Promise<void> | undefined {
   if (warming) return warming
   if (worker) return

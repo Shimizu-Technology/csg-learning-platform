@@ -642,13 +642,26 @@ export PRIMARY_DATABASE_URL="$DATABASE_URL"
 (cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")') && scripts/qa/run start
 # Verify the target again before each new lesson.
 (cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")' && bundle exec ruby ../scripts/qa/python-runner-fixture.rb)
-# After recording
-scripts/qa/run clean
+# After recording or running the journey below
+(cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")') && scripts/qa/run clean
 ```
 
 Open the printed lesson path on the local web origin. To adapt a single-file
 manifest, copy the string `files[0].content` directly to
 `submission_config.runner.starter_code` and use the filename on the block.
+
+Keep Python source in the editor. Put any requested output and prose in
+`Your explanation`. Drafts and submissions store these separately in `text`
+and `notes`. Run and checks only execute `text`.
+
+To test edits, staff review, redo and resubmission, install Playwright Chromium
+and WebKit in `web` and use a fresh fixture lesson. Before cleanup, run this
+from the repo root with your lifecycle session and the printed lesson path.
+
+```sh
+export QA_PYTHON_LESSON='/lessons/REPLACE_ME?cohort_id=1&qa_user=3'
+(cd web && DEV_LIFECYCLE_SESSION="$CODEX_THREAD_ID" QA_SPEC=python-explanation.spec.ts npx playwright test --config ../scripts/qa/playwright.config.ts)
+```
 
 The recording selectors are stable. Scope each action to the Python exercise
 using `[data-testid="code-workspace"][data-block-id="<id>"]`.
@@ -662,4 +675,5 @@ using `[data-testid="code-workspace"][data-block-id="<id>"]`.
 | `code-workspace-check` | One row per check with `data-check-id` and `data-check-status` of `passed`, `failed`, `not-run` or `error`. A broken check reports `error`, an assertion failure reports `failed`. |
 | `code-workspace-fullsize`, `code-workspace-more` | Full size (Escape exits) and the More menu button |
 | `code-workspace-reset` | Reset starter code inside More. Enabled for an edited starter before first submission. |
-| `code-workspace-submit` | Submit the current text |
+| `code-workspace-explanation` | Your explanation, including any requested output |
+| `code-workspace-submit` | Submit code and explanation |
