@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import DOMPurify from 'dompurify'
 import { Check, Copy } from 'lucide-react'
 import { analyticsLanguage, captureProductEvent } from '../../lib/analytics'
@@ -100,6 +100,7 @@ export function CodeBlock({
   lineNumbers = false,
   label,
   showCopy = true,
+  headerAction,
   className = '',
 }: {
   code: string
@@ -114,6 +115,8 @@ export function CodeBlock({
   label?: string
   /** Show the built-in Copy button. Pass false when the caller provides its own copy action. */
   showCopy?: boolean
+  /** Optional control placed beside Copy in the header. */
+  headerAction?: ReactNode
   className?: string
 }) {
   const text = useMemo(() => trimBlankLines(code), [code])
@@ -155,6 +158,7 @@ export function CodeBlock({
       {!headerless && (
         <div className="flex h-9 items-center gap-2 border-b border-code-line bg-code-header pl-3 pr-1.5">
           <span className="min-w-0 flex-1 truncate font-sans text-xs font-semibold text-ink-muted">{title}</span>
+          {headerAction}
           {showCopy && <CopyCodeButton code={text} language={name} surface={surface} beside={false} />}
         </div>
       )}

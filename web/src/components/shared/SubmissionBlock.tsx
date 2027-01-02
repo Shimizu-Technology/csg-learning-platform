@@ -1,9 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useExerciseFullSize } from './useExerciseFullSize'
 import { preparePython } from '../../lib/pythonPreload'
+import { downloadPythonFile } from '../../lib/downloadPythonFile'
 import { pythonFilename } from '../../python/pythonFilename'
 import { ViewerTimeText } from './ViewerTimeText'
-import { CheckCircle2, ChevronDown, ChevronUp, Code, History, Lock, RotateCcw, Send } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronUp, Code, Download, History, Lock, RefreshCw, RotateCcw, Send } from 'lucide-react'
 import { activeRunnerChecks, CODE_RUNNER_TIMEOUT_MS } from '../../lib/codeRunner'
 import { formatShortDate, formatViewerDateTime } from '../../lib/format'
 import { lessonReviewPromise, lessonWaitingReviewText } from '../../lib/reviewCopy'
@@ -26,6 +27,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
   const [tabMovesFocus, setTabMovesFocus] = useState(false)
   const { frame, toggleRef, fullSize, toggleFullSize } = useExerciseFullSize(pythonRunner && editAnswer && canEditSubmission && !readOnly && usesTextSubmission)
   const editorFilename = pythonRunner ? pythonFilename(block.filename) : block.filename
+  const showSubmissionDownload = pythonRunner && usesTextSubmission && !writtenSubmission && (!canEditSubmission || readOnly || workLocked)
   const starterCode = runnerConfig.enabled ? runnerConfig.starterCode ?? '' : ''
   // Only before the first submission: later attempts start from the student's own work.
   const canResetStarter = Boolean(starterCode) && !latestSubmission && submissionText !== starterCode && !workLocked && !isSubmitting
@@ -88,7 +90,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
           )}
           {v2 && submissions.length > 0 && <div className="min-w-0 space-y-2">{submissions.map((sub, index) => <details key={sub.id} className="min-w-0 rounded-xl border border-line bg-surface-raised">
             <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-ink">View attempt {sub.num_submissions}</summary>
-            <div className="min-w-0 space-y-3 px-4 pb-4">{sub.text && (writtenSubmission ? <MarkdownRenderer content={sub.text} variant="written" /> : <CodeBlock code={sub.text} label={pythonRunner ? editorFilename ?? undefined : undefined} language={detectedLang} surface="submission" lineNumbers className="my-0" />)}{submissionArtifacts(sub)}{index > 0 && sub.feedback && <FeedbackBody feedback={sub.feedback} />}</div>
+            <div className="min-w-0 space-y-3 px-4 pb-4">{sub.text && (writtenSubmission ? <MarkdownRenderer content={sub.text} variant="written" /> : showSubmissionDownload ? <SubmittedPythonCode code={sub.text} filename={editorFilename || 'main.py'} /> : <CodeBlock code={sub.text} label={pythonRunner ? editorFilename ?? undefined : undefined} language={detectedLang} surface="submission" lineNumbers className="my-0" />)}{submissionArtifacts(sub)}{index > 0 && sub.feedback && <FeedbackBody feedback={sub.feedback} />}</div>
           </details>)}{canEditSubmission && !workLocked && !editAnswer && (usesTextSubmission || usesRepoArtifactSubmission) && <Button variant="secondary" onClick={() => setRevisionOpen(true)}>Edit and resubmit</Button>}</div>}
           {!v2 && block.submissions && block.submissions.some((sub) => submissionType !== 'manual_complete' || sub.text || sub.repo_url || sub.live_url || sub.pr_url || sub.github_code_url || sub.notes) && (
             <div className="space-y-3">
@@ -113,7 +115,11 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
 
                     <div className="mt-2">
                       {sub.text ? (
-                        <CodeBlock code={sub.text} label={pythonRunner ? editorFilename ?? undefined : undefined} language={detectedLang} surface="submission" lineNumbers className="my-0" />
+                        showSubmissionDownload ? (
+                          <SubmittedPythonCode code={sub.text} filename={editorFilename || 'main.py'} />
+                        ) : (
+                          <CodeBlock code={sub.text} label={pythonRunner ? editorFilename ?? undefined : undefined} language={detectedLang} surface="submission" lineNumbers className="my-0" />
+                        )
                       ) : (
                         <div className="rounded-lg border border-line bg-surface-raised px-3 py-2 text-sm text-ink-muted">
                           No inline code text submitted.
@@ -410,6 +416,49 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
         </div>
       )}
     </>
+  )
+}
+
+function SubmittedPythonCode({ code, filename }: { code: string; filename: string }) {
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+  useEffect(() => { setDownloadError(null) }, [code, filename])
+
+  const handleDownload = () => {
+    const result = downloadPythonFile(code, filename)
+    setDownloadError(result.ok ? null : result.error ?? `Couldn't download ${filename}.`)
+  }
+
+  return (
+    <div className="space-y-2">
+      <CodeBlock
+        code={code}
+        label={filename}
+        language="python"
+        surface="submission"
+        lineNumbers
+        className="my-0"
+        headerAction={(
+          <button
+            type="button"
+            onClick={handleDownload}
+            aria-label={`Download ${filename}`}
+            className="relative inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-ink-secondary transition-colors after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] hover:bg-ink/5 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Download</span>
+          </button>
+        )}
+      />
+      {downloadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-line bg-danger-soft py-1 pl-3 pr-1 text-xs text-danger-ink">
+          <p className="min-w-0 flex-1 py-1">{downloadError}</p>
+          <Button variant="danger" size="sm" onClick={handleDownload}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </Button>
+        </div>
+      )}
+    </div>
   )
 }
 
