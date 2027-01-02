@@ -32,6 +32,7 @@ it('renders platform legal copy and the home link for signed-out visitors', () =
   const html = pages()
   expect(html).toContain('Back to home')
   expect(html).toContain('Hafa Class for participating schools')
+  expect(html).toContain('Shimizu Technology operates Hafa Class.')
   expect(html).toContain('mailto:support@shimizu-technology.com')
 })
 
@@ -41,6 +42,7 @@ it.each(['csg', null])('keeps CSG legal copy and local navigation for a signed-i
   expect(html).toContain('Code School of Guam mobile app')
   expect(html).toContain('href="/privacy"')
   expect(html).toContain('Who operates CSG Learn')
+  expect(html).toContain('Shimizu Technology operates CSG Learn for Code School of Guam.')
   expect(html).not.toContain('operates Hafa Class')
   expect(html).not.toContain('https://example.test')
   expect(html).not.toContain('Hafa Class support')
@@ -55,6 +57,7 @@ it.each([
   const html = pages()
   expect(html).toContain('Hafa Class for participating schools')
   expect(html).not.toContain('Code School of Guam mobile app')
+  expect(html).toContain('Shimizu Technology operates Hafa Class.')
   expect(html).not.toContain('https://example.test')
 })
 

@@ -25,7 +25,7 @@ function useLegalContext() {
   return { ...context, serviceName, policy: context.nonCsgSchool ? viewer.user?.community_policy : undefined }
 }
 
-function LegalShell({ brand, serviceName = brand.productName, eyebrow, title, intro, children, published, lastUpdated = updatedAt }: { brand: Readonly<Brand>; serviceName?: string; eyebrow: string; title: string; intro: string; children: ReactNode; published?: boolean; lastUpdated?: string }) {
+function LegalShell({ brand, serviceName, eyebrow, title, intro, children, published, lastUpdated = updatedAt }: { brand: Readonly<Brand>; serviceName: string; eyebrow: string; title: string; intro: string; children: ReactNode; published?: boolean; lastUpdated?: string }) {
   const { user, isSignedIn, isLoading } = useAuthContext()
   const { v2 } = useStudentExperience()
   const returnToToday = Boolean(!isLoading && isSignedIn && user && (user.is_staff || v2))
