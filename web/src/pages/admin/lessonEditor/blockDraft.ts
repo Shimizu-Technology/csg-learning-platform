@@ -1,5 +1,6 @@
 import { BLOCK_LABELS } from './blockLabels'
 export { BLOCK_LABELS } from './blockLabels'
+import { withoutDerivedRunnerFiles } from '../../../lib/codeRunner'
 import { rewriteDraftVideoMarkers } from '../../../lib/lessonVideoMarkdown'
 import type { ContentBlockSummary, LessonBlockEditorInput, LessonBlockInput, LessonDetail } from '../../../types/api'
 import { parseSectionTimestamp, readVideoSectionDrafts, sectionDuration, sectionPayload, videoSectionErrors, type VideoSectionDraft } from '../../../lib/videoSectionDraft'
@@ -283,7 +284,7 @@ export function draftPayload(
       filename: nullable(block.filename),
       video_url: nullable(block.video_url.trim()),
       submission_type: block.submission_type as LessonBlockInput['submission_type'],
-      submission_config: block.submission_config,
+      submission_config: withoutDerivedRunnerFiles(block.submission_config),
       ...(block.block_type === 'exercise' || block.block_type === 'code_challenge'
         ? { study_helper_setting: block.study_helper_setting }
         : {}),

@@ -176,7 +176,7 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "Revised title", @lesson.reload.title
     assert_equal "Revised instructions", @exercise.reload.body
-    assert_equal({ "enabled" => false, "language" => "python" }, @exercise.runner_config)
+    assert_equal python_file_runner({ "enabled" => false, "language" => "python" }, "tickets.py"), @exercise.runner_config
   end
 
   test "legacy edits also preserve Python when stored optional runner fields are explicitly empty" do
@@ -189,7 +189,7 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_equal "Revised title", @lesson.reload.title
-    assert_equal({ "enabled" => false, "language" => "python" }, @exercise.reload.runner_config)
+    assert_equal python_file_runner({ "enabled" => false, "language" => "python" }, "tickets.py"), @exercise.reload.runner_config
   end
 
   test "legacy edits return 422 and roll back when a disabled Python runner has starter code or checks" do
@@ -205,7 +205,7 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
       assert_match(/web lesson editor/, response.body)
       assert_equal original_title, @lesson.reload.title
       assert_equal original_body, @exercise.reload.body
-      assert_equal runner.deep_stringify_keys, @exercise.runner_config
+      assert_equal python_file_runner(runner.deep_stringify_keys, "tickets.py"), @exercise.runner_config
     end
   end
 
@@ -939,6 +939,12 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  # A Python runner as saved in the one-file format (PythonRunnerFiles).
+  def python_file_runner(runner, path)
+    content = runner["starter_code"].to_s
+    runner.merge("starter_code" => content, "entry_path" => path, "files" => [ { "path" => path, "content" => content } ])
+  end
 
   def user(role, slug)
     User.create!(clerk_id: "clerk_block_editor_#{slug}", email: "#{slug}-block-editor@example.invalid", first_name: slug.titleize, last_name: "Tester", role: role)

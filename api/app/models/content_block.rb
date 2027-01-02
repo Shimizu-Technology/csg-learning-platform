@@ -34,11 +34,13 @@ class ContentBlock < ApplicationRecord
   validates :position, presence: true, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
   before_validation :normalize_video_url
   before_validation :normalize_submission_runner
+  before_validation :map_python_runner_files
   before_validation :reset_study_helper_setting_if_non_exercise
   before_validation :clear_course_review_work_if_non_exercise
   validate :submission_runner_is_valid
   validate :python_runner_change_confirmed, on: :update
   before_save :discard_runner_confirmation
+  after_save { @submission_config_sent = false }
   validate :study_helper_setting_allowed_for_block_type
   validate :study_helper_final_project_allowed_for_block_type
   validate :course_review_work_allowed_for_block_type
@@ -106,6 +108,12 @@ class ContentBlock < ApplicationRecord
   # author's canonical checks, against the saved submission text.
   RUNNER_LANGUAGES = %w[ruby javascript python].freeze
   RUNNER_KEYS = %w[enabled language starter_code checks].freeze
+  # Python only: the one-file exercise format (PythonRunnerFiles).
+  RUNNER_PYTHON_FILE_KEYS = %w[entry_path files].freeze
+  # Keys the course manifest reserves for a later release. A save that sends
+  # one is refused, on the runner or on a check.
+  RUNNER_RESERVED_KEYS = %w[files_editable stdin].freeze
+  RUNNER_RESERVED_MESSAGE = "files_editable and stdin arrive in a later release".freeze
   RUNNER_CHECK_KEYS = %w[id name code].freeze
   RUNNER_MAX_CHECKS = 20
   RUNNER_STARTER_CODE_MAX = 20_000
@@ -328,6 +336,23 @@ class ContentBlock < ApplicationRecord
     runner.is_a?(Hash) ? runner : {}
   end
 
+  # A Python runner's one file, `{ "entry_path", "files" => [{ "path", "content" }] }`.
+  # Exercises saved before the file format read as the block file name (or
+  # main.py) holding starter_code. Nil for other languages.
+  # Records that this save was given a submission_config (the model's own
+  # callbacks write the attribute directly). A save without one, such as a
+  # filename-only PATCH, doesn't send the stored runner's paths.
+  def submission_config=(value)
+    @submission_config_sent = true
+    super
+  end
+
+  def python_runner_files
+    return unless runner_config["language"] == "python"
+
+    PythonRunnerFiles.read(filename: filename, runner: runner_config)
+  end
+
   # True when the browser runner is on and has checks the grading screen runs.
   def runner_checks?
     runner_config["enabled"] == true && runner_config["checks"].is_a?(Array) && runner_config["checks"].any?
@@ -508,7 +533,7 @@ class ContentBlock < ApplicationRecord
 
     config = submission_config.deep_stringify_keys
     runner = config["runner"]
-    return self.submission_config = config unless runner.is_a?(Hash)
+    return self[:submission_config] = config unless runner.is_a?(Hash)
 
     runner = without_empty_runner_fields(runner)
     runner["language"] = runner["language"].strip.downcase if runner["language"].is_a?(String)
@@ -519,16 +544,54 @@ class ContentBlock < ApplicationRecord
         check.to_h { |key, value| [ key, %w[id name].include?(key) && value.is_a?(String) ? value.strip : value ] }
       end
     end
+    # The one-file format's keys, on Python runners only: Ruby and JavaScript
+    # validate them exactly as before (unsupported settings).
+    if runner["language"] == "python"
+      runner["entry_path"] = PythonRunnerFiles.trim(runner["entry_path"]) if runner["entry_path"].is_a?(String)
+      runner.delete("entry_path") if runner.key?("entry_path") && PythonRunnerFiles.blank?(runner["entry_path"])
+      runner.delete("files") if runner.key?("files") && runner["files"].nil?
+      if runner["files"].is_a?(Array)
+        runner["files"] = runner["files"].map do |file|
+          file.is_a?(Hash) && file["path"].is_a?(String) ? file.merge("path" => PythonRunnerFiles.trim(file["path"])) : file
+        end
+      end
+    end
     # Old mobile editors replace unknown languages with Ruby on every save.
     # Compare stored and submitted settings with the same empty-field rules.
-    if runner == { "enabled" => false, "language" => "ruby" } && !config.key?("confirm_python_change_to")
+    if runner_without_code(runner) == { "enabled" => false, "language" => "ruby" } && !config.key?("confirm_python_change_to")
       stored = submission_config_in_database
       previous = stored["runner"] if stored.is_a?(Hash)
-      if previous.is_a?(Hash) && without_empty_runner_fields(previous) == { "enabled" => false, "language" => "python" }
+      if previous.is_a?(Hash) && runner_without_code(previous) == { "enabled" => false, "language" => "python" }
         runner["language"] = "python"
       end
     end
-    self.submission_config = config.merge("runner" => runner)
+    self[:submission_config] = config.merge("runner" => runner)
+  end
+
+  # Keeps a Python runner's file name, entry_path, files[0] and starter_code
+  # equal (PythonRunnerFiles.map), or records why the save is refused. Only a
+  # runner whose other settings are valid is mapped; anything else is left
+  # for submission_runner_is_valid to report.
+  def map_python_runner_files
+    @python_runner_file_errors = []
+    runner = runner_config
+    return unless runner["language"] == "python" && submission_config["runner"].is_a?(Hash)
+    return if (runner.keys - RUNNER_KEYS - RUNNER_PYTHON_FILE_KEYS).any?
+    return if PythonRunnerFiles.shape_errors(runner).any?
+    return if runner.key?("starter_code") && !(runner["starter_code"].is_a?(String) && runner["starter_code"].length <= RUNNER_STARTER_CODE_MAX)
+
+    previous = submission_config_in_database
+    previous_runner = previous.is_a?(Hash) && previous["runner"].is_a?(Hash) && previous["runner"]["language"] == "python" ? previous["runner"] : nil
+    # When the save didn't send the runner, its stored paths weren't sent
+    # either: they follow the block file name, and the code and checks stay.
+    runner = runner.except("entry_path", "files") if persisted? && !@submission_config_sent
+    result = PythonRunnerFiles.map(filename: filename, runner: runner, previous_runner: persisted? ? previous_runner : nil)
+    if result.ok?
+      self.filename = result.filename if result.filename != filename
+      self[:submission_config] = submission_config.merge("runner" => result.runner)
+    else
+      @python_runner_file_errors = result.errors
+    end
   end
 
   def without_empty_runner_fields(runner)
@@ -538,22 +601,38 @@ class ContentBlock < ApplicationRecord
     runner
   end
 
+  # A runner's settings without its code: also drops the one-file format's
+  # keys when its file is empty, as they are then derived from the file name.
+  def runner_without_code(runner)
+    runner = without_empty_runner_fields(runner)
+    files = runner["files"]
+    empty_file = files.is_a?(Array) && files.length == 1 && files.first.is_a?(Hash) && files.first["content"].to_s.empty?
+    empty_file ? runner.except("entry_path", "files") : runner
+  end
+
   # Older mobile editors write Ruby for any language they don't recognize.
   # Reject the whole edit so incompatible starter code and checks aren't saved either.
   def python_runner_change_confirmed
-    previous = submission_config_in_database
-    return unless previous.is_a?(Hash) && previous["runner"].is_a?(Hash) && previous["runner"]["language"] == "python"
-    language = runner_config["language"]
-    return if language == "python"
-    return if RUNNER_LANGUAGES.include?(language) && submission_config["confirm_python_change_to"] == language
+    return unless python_change_unconfirmed?
 
     errors.add(:submission_config, "uses Python. Change the runner language in the web lesson editor.")
+  end
+
+  def python_change_unconfirmed?
+    return false unless persisted?
+
+    previous = submission_config_in_database
+    return false unless previous.is_a?(Hash) && previous["runner"].is_a?(Hash) && previous["runner"]["language"] == "python"
+    language = runner_config["language"]
+    return false if language == "python"
+
+    !(RUNNER_LANGUAGES.include?(language) && submission_config["confirm_python_change_to"] == language)
   end
 
   def discard_runner_confirmation
     return unless submission_config.is_a?(Hash)
 
-    self.submission_config = submission_config.except("confirm_python_change_to") if submission_config.key?("confirm_python_change_to")
+    self[:submission_config] = submission_config.except("confirm_python_change_to") if submission_config.key?("confirm_python_change_to")
   end
 
   def submission_runner_is_valid
@@ -568,8 +647,23 @@ class ContentBlock < ApplicationRecord
       errors.add(:submission_config, "runner must be an object")
       return
     end
-    unknown = runner.keys - RUNNER_KEYS
+    # A reserved key, on the runner or a check, is the save's only message:
+    # the rest of a manifest entry from a later release isn't judged yet.
+    checks = runner["checks"].is_a?(Array) ? runner["checks"] : []
+    if runner.keys.intersect?(RUNNER_RESERVED_KEYS) || checks.any? { |check| check.is_a?(Hash) && check.keys.intersect?(RUNNER_RESERVED_KEYS) }
+      errors.add(:base, RUNNER_RESERVED_MESSAGE)
+      return
+    end
+    python = runner["language"] == "python"
+    unknown = runner.keys - RUNNER_KEYS - (python ? RUNNER_PYTHON_FILE_KEYS : [])
+    # A phone editor converting Python echoes the file keys; that save is
+    # refused by python_runner_change_confirmed alone.
+    unknown -= RUNNER_PYTHON_FILE_KEYS if python_change_unconfirmed?
     errors.add(:submission_config, "runner has unsupported settings: #{unknown.join(', ')}") if unknown.any?
+    if python
+      PythonRunnerFiles.shape_errors(runner).each { |message| errors.add(:submission_config, message) }
+      Array(@python_runner_file_errors).each { |message| errors.add(:base, message) }
+    end
     if runner.key?("enabled") && ![ true, false ].include?(runner["enabled"])
       errors.add(:submission_config, "runner enabled must be true or false")
     end

@@ -1,3 +1,4 @@
+import saves from '../../../../../fixtures/python-runner-saves.json'
 import { lessonVideoIds, rewriteDraftVideoMarkers } from '../../../lib/lessonVideoMarkdown'
 import { describe, expect, it } from 'vitest'
 import type { LessonDetail } from '../../../types/api'
@@ -26,6 +27,30 @@ const lesson = {
 } as unknown as LessonDetail
 
 describe('block lesson draft', () => {
+  // The API replays web_save (api/test/integration/python_runner_files_test.rb).
+  it('leaves out a Python runner\'s derived file fields, so a rename never strands the next save', () => {
+    const python = { ...lesson, content_blocks: [block(12, 'exercise', { submission_type_explicit: 'text_submission',
+      filename: saves.stored.filename, submission_config: saves.stored.submission_config })] } as unknown as LessonDetail
+    const draft = draftFromLesson(python)
+    const options = { baseUpdatedAt: lesson.updated_at, baseline: baselineFor(draft) }
+    const renamed = { ...draft, blocks: [{ ...draft.blocks[0], filename: 'budget.py' }] }
+    const first = draftPayload(renamed, options).blocks[0]
+    expect(first).toMatchObject({ filename: 'budget.py', submission_config: saves.web_save.submission_config })
+    expect(first.submission_config).toEqual(saves.web_save.submission_config)
+    // The next save, with only the title changed, still holds the raw runner it loaded.
+    const retitled = { ...renamed, title: 'Receipts, part 2' }
+    expect(retitled.blocks[0].submission_config).toEqual(saves.stored.submission_config)
+    expect(draftPayload(retitled, options).blocks[0].submission_config).toEqual(saves.web_save.submission_config)
+    // A duplicate renamed before its first save.
+    const copy = { ...duplicateBlock(draft.blocks[0]), filename: 'copy.py' }
+    const copied = draftPayload({ ...draft, blocks: [...draft.blocks, copy] }, options).blocks[1]
+    expect(copied).toMatchObject({ client_id: copy.key, filename: 'copy.py' })
+    expect(copied.submission_config).toEqual(saves.web_save.submission_config)
+    // Ruby and JavaScript configs pass through untouched.
+    const ruby = { runner: { enabled: true, language: 'ruby', entry_path: 'a.rb' } }
+    expect(draftPayload({ ...draft, blocks: [{ ...draft.blocks[0], submission_config: ruby }] }, options).blocks[0].submission_config).toBe(ruby)
+  })
+
   it('reads every block in position order with stable keys and alignments by block', () => {
     const draft = draftFromLesson(lesson)
     expect(draft.blocks.map((item) => [item.id, item.block_type])).toEqual([[10, 'text'], [12, 'exercise'], [14, 'checkpoint']])
