@@ -143,6 +143,8 @@ test('Python code and explanation survive editing, staff review and redo', async
     await localMonaco(page)
     await page.goto(lesson)
     await control('editor').locator('.monaco-editor').waitFor({ timeout: 15000 })
+    await expect(control('editor').locator('.monaco-editor-background').first()).toHaveCSS('background-color', 'rgb(11, 17, 34)')
+    await expect(control('output')).toHaveCSS('background-color', 'rgb(15, 23, 41)')
     await expect(block.getByText('practice' + (index + 1) + '.py', { exact: true })).toHaveCount(1)
     await expect(control('output')).toHaveRole('region')
     await expect(control('output')).toHaveAccessibleName(/^Output for practice/)

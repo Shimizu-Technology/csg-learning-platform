@@ -1,0 +1,49 @@
+/* Monaco uses global theme rules for cursors, guides and bracket decorations.
+   Scope their overrides and the editor variables to the Python block. */
+[data-testid="code-workspace"] {
+  --py-code: #0b1122;
+  --py-line: #121a30;
+  --py-border: #262f4b;
+  --py-ink: #e6ebf7;
+  --py-selected-comment: #b3bdd6;
+  --py-gutter: #8894b5;
+  --py-blue: #7cc4ff;
+  --py-gold: #ffd166;
+  --py-output: #0f1729;
+  --py-muted: #9aa5c0;
+  --py-trace: #ff8a8a;
+  --py-error: #ffb3b3;
+  --py-play: #15803d;
+}
+[data-theme="dark"] [data-testid="code-workspace"] { --py-play: #16a34a; }
+
+@media (forced-colors: none) {
+  [data-testid="code-workspace"] [data-testid="code-workspace-editor"] .monaco-editor {
+    --vscode-editor-background: var(--py-code);
+    --vscode-editor-foreground: var(--py-ink);
+    --vscode-editorGutter-background: var(--py-code);
+    --vscode-editorLineNumber-foreground: var(--py-gutter);
+    --vscode-editorLineNumber-activeForeground: var(--py-ink);
+    --vscode-editorBracketMatch-background: #7dd3c726;
+    --vscode-editorBracketMatch-border: #7dd3c780;
+    --vscode-editor-selectionBackground: #7cc4ff40;
+    --vscode-editor-inactiveSelectionBackground: #7cc4ff22;
+    /* Selection rectangles sit behind the token layer. Keep italic comments
+       legible over the blue highlight while a selection is present. */
+    &:has(.selected-text) .view-lines .mtki { color: var(--py-selected-comment); }
+    & .view-overlays .current-line { background-color: var(--py-line); }
+    & .cursors-layer .cursor { background-color: var(--py-gold); border-color: var(--py-gold); }
+    & .lines-content .core-guide-indent { --indent-color: #ffffff14; --indent-color-active: #ffffff33; }
+    & :is(.bracket-highlighting-0,.bracket-highlighting-3,.bracket-highlighting-6,.bracket-highlighting-9,.bracket-highlighting-12,.bracket-highlighting-15,.bracket-highlighting-18,.bracket-highlighting-21,.bracket-highlighting-24,.bracket-highlighting-27) { color: #ffe08a; }
+    & :is(.bracket-highlighting-1,.bracket-highlighting-4,.bracket-highlighting-7,.bracket-highlighting-10,.bracket-highlighting-13,.bracket-highlighting-16,.bracket-highlighting-19,.bracket-highlighting-22,.bracket-highlighting-25,.bracket-highlighting-28) { color: #ff9ed0; }
+    & :is(.bracket-highlighting-2,.bracket-highlighting-5,.bracket-highlighting-8,.bracket-highlighting-11,.bracket-highlighting-14,.bracket-highlighting-17,.bracket-highlighting-20,.bracket-highlighting-23,.bracket-highlighting-26,.bracket-highlighting-29) { color: var(--py-blue); }
+    & .unexpected-closing-bracket { color: var(--py-trace); }
+  }
+}
+@media (forced-colors: active) {
+  [data-testid="code-workspace"] [data-testid="code-workspace-editor"] .monaco-editor {
+    forced-color-adjust: auto;
+    & .selected-text { outline: 1px solid Highlight; outline-offset: -1px; }
+    & .cursors-layer .cursor { background-color: CanvasText; forced-color-adjust: none; }
+  }
+}

@@ -189,16 +189,22 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 : 'space-y-3 rounded-xl border border-line bg-surface-sunken/60 p-3'}
             >
               <div className={pythonRunner
-                ? '-mb-px flex h-9 min-w-0 items-center rounded-t-xl border border-code-line bg-code-header px-3'
+                ? '-mb-px flex h-9 min-w-0 items-stretch overflow-hidden rounded-t-xl border border-b-0 border-(--py-border) bg-(--py-line)'
                 : 'flex flex-wrap items-center justify-between gap-2'}>
                 <h3 className={pythonRunner ? 'sr-only' : 'text-sm font-semibold text-ink'}>
                   {hasRedoRequest ? 'Revise and resubmit' : block.submissions && block.submissions.length > 0 ? 'Revise your answer' : 'Write your solution'}
                 </h3>
                 {editorFilename && (
                   <span data-testid={pythonRunner ? 'code-workspace-filename' : undefined} className={pythonRunner
-                    ? 'flex min-w-0 items-center gap-2 font-mono text-sm text-code-ink'
+                    ? 'flex min-w-0 items-center gap-2 border-t-2 border-r border-t-(--py-blue) border-r-(--py-border) bg-(--py-code) px-3 font-mono text-sm text-(--py-ink)'
                     : 'inline-flex min-w-0 items-center gap-1.5 rounded-md bg-line/60 px-2 py-1 font-mono text-xs text-ink-secondary [overflow-wrap:anywhere]'}>
-                    <Code className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    {pythonRunner ? (
+                      <svg viewBox="0 0 18 18" className="size-4 shrink-0" aria-hidden="true">
+                        <path fill="var(--py-blue)" d="M1 3h10v3H4v6H1z" />
+                        <path fill="var(--py-gold)" d="M17 15H7v-3h7V6h3z" />
+                        <circle cx="9" cy="9" r="1.5" fill="var(--py-blue)" />
+                      </svg>
+                    ) : <Code className="h-3 w-3 shrink-0" aria-hidden="true" />}
                     {pythonRunner ? <span className="truncate">{editorFilename}</span> : editorFilename}
                   </span>
                 )}
