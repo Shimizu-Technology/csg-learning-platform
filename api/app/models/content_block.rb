@@ -510,9 +510,8 @@ class ContentBlock < ApplicationRecord
     runner = config["runner"]
     return self.submission_config = config unless runner.is_a?(Hash)
 
-    runner = runner.dup
+    runner = without_empty_runner_fields(runner)
     runner["language"] = runner["language"].strip.downcase if runner["language"].is_a?(String)
-    runner.delete("starter_code") if runner.key?("starter_code") && (runner["starter_code"].nil? || runner["starter_code"] == "")
     if runner["checks"].is_a?(Array)
       runner["checks"] = runner["checks"].map do |check|
         next check unless check.is_a?(Hash)
@@ -520,15 +519,23 @@ class ContentBlock < ApplicationRecord
         check.to_h { |key, value| [ key, %w[id name].include?(key) && value.is_a?(String) ? value.strip : value ] }
       end
     end
-    runner.delete("checks") if runner.key?("checks") && (runner["checks"].nil? || runner["checks"] == [])
-    # Old mobile editors default an unknown language to Ruby even on title-only edits.
-    # Preserve the Python preference if both disabled configurations are empty.
-    stored = submission_config_in_database
-    if runner == { "enabled" => false, "language" => "ruby" } && !config.key?("confirm_python_change_to") &&
-        stored.is_a?(Hash) && stored["runner"] == { "enabled" => false, "language" => "python" }
-      runner["language"] = "python"
+    # Old mobile editors replace unknown languages with Ruby on every save.
+    # Compare stored and submitted settings with the same empty-field rules.
+    if runner == { "enabled" => false, "language" => "ruby" } && !config.key?("confirm_python_change_to")
+      stored = submission_config_in_database
+      previous = stored["runner"] if stored.is_a?(Hash)
+      if previous.is_a?(Hash) && without_empty_runner_fields(previous) == { "enabled" => false, "language" => "python" }
+        runner["language"] = "python"
+      end
     end
     self.submission_config = config.merge("runner" => runner)
+  end
+
+  def without_empty_runner_fields(runner)
+    runner = runner.dup
+    runner.delete("starter_code") if runner["starter_code"].nil? || runner["starter_code"] == ""
+    runner.delete("checks") if runner["checks"].nil? || runner["checks"] == []
+    runner
   end
 
   # Older mobile editors write Ruby for any language they don't recognize.
