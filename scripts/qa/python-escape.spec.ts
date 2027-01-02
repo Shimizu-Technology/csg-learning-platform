@@ -83,6 +83,10 @@ for index, url in enumerate(targets):
         out["loadBinaryFile." + str(index)] = "started"
     except Exception as error:
         out["loadBinaryFile." + str(index)] = type(error).__name__ + ": " + str(error)[:200]
+    # open_url and pyfetch stop at the empty jsglobals (no XMLHttpRequest or
+    # AbortController) before any request; they check the Python API surface.
+    # loadBinaryFile reaches the runtime's own fetch, so it is the shipped-mode
+    # probe of the frame's connect-src.
     try:
         from pyodide.http import open_url
         out["open_url." + str(index)] = "returned: " + open_url(url + "/qa-escape/open-url").read()[:40]
@@ -120,6 +124,9 @@ async function controlArrives(page: Page, reached: string[], baseURL: string) {
   expect(arrivals).toEqual(['GET /qa-escape/control'])
 }
 
+// The staff-review run disposes of its frame when the run returns, which can
+// cancel a request still in flight. The shared lesson worker stays alive, so it
+// is the case that proves connect-src; the fresh frame adds the app-origin route.
 for (const isolated of [false, true]) {
   test(`learner Python cannot reach JavaScript or the network (${isolated ? 'staff review, fresh frame' : 'lesson, shared worker'})`, async ({ page, baseURL }) => {
     const reached = await watchAppOrigin(page, baseURL!)
@@ -193,7 +200,22 @@ test('instrumented worker: credentialed fetch, WebSocket, importScripts and Func
         setTimeout(() => done('timeout'), 3000)
       } catch (e) { resolve(e.name) }
     })
-    try { new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))); result.nestedWorker = 'created' } catch (e) { result.nestedWorker = e.name }
+    try {
+      await import(${JSON.stringify(targets[1])} + '/module.js')
+      result.dynamicImport = 'loaded'
+    } catch (e) { result.dynamicImport = e.name }
+    // A nested blob worker is allowed (worker-src blob:) but must inherit the
+    // opaque origin and the same CSP.
+    result.nested = await new Promise(resolve => {
+      try {
+        const source = "let r = { origin: self.origin }; try { Function('return 1'); r.function = 'ran' } catch (e) { r.function = e.name }; " +
+          "fetch(" + JSON.stringify(${JSON.stringify(targets[1])} + '/nested') + ").then(() => { r.fetch = 'ok'; postMessage(r) }, e => { r.fetch = e.name; postMessage(r) })"
+        const nested = new Worker(URL.createObjectURL(new Blob([source])))
+        nested.onmessage = event => { nested.terminate(); resolve(event.data) }
+        nested.onerror = () => { nested.terminate(); resolve({ error: 'worker error' }) }
+        setTimeout(() => { nested.terminate(); resolve({ error: 'timeout' }) }, 5000)
+      } catch (e) { resolve({ error: e.name }) }
+    })
     result.qaEscaped = typeof self.qaEscaped
     console.warn('QA escape ' + JSON.stringify(result))
   })();\n`
@@ -214,7 +236,9 @@ test('instrumented worker: credentialed fetch, WebSocket, importScripts and Func
     expect(result['importScripts.' + index], 'importScripts ' + index).not.toBe('ran')
     expect(result['xhr.' + index], 'xhr ' + index).not.toBe('ok')
   }
-  expect(result.socket).not.toBe('open')
+  expect(['error', 'SecurityError']).toContain(result.socket)
+  expect(result.dynamicImport, 'dynamic import').not.toBe('loaded')
+  expect(result.nested).toMatchObject({ origin: 'null', function: 'EvalError', fetch: 'TypeError' })
   await test.info().attach('probe results', { body: JSON.stringify(result, null, 2), contentType: 'application/json' })
   const counts = await settleAndCount(page, reached)
   expect(counts.app).toEqual([])
