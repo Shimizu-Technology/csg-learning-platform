@@ -14,7 +14,8 @@ import { AiFeatureDisclosureSection } from '../components/legal/AiFeatureDisclos
 // Display only. The community-terms acceptance gate keys on CommunityPolicy::VERSION (API), not these dates,
 // so changing a date here never asks existing users to accept again.
 const updatedAt = 'August 17, 2026'
-const privacyUpdatedAt = 'December 18, 2026'
+const privacyUpdatedAt = 'January 2, 2027'
+const termsUpdatedAt = 'January 2, 2027'
 function useLegalContext() {
   const viewer = useAuthContext()
   const school = useSchoolBrand()
@@ -95,7 +96,7 @@ export function PrivacyPolicyPage() {
       <p>When your school enables cohort email, scheduled learner emails default to your saved valid time zone. If no valid time zone is saved, they use your school’s time zone. Your school may also choose to send a specific email on your school’s time zone. Replies to cohort emails go to your school’s support address.</p>
 
       <h2>Service providers and sharing</h2>
-      <p>We do not sell personal information. Information is shared only as needed with service providers that help operate the platform, including Clerk for authentication; Netlify, Render, Neon, and Amazon Web Services for hosting and storage; Expo, Google Firebase, and Apple for mobile delivery and notifications; PostHog for configured product analytics and diagnostics; Resend for email; GitHub for connected coursework; and an approved transcription provider when voice transcription is enabled. Information may also be disclosed when legally required or necessary to protect students, staff, or the service.</p>
+      <p>We do not sell personal information. Information is shared only as needed with service providers that help operate the platform, including Clerk for authentication; Netlify, Render, Neon, and Amazon Web Services for hosting and storage; Expo, Google Firebase, and Apple for mobile delivery and notifications; PostHog for configured product analytics and diagnostics; Resend for email; Stripe for course payments and invoices; GitHub for connected coursework; and an approved transcription provider when voice transcription is enabled. Information may also be disclosed when legally required or necessary to protect students, staff, or the service.</p>
       <p>If you subscribe to a private calendar link in an external calendar app, that calendar provider fetches your eligible schedule events (effective due dates, live classes, office hours, and neutral “1:1 Meeting” bookings) with links back to the signed-in app. Feeds do not include grades, rosters, attendance, notes, learner names in private meetings, or direct meeting join links. Your calendar provider controls refresh timing and may keep events it already downloaded.</p>
 
       {discloseOpenAI && <p>When you use voice dictation, OpenAI processes your audio to create an editable draft.</p>}
@@ -118,7 +119,7 @@ export function PrivacyPolicyPage() {
       <p><strong>Private calendar links:</strong> When your school enables private calendar subscriptions, learners can create, replace, or revoke a private calendar link from <strong>You</strong> in the mobile app or <strong>Profile and settings</strong> on the web. Authorized staff can manage a cohort feed from the cohort schedule. Revoking or replacing a link stops future fetches immediately, though your calendar provider may keep events it already downloaded.</p>
 
       <h2>Younger learners</h2>
-      <p>{brand.productName} is an enrollment-managed educational service and is not directed to children under 13. If a learner is under the age of majority, {brand === hafaClassBrand ? 'their school' : brand.schoolName} may coordinate appropriate enrollment and consent with the learner and their parent or guardian.</p>
+      <p>{brand.productName} is an enrollment-managed educational service and is not directed to children under 13. If a learner is under the age of majority, {brand === hafaClassBrand ? 'their school' : brand.schoolName} may coordinate enrollment, payment, and consent with the learner and their parent or guardian. When a parent or guardian pays for a learner aged 13 to 17, the school keeps the parent or guardian’s name, email address, consent record, and Stripe payment record linked to the learner’s email address and coursework to manage access, support, and billing.</p>
 
       <h2>Changes</h2>
       <p>Material changes will be reflected by a new effective date. When changes affect community participation, users may be asked to accept the updated terms before sharing new content.</p>
@@ -133,7 +134,7 @@ export function TermsPage() {
   if (href) return <PublishedPolicy brand={brand} eyebrow="Community & service" title="Terms and community guidelines" href={href} />
   const schoolName = brand === hafaClassBrand ? 'your school' : brand.schoolName
   return (
-    <LegalShell brand={brand} eyebrow="Community & service" title="Terms and community guidelines" intro={`${brand.productName} is a learning community. These terms keep classroom collaboration useful, respectful, and safe.`}>
+    <LegalShell brand={brand} eyebrow="Community & service" title="Terms and community guidelines" lastUpdated={termsUpdatedAt} intro={`${brand.productName} is a learning community. These terms keep classroom collaboration useful, respectful, and safe.`}>
       <h2>Authorized educational use</h2>
       <p>{brand.productName} is provided to invited {brand === hafaClassBrand ? 'school' : brand.schoolName} students, instructors, and administrators. Keep account access private, provide accurate information, and use the service for legitimate learning, teaching, support, and community activities.</p>
 
@@ -150,7 +151,7 @@ export function TermsPage() {
       <p>Coursework, feedback, and progress views support instruction but do not replace official decisions communicated by {schoolName}. We work to keep the service reliable, but availability may be interrupted for maintenance, security, or circumstances outside our control.</p>
 
       <h2>Third-party services</h2>
-      <p>Some features connect to services such as Clerk, GitHub, YouTube, Apple, Google, and notification or transcription providers. Their own terms may also apply when you use those features.</p>
+      <p>Some features connect to services such as Clerk, Stripe, GitHub, YouTube, Apple, Google, and notification or transcription providers. Their own terms may also apply when you use those features.</p>
 
       <h2>Ending access</h2>
       <p>You may stop using the app or request account deletion. {brand === hafaClassBrand ? 'Your school' : brand.schoolName} may restrict or end access when enrollment ends, these terms are violated, or action is reasonably necessary to protect the community or service. Applicable learning, safety, and legal records may be retained as described in the Privacy Policy.</p>
