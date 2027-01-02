@@ -1,4 +1,5 @@
-import { codeRunnerLanguageForFilename, normalizeCodeRunnerConfig, submissionConfigWithRunner } from '../code-runner';
+import saves from '../../../../fixtures/python-runner-saves.json';
+import { codeRunnerLanguageForFilename, normalizeCodeRunnerConfig, submissionConfigWithRunner, type CodeRunnerLanguage } from '../code-runner';
 
 describe('mobile curriculum code runner settings', () => {
   it('uses JavaScript for JavaScript and TypeScript filenames and Ruby otherwise', () => {
@@ -25,5 +26,16 @@ describe('mobile curriculum code runner settings', () => {
     expect(submissionConfigWithRunner({ runner: { enabled: true, language: 'ruby', starter_code: 'def add', checks } }, { enabled: false, language: 'javascript' }, true)).toEqual({
       runner: { enabled: false, language: 'javascript', starter_code: 'def add', checks },
     });
+  });
+
+  // The API's Python file-format tests replay these payloads (api/test/integration/python_runner_files_test.rb).
+  it('echoes every stored Python runner key, as the API fixtures send it', () => {
+    const stored = saves.stored.submission_config;
+    const fallback = codeRunnerLanguageForFilename(saves.stored.filename);
+    const runner = normalizeCodeRunnerConfig(stored, fallback);
+    expect(runner).toEqual({ enabled: true, language: 'ruby' });
+    expect(submissionConfigWithRunner(stored, runner, true)).toEqual(saves.phone_python_to_ruby.submission_config);
+    const keepsPython = { ...runner, language: 'python' as CodeRunnerLanguage };
+    expect(submissionConfigWithRunner(stored, keepsPython, true)).toEqual(saves.phone_rename.submission_config);
   });
 });

@@ -63,6 +63,17 @@ class ContentBlockTest < ActiveSupport::TestCase
     assert_equal({ "runner" => { "language" => "ruby" } }, block.reload.submission_config)
   end
 
+  test "a Python runner keeps its file fields in step, and an oversized starter gets one message" do
+    block = @lesson.content_blocks.create!(block_type: :exercise, position: 0, submission_type: :text_submission, filename: "receipt.py",
+      submission_config: { runner: { enabled: true, language: "python", starter_code: "total = 0" } })
+    assert_equal({ "enabled" => true, "language" => "python", "starter_code" => "total = 0", "entry_path" => "receipt.py",
+                   "files" => [ { "path" => "receipt.py", "content" => "total = 0" } ] }, block.runner_config)
+
+    assert_not block.update(submission_config: { runner: { enabled: true, language: "python", starter_code: "x" * 20_001 } })
+    assert_equal [ "Submission config runner starter code must be 20,000 characters or fewer" ], block.errors.full_messages
+    assert_equal "total = 0", block.reload.runner_config.dig("files", 0, "content")
+  end
+
   test "runner config refuses malformed shapes, oversized code, duplicate ids, too many checks and other languages" do
     check = ->(id = "c1", **overrides) { { "id" => id, "name" => "Check", "code" => "assert true" }.merge(overrides.stringify_keys) }
     invalid = {
