@@ -20,7 +20,7 @@ class RecordingPlay < ApplicationRecord
     {
       total: totals.values.sum, anonymous: totals.fetch(true, 0),
       former: totals.fetch(false, 0) - named.count,
-      students: counts.first(25).map { |id, count| { name: names.fetch(id).full_name, plays: count } },
+      students: counts.first(25).map { |id, count| { id: id, name: names.fetch(id).full_name, plays: count } },
       next_after: counts.size > 25 ? counts.keys[24] : nil,
       since: plays.minimum(:created_at)
     }

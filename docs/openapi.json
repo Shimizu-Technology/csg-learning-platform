@@ -13806,10 +13806,14 @@
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
+                      "id",
                       "name",
                       "plays"
                     ],
                     "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
                       "name": {
                         "type": "string"
                       },

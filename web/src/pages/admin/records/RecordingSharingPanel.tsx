@@ -5,6 +5,7 @@ import { api, type RecordingSharing } from '../../../lib/api'
 import type { RecordingDetail } from '../../../types/api'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/shared/Modal'
+import { RecordLink } from '../../../components/shared/RecordLink'
 import { formatShortDate } from '../../../lib/format'
 import { Section } from './RecordParts'
 
@@ -90,7 +91,13 @@ function Sharing({ detail }: { detail: RecordingDetail }) {
           <Button variant="quiet" disabled={busy} onClick={() => setRefresh(n => n + 1)}><RefreshCw className="size-4" />Refresh</Button>
         </div>
         <p className="text-ink-secondary">Five seconds of playback or a whole shorter clip. Replays count.{stats.since && ` First play on ${formatShortDate(stats.since)}.`}</p>
-        <ul className="divide-y divide-line">{stats.students.map((row, i) => <li className="flex justify-between gap-3 py-2" key={i}><span className="[overflow-wrap:anywhere]">{row.name}</span><strong>{row.plays}</strong></li>)}</ul>
+        <ul className="divide-y divide-line">
+          {stats.students.map(row => <li className="flex items-center justify-between gap-3 py-2" key={row.id}>
+            <RecordLink record={{ type: 'student', id: row.id, cohortId: cohort, tab: 'learning' }}
+              variant="plain" touchTarget className="min-w-0 [overflow-wrap:anywhere]">{row.name}</RecordLink>
+            <strong>{row.plays}</strong>
+          </li>)}
+        </ul>
         {stats.former > 0 && <p>Former students · {stats.former}</p>}
         {stats.next_after && <Button disabled={busy} onClick={more}>Show more</Button>}
       </>}

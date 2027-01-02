@@ -965,7 +965,7 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     stats = response.parsed_body.fetch("stats")
     assert_equal 3, stats["total"]
     assert_equal 1, stats["anonymous"]
-    assert_equal [ { "name" => @dual_learner.full_name, "plays" => 2 } ], stats["students"]
+    assert_equal [ { "id" => @dual_learner.id, "name" => @dual_learner.full_name, "plays" => 2 } ], stats["students"]
     patch path, headers: staff, params: args.merge(operation: "replace", revision: link["revision"]), as: :json
     assert_response :success
     replacement = response.parsed_body["token"]

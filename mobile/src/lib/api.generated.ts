@@ -14137,6 +14137,7 @@ export interface components {
                 anonymous: number;
                 former: number;
                 students: {
+                    id: number;
                     name: string;
                     plays: number;
                 }[];

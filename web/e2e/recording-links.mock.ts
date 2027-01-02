@@ -56,7 +56,7 @@ for (const width of [1280, 390]) {
           token = body.operation === 'revoke' ? null : String(version).repeat(43)
         }
         return route.fulfill({ json: { revision: String(version), eligible: true, token, stats: {
-          total: 3, anonymous: 1, former: 0, students: [{ name: 'Demo Learner', plays: 2 }],
+          total: 3, anonymous: 1, former: 0, students: [{ id: 31, name: 'Demo Learner', plays: 2 }],
         } } })
       }
       if (path.endsWith('/public_recording/resolve')) {
@@ -72,6 +72,8 @@ for (const width of [1280, 390]) {
     const toggle = page.getByRole('switch', { name: 'Share with a link' })
     await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 15000 })
     await expect(page.getByText('3 web plays')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Demo Learner' }))
+      .toHaveAttribute('href', /^\/admin\/cohorts\/11\/students\/31\/learning(?:\?|$)/)
     await toggle.click()
     await page.getByRole('button', { name: 'Cancel' }).click()
     expect(token).toBeNull()
