@@ -111,8 +111,15 @@ module LessonSerialization
           knowledge_check: knowledge_checks_enabled ? knowledge_check_json(check, knowledge_check_attempt_map, staff_viewer: staff_viewer) : nil
         }
 
+        # A Python exercise's checks revision (other blocks leave the key out).
+        # The web page sends it back on submit, so the snapshot can record
+        # whether the page had the stored checks.
+        checks_revision = PythonSubmissionSnapshot.revision_for(cb)
+        block[:runner_checks_revision] = checks_revision if checks_revision
+
         if context&.observer?
           block[:submission_config] = {}
+          block.delete(:runner_checks_revision)
           block[:metadata] = cb.optional_extra? ? { optional_extra: true } : {}
           block[:s3_video_key] = nil
         end

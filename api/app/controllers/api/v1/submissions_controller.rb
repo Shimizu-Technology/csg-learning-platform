@@ -10,6 +10,7 @@ module Api
       REDO_FEEDBACK_REQUIRED = "Write feedback before choosing Redo, so the student knows what to change.".freeze
       GRADE_INVALID = "Grade must be A, B, C or R.".freeze
       PASS_REDO_GRADE_INVALID = "Grade must be Pass or Redo.".freeze
+      PYTHON_EVIDENCE_LOCKED = "Staff can't change a Python submission's code, files or notes. Grades and feedback still save.".freeze
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
@@ -118,6 +119,7 @@ module Api
 
           existing = submission.latest_attempt
           submission.num_submissions = existing.num_submissions + 1 if existing
+          submission.capture_runner_snapshot(loaded_checks_revision: params[:loaded_checks_revision])
           if submission.save
             if GithubIssueDeliveryPlanner.enabled_for?(submission.enrollment&.cohort, school: scoped_school_features)
               GithubIssueDeliveryPlanner.obsolete_pending!(
@@ -177,7 +179,13 @@ module Api
             return
           end
           raise SupersededAttempt unless @submission.latest_attempt&.id == @submission.id
+          if current_school_staff? && @submission.python_evidence? && staff_python_evidence_change?
+            render json: { errors: [ PYTHON_EVIDENCE_LOCKED ] }, status: :unprocessable_entity
+            return
+          end
           @submission.assign_attributes(submission_update_params)
+          # A learner edit rebuilds the snapshot from the stored exercise.
+          @submission.capture_runner_snapshot(loaded_checks_revision: params[:loaded_checks_revision]) unless current_school_staff?
           return unless validate_submission_content!(@submission)
           if @submission.save
             if @submission.saved_changes.except("updated_at").any?
@@ -594,6 +602,23 @@ module Api
                       :commit_sha, :notes)
       end
 
+      # A staff update that would change a snapshotted attempt's evidence: its
+      # code (text), its notes, or its file or entry name. Each sent value is
+      # compared with the stored one as it is, so an identical echo passes and
+      # null and "" notes are different values.
+      def staff_python_evidence_change?
+        sent = params.to_unsafe_h
+        stored = {
+          "text" => @submission.text,
+          "notes" => @submission.notes,
+          "files" => @submission.runner_snapshot["files"],
+          "entry_path" => @submission.runner_snapshot["entry_path"]
+        }
+        stored.any? { |field, value| sent.key?(field) && plain_json(sent[field]) != value }
+      end
+
+      def plain_json(value) = JSON.parse(JSON.generate(value))
+
       def requested_grading_base_updated_at
         value = params[:base_submission_updated_at]
         if value.blank?
@@ -659,10 +684,16 @@ module Api
           language_hint: submission.content_block.metadata.is_a?(Hash) ? submission.content_block.metadata["language"] : nil
         }
 
+        # The server-built Python snapshot. Submissions from before the release
+        # and other languages leave the key out, so their responses don't
+        # change. Observers get it without the check code.
+        json[:runner_snapshot] = submission.runner_snapshot if submission.runner_snapshot.present?
+
         if current_school_observer?
           json[:github_issue_url] = nil
           json[:github_code_url] = nil
           json[:submission_config] = {}
+          json[:runner_snapshot] = PythonSubmissionSnapshot.without_checks(submission.runner_snapshot) if json.key?(:runner_snapshot)
         end
         json[:rubric] = rubric_json(submission)
         json[:github_checks] = GithubCheckRunSerializer.collection_json(submission) if include_github_checks

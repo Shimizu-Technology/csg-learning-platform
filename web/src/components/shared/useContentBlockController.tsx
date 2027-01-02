@@ -308,6 +308,9 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
     const payload = {
       cohort_id: cohortId,
       ...(usesTextSubmission ? textFields : {}),
+      // The checks this page loaded, so the server's snapshot can record whether
+      // they were the stored ones. The server never takes checks from the page.
+      ...(usesTextSubmission && pythonRunner && block.runner_checks_revision ? { loaded_checks_revision: block.runner_checks_revision } : {}),
       ...(usesRepoArtifactSubmission ? {
         repo_url: repoUrl.trim(),
         pr_url: prUrl.trim(),

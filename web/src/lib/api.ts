@@ -1774,12 +1774,12 @@ export const api = {
     fetchApi<GithubChecksResponse>(`/api/v1/submissions/${id}/github_checks`),
   refreshSubmissionGithubChecks: (id: number) =>
     fetchApi<GithubChecksResponse>(`/api/v1/submissions/${id}/github_checks`, { method: 'POST' }),
-  createSubmission: (data: { content_block_id: number; cohort_id?: number; text?: string; github_issue_url?: string; github_code_url?: string; repo_url?: string; pr_url?: string; live_url?: string; branch?: string; commit_sha?: string; notes?: string }) =>
+  createSubmission: (data: { content_block_id: number; cohort_id?: number; text?: string; loaded_checks_revision?: string; github_issue_url?: string; github_code_url?: string; repo_url?: string; pr_url?: string; live_url?: string; branch?: string; commit_sha?: string; notes?: string }) =>
     fetchApi<SubmissionResponse>('/api/v1/submissions', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  updateSubmission: (id: number, data: { cohort_id?: number; text?: string; repo_url?: string; pr_url?: string; live_url?: string; branch?: string; commit_sha?: string; notes?: string }) =>
+  updateSubmission: (id: number, data: { cohort_id?: number; text?: string; loaded_checks_revision?: string; repo_url?: string; pr_url?: string; live_url?: string; branch?: string; commit_sha?: string; notes?: string }) =>
     fetchApi<SubmissionResponse>(`/api/v1/submissions/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   gradeSubmission: (
     id: number,

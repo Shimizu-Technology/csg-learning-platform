@@ -361,6 +361,29 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
     assert_equal [ @submission.id ], read("/cohorts/#{@cohort.id}/modules/#{@mod.id}/submissions").fetch("submissions").pluck("id")
   end
 
+  test "observers read a Python submission's snapshot without its checks, and the lesson without its checks revision" do
+    checks = [ { "id" => "total", "name" => "Adds the total", "code" => "assert SECRET_CHECK" } ]
+    @block.update!(filename: "receipt.py", submission_config: { runner: { enabled: true, language: "python", checks: checks } })
+    @submission.update!(runner_snapshot: PythonSubmissionSnapshot.build(filename: @block.filename, submission_config: @block.submission_config,
+      text: @submission.text, loaded_checks_revision: nil))
+
+    get "/api/v1/submissions/#{@submission.id}", headers: headers_for(@admin)
+    assert_response :success
+    assert_equal checks, body.dig("submission", "runner_snapshot", "checks")
+
+    shown = read("/submissions/#{@submission.id}").dig("submission", "runner_snapshot")
+    assert_equal [ "receipt.py", "pyodide-314.0.3", "not_known" ], [ shown["entry_path"], shown.dig("engine", "id"), shown["loaded_checks"] ]
+    refute shown.key?("checks")
+    listed = read("/submissions?cohort_id=#{@cohort.id}").fetch("submissions").find { |row| row["id"] == @submission.id }
+    refute listed.fetch("runner_snapshot").key?("checks")
+    refute read("/lessons/#{@lesson.id}").dig("lesson", "content_blocks").find { |block| block["id"] == @block.id }.key?("runner_checks_revision")
+    [ "/submissions/#{@submission.id}", "/submissions?cohort_id=#{@cohort.id}", "/lessons/#{@lesson.id}",
+      "/grading_queue?filter=all", "/cohorts/#{@cohort.id}/modules/#{@mod.id}/submissions" ].each do |path|
+      read(path)
+      refute_includes response.body, "SECRET_CHECK", path
+    end
+  end
+
   test "communication audiences exclude observer and meetings have no join links" do
     scope = SchoolContext.resolve(user: @observer, selector: @school.slug)
     refute scope.staff?

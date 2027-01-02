@@ -117,8 +117,46 @@ class Submission < ApplicationRecord
   validates :user_id, presence: true
   validates :github_repository_id, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
   validate :preserve_captured_github_revision, on: :update
+  validate :runner_snapshot_holds_text, if: -> { runner_snapshot.present? }
+
+  # Builds the Python snapshot from the exercise as stored right now (a fresh
+  # read, not the request's copy of the block). Only the learner create and
+  # edit paths call this: source, file, entry name, language and checks change
+  # together.
+  #
+  # - A Python exercise (runner on) gets a snapshot.
+  # - An attempt that already has one keeps being rebuilt while the exercise
+  #   is still Python, also after its runner is turned off or its checks are
+  #   deleted (the checks are then an empty list), so an edit never erases
+  #   the evidence.
+  # - Once the exercise is another language, the snapshot is cleared.
+  def capture_runner_snapshot(loaded_checks_revision: nil)
+    filename, config, metadata = ContentBlock.uncached { ContentBlock.where(id: content_block_id).pick(:filename, :submission_config, :metadata) }
+    language = { filename: filename, metadata: metadata }
+    python = PythonSubmissionSnapshot.applies?(config, **language) ||
+      (runner_snapshot_in_database.present? && PythonSubmissionSnapshot.python?(config, **language))
+    self.runner_snapshot = if python
+      PythonSubmissionSnapshot.build(filename: filename, submission_config: config, metadata: metadata, text: text,
+        loaded_checks_revision: loaded_checks_revision)
+    end
+  end
+
+  # A snapshotted attempt's code, file and notes are the learner's evidence.
+  # Only the stored row decides: attempts from before the release (no
+  # snapshot) keep today's staff edits, whatever the block is now.
+  def python_evidence?
+    runner_snapshot_in_database.present?
+  end
 
   private
+
+  # The snapshot's one file is the submission text, so neither changes alone.
+  def runner_snapshot_holds_text
+    files = runner_snapshot.is_a?(Hash) ? runner_snapshot["files"] : nil
+    return if files.is_a?(Array) && files.length == 1 && files.first.is_a?(Hash) && files.first["content"] == text.to_s
+
+    errors.add(:runner_snapshot, "must hold the submitted text")
+  end
 
   def preserve_captured_github_revision
     return if github_revision_in_database.blank?
