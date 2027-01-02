@@ -701,3 +701,13 @@ using `[data-testid="code-workspace"][data-block-id="<id>"]`.
 | `code-workspace-reset` | Reset starter code inside More. Enabled for an edited starter before first submission. |
 | `code-workspace-explanation` | Your explanation, including any requested output. Five rows initially, counter from 4,500, maximum 5,000 characters. |
 | `code-workspace-submit` | Submit code and explanation |
+
+## Python escape attempts
+
+`python-escape.spec.ts` runs learner Python in the unmodified shipped runtime, in the shared lesson worker and in a fresh staff-review frame, and attempts to reach JavaScript and the network. The attempts are the Function constructor through `pyodide_js`, the `js` module, `loadBinaryFile`, `open_url` and `pyfetch`, aimed at the app origin and at a loopback counter. A test-only probe prepended to the exact worker bundle also tries credentialed `fetch`, XHR, `importScripts`, `WebSocket`, `eval` and `Function`. Every request must be absent from both watchers, and a control fetch from the test page proves the watchers count. It needs only a Vite dev server, with no database or Rails:
+
+```sh
+mkdir -p .qa-local && echo '{"web_port": 5391}' > .qa-local/state.json
+(cd web && npx vite --host 127.0.0.1 --port 5391 --strictPort) &   # claim it with dev-lifecycle
+cd web && QA_SPEC=python-escape.spec.ts npx playwright test --config ../scripts/qa/playwright.config.ts
+```
