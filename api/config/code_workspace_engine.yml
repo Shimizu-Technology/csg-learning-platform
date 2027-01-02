@@ -1,0 +1,9 @@
+# The code-runner engine: the `@shimizu/hafa-runtime` build that web/package.json installs, and
+# every build a lesson page may still be running. Change it only together with web/package.json and
+# web/package-lock.json, in one PR. web/src/runtime/enginePin.test.ts checks that the three agree.
+current: "0.1.0-proto.1"
+builds:
+  "0.1.0-proto.1":
+    pyodide: "314.0.3"
+    ruby: "2.9.3-2.9.4"
+    quickjs: "0.32.0"

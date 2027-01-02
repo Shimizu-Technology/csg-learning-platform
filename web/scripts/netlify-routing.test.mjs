@@ -118,3 +118,9 @@ assert.match(netlify, /for = "\/\.well-known\/apple-app-site-association"\s+\[he
 const pythonHeaders = netlify.split('[[headers]]').find(section => section.includes('for = "/assets/pyodide/*"'))
 assert.match(pythonHeaders ?? '', /Access-Control-Allow-Origin = "\*"/)
 assert.match(pythonHeaders ?? '', /Cache-Control = "public, max-age=31536000, immutable"/)
+
+// An opaque frame asks for every runtime file with `Origin: null`, so the whole folder needs these.
+const runtimeHeaders = netlify.split('[[headers]]').find(section => section.includes('for = "/assets/runtime/*"'))
+assert.match(runtimeHeaders ?? '', /Access-Control-Allow-Origin = "\*"/)
+assert.match(runtimeHeaders ?? '', /Cross-Origin-Resource-Policy = "cross-origin"/)
+assert.match(runtimeHeaders ?? '', /Cache-Control = "public, max-age=31536000, immutable"/)
