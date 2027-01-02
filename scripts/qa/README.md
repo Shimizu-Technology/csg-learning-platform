@@ -706,8 +706,14 @@ using `[data-testid="code-workspace"][data-block-id="<id>"]`.
 
 `python-escape.spec.ts` runs learner Python in the unmodified shipped runtime, in the shared lesson worker and in a fresh staff-review frame, and attempts to reach JavaScript and the network. The attempts are the Function constructor through `pyodide_js`, the `js` module, `loadBinaryFile`, `open_url` and `pyfetch`, aimed at the app origin and at a loopback counter. A test-only probe prepended to the exact worker bundle also tries credentialed `fetch`, XHR, `importScripts`, `WebSocket`, `eval` and `Function`. Every request must be absent from both watchers, and a control fetch from the test page proves the watchers count. It needs only a Vite dev server, with no database or Rails:
 
+If a harness is already running (`.qa-local/state.json` exists), reuse its Vite server and leave that file alone. Never overwrite it, because it holds the harness's database and process ownership. Otherwise, create a Vite-only state file:
+
 ```sh
-mkdir -p .qa-local && echo '{"web_port": 5391}' > .qa-local/state.json
-(cd web && npx vite --host 127.0.0.1 --port 5391 --strictPort) &   # claim it with dev-lifecycle
+if [ -e .qa-local/state.json ]; then
+  echo "Reusing the running harness on port $(python3 -c 'import json; print(json.load(open(".qa-local/state.json"))["web_port"])')"
+else
+  mkdir -p .qa-local && printf '{"web_port": 5391}\n' > .qa-local/state.json
+  (cd web && npx vite --host 127.0.0.1 --port 5391 --strictPort) &   # claim it with dev-lifecycle; stop it and delete the file afterwards
+fi
 cd web && QA_SPEC=python-escape.spec.ts npx playwright test --config ../scripts/qa/playwright.config.ts
 ```
