@@ -1,3 +1,4 @@
+import { useId, useLayoutEffect, useRef } from 'react'
 import { useExerciseFullSize } from './useExerciseFullSize'
 import { preparePython } from '../../lib/pythonPreload'
 import { pythonFilename } from '../../python/pythonFilename'
@@ -243,18 +244,11 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 />
               )}
               {pythonRunner && (
-                <label className="block">
-                  <span className="mb-1 block text-sm font-semibold text-ink">Your explanation</span>
-                  <textarea
-                    data-testid="code-workspace-explanation"
-                    value={submissionNotes}
-                    onChange={(event) => handleDraftChange(() => setSubmissionNotes(event.target.value))}
-                    disabled={workLocked || isSubmitting}
-                    rows={3}
-                    placeholder="Include any output or explanation the exercise asks for."
-                    className="app-control block w-full resize-y text-base sm:text-sm"
-                  />
-                </label>
+                <PythonExplanation
+                  value={submissionNotes}
+                  onChange={(value) => handleDraftChange(() => setSubmissionNotes(value))}
+                  disabled={workLocked || isSubmitting}
+                />
               )}
               {submissionStatusMessage}
               <div className={aiGradingDisclosure ? 'flex flex-wrap items-center justify-between gap-3' : 'flex items-center justify-end'}>
@@ -403,5 +397,48 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
         </div>
       )}
     </>
+  )
+}
+
+const EXPLANATION_LIMIT = 5000
+
+function PythonExplanation({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled: boolean }) {
+  const field = useRef<HTMLTextAreaElement>(null)
+  const counterId = useId()
+  const showCounter = value.length >= EXPLANATION_LIMIT - 500
+
+  // Older WebKit needs an explicit height for typed text and restored drafts.
+  useLayoutEffect(() => {
+    const input = field.current
+    if (!input || window.CSS?.supports?.('field-sizing', 'content')) return
+    input.style.height = 'auto'
+    if (input.scrollHeight > input.clientHeight) {
+      input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`
+    }
+  }, [value])
+
+  return (
+    <div>
+      <label className="block">
+        <span className="mb-1 block text-sm font-semibold text-ink">Your explanation</span>
+        <textarea
+          ref={field}
+          data-testid="code-workspace-explanation"
+          aria-describedby={showCounter ? counterId : undefined}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          disabled={disabled}
+          rows={5}
+          maxLength={EXPLANATION_LIMIT}
+          placeholder="Include any output or explanation the exercise asks for."
+          className="app-control block min-h-[calc(5lh+1.25rem+2px)] w-full field-sizing-content resize-y text-base sm:text-sm"
+        />
+      </label>
+      {showCounter && (
+        <p id={counterId} className="mt-1 text-right text-xs tabular-nums text-ink-muted">
+          {value.length.toLocaleString('en-US')} / {EXPLANATION_LIMIT.toLocaleString('en-US')} characters
+        </p>
+      )}
+    </div>
   )
 }

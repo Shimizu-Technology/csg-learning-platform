@@ -193,6 +193,27 @@ describe('submission drafts', () => {
     document.body.innerHTML = ''
   })
 
+  it('labels the five-row Python explanation and describes its character count only near the limit', async () => {
+    const block = checkpoint({ submission_config: { runner: { enabled: true, language: 'python' } } })
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<ContentBlockRenderer block={block} cohortId={2} />))
+    const field = container.querySelector<HTMLTextAreaElement>('[data-testid="code-workspace-explanation"]')!
+    expect(field.rows).toBe(5)
+    expect(field.maxLength).toBe(5000)
+    for (const length of [4499, 4500, 5000, 0]) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'a'.repeat(length))
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(field.closest('label')?.querySelector('span')?.textContent).toBe('Your explanation')
+      const counter = field.getAttribute('aria-describedby')
+      if (length < 4500) expect(counter).toBeNull()
+      else expect(container.querySelector(`[id="${counter}"]`)?.textContent).toBe(`${length.toLocaleString('en-US')} / 5,000 characters`)
+    }
+    act(() => root.unmount())
+  })
+
   it('restores an explanation-only edit, retains it after a failed PATCH and discards both fields together', async () => {
     const key = 'csg-learn:submission-draft:v1:me:2:138'
     const notes = 'The answer is seven.\n\nI counted twice.'

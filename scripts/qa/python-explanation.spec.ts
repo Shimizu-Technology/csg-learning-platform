@@ -22,7 +22,15 @@ test('Python code and explanation survive editing, staff review and redo', async
       'amounts = [', ...Array.from({ length: 56 }, (_, i) => `    ${i % 8 === 0 ? 1 : 0},`),
       ']', 'total = sum(amounts)', 'print(total)',
     ].join('\n')
-    const notes = 'Output: 7\n\nI printed the total. I checked the result by hand.'
+    const notes = [
+      'Run 1: 3 + 4 = 7',
+      'Run 2: 0 + 7 = 7',
+      'Run 3: 9 + (-2) = 7',
+      'Run 4: 2 + 5 = 7',
+      '',
+      'I tried zero and a negative number. I checked each total by hand.',
+      'Self-score: 4/4',
+    ].join('\n')
     const editor = (action?: 'focus' | { paste: string }) => control('editor').evaluate((el, command) => {
       type Editor = {
         getDomNode(): HTMLElement
@@ -78,9 +86,29 @@ test('Python code and explanation survive editing, staff review and redo', async
 
     await page.goto(lesson)
     await enterCode(source)
+    await expect(explanation).toHaveAccessibleName('Your explanation')
+    await expect(explanation).toHaveAttribute('rows', '5')
+    await expect(explanation).toHaveAttribute('maxlength', '5000')
+    const height = () => explanation.evaluate(el => el.clientHeight)
+    const initialHeight = await height()
+    await explanation.fill('x'.repeat(4499))
+    await expect(explanation).toHaveAccessibleDescription('')
+    await explanation.press('End')
+    await page.keyboard.insertText('x')
+    await expect(explanation).toHaveAccessibleDescription('4,500 / 5,000 characters')
+    await explanation.fill('x'.repeat(5000))
+    await page.keyboard.insertText('!')
+    await expect(explanation).toHaveValue('x'.repeat(5000))
+    await expect(explanation).toHaveAccessibleDescription('5,000 / 5,000 characters')
+    await explanation.clear()
+    await expect.poll(height).toBe(initialHeight)
     await explanation.fill(notes)
+    await expect(explanation).toHaveAccessibleDescription('')
+    await expect.poll(height).toBeGreaterThan(initialHeight)
     await page.reload()
     await checkDraft(source, notes)
+    await expect.poll(height).toBeGreaterThan(initialHeight)
+    expect(await explanation.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
     await control('run-checks').click()
     await expect(block.locator('[data-check-status=passed]')).toHaveCount(2, { timeout: 20000 })
     const first = await submit('POST', source, notes)

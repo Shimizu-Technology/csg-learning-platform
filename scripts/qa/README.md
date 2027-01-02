@@ -675,5 +675,5 @@ using `[data-testid="code-workspace"][data-block-id="<id>"]`.
 | `code-workspace-check` | One row per check with `data-check-id` and `data-check-status` of `passed`, `failed`, `not-run` or `error`. A broken check reports `error`, an assertion failure reports `failed`. |
 | `code-workspace-fullsize`, `code-workspace-more` | Full size (Escape exits) and the More menu button |
 | `code-workspace-reset` | Reset starter code inside More. Enabled for an edited starter before first submission. |
-| `code-workspace-explanation` | Your explanation, including any requested output |
+| `code-workspace-explanation` | Your explanation, including any requested output. Five rows initially, counter from 4,500, maximum 5,000 characters. |
 | `code-workspace-submit` | Submit code and explanation |
