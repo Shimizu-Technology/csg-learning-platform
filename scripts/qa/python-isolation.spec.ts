@@ -172,7 +172,10 @@ test.describe('Staff Batch Review', () => {
     const base = new URL('.', (await asset).url())
     expect(base.origin).toBe(new URL(baseURL).origin)
     expect(base.pathname).toMatch(/^\/assets\/pyodide\/[a-f0-9]{12}\/$/)
-    const policy = await page.locator('iframe[title="Python runtime"]').evaluate(frame => {
+    const runtime = page.locator('iframe[title="Python runtime"]')
+    await expect(runtime).toHaveAttribute('sandbox', 'allow-scripts')
+    await expect(runtime).toHaveAttribute('referrerpolicy', 'no-referrer')
+    const policy = await runtime.evaluate(frame => {
       const doc = new DOMParser().parseFromString((frame as HTMLIFrameElement).srcdoc, 'text/html')
       return doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content')
     })
@@ -188,6 +191,8 @@ test.describe('Staff Batch Review', () => {
       localStorage.setItem('qa-review', 'present')
       document.cookie = 'qa-review=present; Path=/; SameSite=Strict'
     })
+    // These markers check that the review page keeps its state. The cookie
+    // assertion runs in the parent page and says nothing about worker reads.
     const markers = () => page.evaluate(() => ({
       url: location.href,
       document: document.documentElement.dataset.qaReview,
