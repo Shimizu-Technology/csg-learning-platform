@@ -308,6 +308,7 @@ export function CodeEditor({
       <div
         ref={containerRef}
         data-code-editor=""
+        data-testid="code-editor"
         onBlur={handleContainerBlur}
         className="min-w-0 rounded-xl overflow-hidden border border-code-line bg-code-bg focus-within:border-focus focus-within:ring-2 focus-within:ring-focus"
         style={{ minHeight, height: height || minHeight }}

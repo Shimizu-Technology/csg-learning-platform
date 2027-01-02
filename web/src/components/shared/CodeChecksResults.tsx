@@ -4,9 +4,16 @@ import { codeChecksSummary, type CodeChecksRun } from '../../lib/codeChecks'
 /** One line per check: pass, fail or timed out, with the failure message. */
 export function CodeChecksList({ run, className = '' }: { run: CodeChecksRun; className?: string }) {
   return (
-    <ul aria-label="Check results" className={`divide-y divide-line rounded-xl border border-line bg-surface-sunken ${className}`}>
+    <ul data-testid="code-check-results" aria-label="Check results" className={`divide-y divide-line rounded-xl border border-line bg-surface-sunken ${className}`}>
       {run.results.map((result) => (
-        <li key={result.id} data-check-result={result.skipped ? 'skipped' : result.passed ? 'passed' : result.timedOut ? 'timed_out' : 'failed'} className="flex min-w-0 items-start gap-2 px-3 py-2 text-sm">
+        <li
+          key={result.id}
+          data-testid="code-check-result"
+          data-check-id={result.id}
+          data-check-state={result.skipped ? 'not-run' : result.passed ? 'passed' : 'failed'}
+          data-check-result={result.skipped ? 'skipped' : result.passed ? 'passed' : result.timedOut ? 'timed_out' : 'failed'}
+          className="flex min-w-0 items-start gap-2 px-3 py-2 text-sm"
+        >
           {result.skipped ? (
             <MinusCircle className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
           ) : result.passed ? (

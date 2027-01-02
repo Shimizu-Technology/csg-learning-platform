@@ -54,12 +54,16 @@ it('starts from the starter code, can reset it, and runs the checks against the 
 
   const solution = 'function add(a, b) {\n  return a + b\n}'
   await act(async () => type(solution))
+  for (const id of ['code-editor', 'code-run', 'code-run-checks', 'code-output', 'code-run-status', 'code-reset-starter', 'submission-submit']) {
+    expect(container.querySelector(`[data-testid="${id}"]`)).toBeTruthy()
+  }
   expect(button('Reset starter code')).toBeTruthy()
 
   runCodeChecks.mockResolvedValue(summarizeCodeChecks([{ id: 'c1', name: 'Adds', passed: true, timedOut: false, error: null, stdout: '', durationMs: 2 }]))
   await act(async () => button('Run checks')!.click())
   expect(runCodeChecks).toHaveBeenCalledWith(expect.objectContaining({ language: 'javascript', code: solution, checks: CHECKS }))
   expect(container.textContent).toContain('1 of 1 check passed')
+  expect(container.querySelector('[data-testid="code-check-results"] [data-testid="code-check-result"][data-check-id="c1"][data-check-state="passed"]')).toBeTruthy()
 
   await act(async () => button('Reset starter code')!.click())
   expect(editor().value).toBe(STARTER)

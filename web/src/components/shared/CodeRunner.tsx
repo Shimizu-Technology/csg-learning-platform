@@ -190,12 +190,12 @@ export function CodeRunner({ code, language, filename, timeoutMs, checks = NO_CH
           <span className="rounded-md bg-surface-sunken px-2 py-0.5 text-xs font-normal text-ink-muted">{languageLabel}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" className="min-h-11 min-w-20" onClick={running ? handleStop : handleRun} disabled={!running && (!code.trim() || codeChecks.running)}>
+          <Button data-testid={running ? 'code-stop' : 'code-run'} variant="secondary" size="sm" className="min-h-11 min-w-20" onClick={running ? handleStop : handleRun} disabled={!running && (!code.trim() || codeChecks.running)}>
             {running ? <Square className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
             {running ? 'Stop' : 'Run'}
           </Button>
           {checks.length > 0 && (
-            <Button variant="secondary" size="sm" className="min-h-11" onClick={() => void handleChecks()} disabled={!code.trim() || codeChecks.running || running}>
+            <Button data-testid="code-run-checks" variant="secondary" size="sm" className="min-h-11" onClick={() => void handleChecks()} disabled={!code.trim() || codeChecks.running || running}>
               {codeChecks.running
                 ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 : <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -204,7 +204,7 @@ export function CodeRunner({ code, language, filename, timeoutMs, checks = NO_CH
           )}
         </div>
       </div>
-      <div role="status" aria-atomic="true" className="min-h-24 bg-code-bg px-3 py-3 font-mono text-xs leading-6 text-code-ink">
+      <div data-testid="code-output" role="status" aria-atomic="true" className="min-h-24 bg-code-bg px-3 py-3 font-mono text-xs leading-6 text-code-ink">
         {runState.status === 'running' && (
           <div className="flex items-center gap-2 text-ink-muted">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -219,7 +219,7 @@ export function CodeRunner({ code, language, filename, timeoutMs, checks = NO_CH
         {runState.stderr && <pre className="whitespace-pre-wrap break-words text-danger-ink">{runState.stderr}</pre>}
       </div>
       <div className="flex items-center justify-between border-t border-code-line bg-code-header px-3 py-1.5 text-xs tabular-nums text-ink-muted">
-        <span>{running ? 'Running' : runState.status === 'timeout' ? 'Stopped' : runState.status === 'error' ? 'Finished with errors' : runState.status === 'success' ? 'Finished' : 'Ready'}</span>
+        <span data-testid="code-run-status">{running ? 'Running' : runState.status === 'timeout' ? 'Stopped' : runState.status === 'error' ? 'Finished with errors' : runState.status === 'success' ? 'Finished' : 'Ready'}</span>
         <span>{runState.durationMs === null ? `${limit / 1000} s limit` : `${runState.durationMs}ms`}</span>
       </div>
       {language === 'python' && (

@@ -206,7 +206,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
               )}
               {canResetStarter && (
                 <div className="flex justify-end">
-                  <Button variant="quiet" size="sm" onClick={resetStarterCode}>
+                  <Button data-testid="code-reset-starter" variant="quiet" size="sm" onClick={resetStarterCode}>
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     Reset starter code
                   </Button>
@@ -226,6 +226,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 {aiGradingDisclosure}
                 <Button
                   className={aiGradingDisclosure ? 'ml-auto' : undefined}
+                  data-testid="submission-submit"
                   onClick={() => void handleSubmit()}
                   disabled={workLocked || isSubmitting || !submissionText.trim()}
                 >
