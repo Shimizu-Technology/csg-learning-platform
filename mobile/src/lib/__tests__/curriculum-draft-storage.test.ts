@@ -22,6 +22,12 @@ describe('curriculum editor draft storage', () => {
     await expect(loadLessonEditorDraft(7, 101)).resolves.toBeNull();
   });
 
+  it.each(['python', 'future-lang'])('restores drafts with a read-only %s runner', async (language) => {
+    const runner = { enabled: false, language };
+    await saveLessonEditorDraft(7, 101, { ...fields, runner }, 'v1');
+    await expect(loadLessonEditorDraft(7, 101)).resolves.toMatchObject({ runner });
+  });
+
   it('removes malformed drafts instead of restoring unsafe state', async () => {
     const key = lessonEditorDraftKey(7, 101);
     await AsyncStorage.setItem(key, JSON.stringify({ ...fields, submission_type: 'unknown', base_updated_at: 'v1', saved_at: new Date().toISOString() }));

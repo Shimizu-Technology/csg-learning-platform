@@ -17,6 +17,7 @@ import { LessonObjectives } from '@/components/lesson-objectives';
 import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { RubricPanel } from '@/components/rubric-panel';
+import { runnerLanguageForEdit } from '@/lib/code-runner';
 import { StaffCodeRunnerSettings } from '@/components/staff-code-runner-settings';
 import { StaffLearningDesignEditor } from '@/components/staff-learning-design-editor';
 import { StaffMarkdownEditor } from '@/components/staff-markdown-editor';
@@ -127,7 +128,10 @@ function AdminLessonEditor({ lesson, userId, onBack, onOpenWeb, onSave, onReload
           instructions: draft.instructions,
           solution: draft.solution,
           submission_type: draft.submission_type,
-          runner: draft.runner || initialFields.runner,
+          runner: draft.runner ? {
+            enabled: draft.runner.enabled,
+            language: runnerLanguageForEdit(initialFields.runner.language, draft.runner.language),
+          } : initialFields.runner,
           ...(draft.objective_alignments ? { objective_alignments: draft.objective_alignments } : {}),
           ...(draft.rubric_id !== undefined ? { rubric_id: draft.rubric_id } : {}),
           retrieval_check: retrievalCheckForDraft(initialFields.retrieval_check, draft.retrieval_check),

@@ -9,8 +9,22 @@ describe('mobile curriculum code runner settings', () => {
   });
 
   it('normalizes malformed settings without enabling the runner', () => {
-    expect(normalizeCodeRunnerConfig({ runner: { enabled: 'yes', language: 'python' } }, 'javascript')).toEqual({ enabled: false, language: 'javascript' });
+    expect(normalizeCodeRunnerConfig({ runner: { enabled: 'yes', language: 42 } }, 'javascript')).toEqual({ enabled: false, language: 'javascript' });
     expect(normalizeCodeRunnerConfig({ runner: { enabled: true, language: 'ruby' } }, 'javascript')).toEqual({ enabled: true, language: 'ruby' });
+  });
+
+  it.each(['python', 'future-lang', 'ruby', 'javascript'])('changes only enabled for %s', (language) => {
+    const runner = { enabled: true, language, starter_code: '  start\n', checks: [{ id: 'c1', code: 'check' }] };
+    const settings = normalizeCodeRunnerConfig({ runner }, 'javascript');
+    expect(settings).toEqual({ enabled: true, language });
+    expect(submissionConfigWithRunner({ runner }, { ...settings, enabled: false }, true)).toEqual({
+      runner: { ...runner, enabled: false },
+    });
+  });
+
+  it.each(['python', 'future-lang'])('protects %s even when a stale draft supplies Ruby', (language) => {
+    const runner = { enabled: false, language };
+    expect(submissionConfigWithRunner({ runner }, { enabled: true, language: 'ruby' }, true).runner.language).toBe(language);
   });
 
   it('preserves unrelated submission configuration and disables execution outside text submissions', () => {

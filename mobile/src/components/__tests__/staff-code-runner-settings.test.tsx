@@ -10,6 +10,20 @@ jest.mock('lucide-react-native', () => {
 import { StaffCodeRunnerSettings } from '../staff-code-runner-settings';
 
 describe('staff code runner settings', () => {
+  it.each([['python', 'Python'], ['future-lang', 'future-lang']])('shows %s read-only across toggles', (language, label) => {
+    const onChange = jest.fn();
+    const screen = render(<StaffCodeRunnerSettings value={{ enabled: true, language }} onChange={onChange} />);
+    expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.queryByRole('radio')).toBeNull();
+    fireEvent(screen.getByLabelText('Enable browser code runner'), 'valueChange', false);
+    expect(onChange).toHaveBeenLastCalledWith({ enabled: false, language });
+
+    screen.rerender(<StaffCodeRunnerSettings value={{ enabled: false, language }} onChange={onChange} />);
+    expect(screen.getByText(label)).toBeTruthy();
+    fireEvent(screen.getByLabelText('Enable browser code runner'), 'valueChange', true);
+    expect(onChange).toHaveBeenLastCalledWith({ enabled: true, language });
+  });
+
   it('enables the runner and chooses JavaScript with accessible controls', () => {
     const onChange = jest.fn();
     const screen = render(<StaffCodeRunnerSettings value={{ enabled: false, language: 'ruby' }} onChange={onChange} />);
