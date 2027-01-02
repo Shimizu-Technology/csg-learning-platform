@@ -48,6 +48,44 @@ class ContentBlockTest < ActiveSupport::TestCase
     assert_equal({ "enabled" => true }, block.reload.submission_config["runner"])
   end
 
+  test "Python survives old editors and only an explicit target can replace it" do
+    block = @lesson.content_blocks.create!(block_type: :exercise, position: 0, submission_type: :text_submission,
+      submission_config: { runner: { enabled: true, language: " Python " } })
+    assert_equal "python", block.reload.runner_config["language"]
+    block.update!(submission_config: { runner: { language: "python", starter_code: "print(1)" } })
+    [ {}, { runner: {} }, { runner: { language: "ruby" } },
+      { runner: { language: "javascript" }, confirm_python_change_to: "ruby" } ].each do |config|
+      assert_not block.update(submission_config: config)
+      assert_match(/web lesson editor/, block.errors[:submission_config].join)
+      assert_equal "print(1)", block.reload.runner_config["starter_code"]
+    end
+    block.update!(submission_config: { runner: { language: "ruby" }, confirm_python_change_to: "ruby" })
+    assert_equal({ "runner" => { "language" => "ruby" } }, block.reload.submission_config)
+  end
+
+  test "discarding runner confirmation tolerates a non-object config on a validation-free save" do
+    block = @lesson.content_blocks.create!(block_type: :exercise, position: 0)
+    block.submission_config = []
+    assert_not block.valid?
+    assert_includes block.errors[:submission_config], "must be an object"
+    block.save!(validate: false)
+    assert_equal [], block.reload.submission_config
+  end
+
+  test "a disabled Python runner still protects starter code and checks from legacy edits" do
+    block = @lesson.content_blocks.create!(block_type: :exercise, position: 0, submission_type: :text_submission)
+    disabled = { enabled: false, language: "python" }
+    [ { starter_code: "print(1)" }, { checks: [ { id: "ok", name: "Runs", code: "assert error is None" } ] } ].each do |content|
+      block.update!(submission_config: { runner: disabled.merge(content) })
+      assert_not block.update(submission_config: { runner: { enabled: false, language: "ruby" } })
+      assert_equal "python", block.reload.runner_config["language"]
+    end
+    block.update!(submission_config: { runner: disabled })
+    assert_not block.update(submission_config: { runner: { enabled: true, language: "ruby" } })
+    block.update!(submission_config: { runner: { enabled: false, language: "ruby" }, confirm_python_change_to: "ruby" })
+    assert_equal "ruby", block.reload.runner_config["language"]
+  end
+
   test "runner config refuses malformed shapes, oversized code, duplicate ids, too many checks and other languages" do
     check = ->(id = "c1", **overrides) { { "id" => id, "name" => "Check", "code" => "assert true" }.merge(overrides.stringify_keys) }
     invalid = {
@@ -56,9 +94,9 @@ class ContentBlockTest < ActiveSupport::TestCase
       { "enabled" => "true" } => "runner enabled must be true or false",
       { "enabled" => nil } => "runner enabled must be true or false",
       { "enabled" => 1 } => "runner enabled must be true or false",
-      { "language" => nil } => "runner language must be ruby or javascript",
+      { "language" => nil } => "runner language must be ruby, javascript or python",
       { "checks" => { "id" => "c1" } } => "runner checks must be a list",
-      { "language" => "python" } => "runner language must be ruby or javascript",
+      { "language" => "go" } => "runner language must be ruby, javascript or python",
       { "timeout" => 5 } => "runner has unsupported settings: timeout",
       { "starter_code" => 12 } => "runner starter code must be text",
       { "starter_code" => "x" * 20_001 } => "runner starter code must be 20,000 characters or fewer",

@@ -86,9 +86,11 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
   const isSubmissionCheckpoint = block.block_type === 'checkpoint' && !knowledgeCheck &&
     ['text_submission', 'repo_url_submission', 'repo_and_live_url_submission'].includes(block.submission_type || '')
   const isWorkBlock = isExerciseType || isSubmissionCheckpoint
-  const detectedLang = detectLanguage(block.filename, block.metadata?.language)
-  const runnerFallbackLanguage = codeRunnerLanguageFromEditor(detectedLang) || 'ruby'
+  const fileLanguage = detectLanguage(block.filename, block.metadata?.language)
+  const runnerFallbackLanguage = codeRunnerLanguageFromEditor(fileLanguage) || 'ruby'
   const runnerConfig = normalizeCodeRunnerConfig(block.submission_config, runnerFallbackLanguage)
+  const pythonRunner = runnerConfig.enabled && runnerConfig.language === 'python'
+  const detectedLang = pythonRunner ? 'python' : fileLanguage
   // A written answer (the exercise names a Markdown file or language) gets the two-mode editor;
   // code keeps the code editor, where Rich mode would escape the source and the runner needs it raw.
   const writtenSubmission = namedLanguage(block.filename, block.metadata?.language) === 'markdown' && !runnerConfig.enabled
@@ -96,6 +98,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
   const usesManualExerciseCompletion = isExerciseType && submissionType === 'manual_complete'
   const usesGithubSyncSubmission = isExerciseType && submissionType === 'prework_github_sync'
   const usesTextSubmission = isWorkBlock && submissionType === 'text_submission'
+  const pythonText = usesTextSubmission && pythonRunner
   const usesRepoArtifactSubmission = isWorkBlock && (submissionType === 'repo_url_submission' || submissionType === 'repo_and_live_url_submission')
   const startsFreshRepoAttempt = v2 && hasRedoRequest && usesRepoArtifactSubmission
   const requiresLiveUrl = submissionType === 'repo_and_live_url_submission'
@@ -104,7 +107,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
   const lessonReturnLabel = lessonReturn?.label
   const lessonReturnHintHelper = lessonReturn?.hintHelper
   // "Paste it here" only when this learner has an open text box to paste into.
-  const starterHint = usesTextSubmission && canEditSubmission && !isStaff && !workLocked ? 'submit' : 'practice'
+  const starterHint = !pythonRunner && usesTextSubmission && canEditSubmission && !isStaff && !workLocked ? 'submit' : 'practice'
   const starterLinks = useMemo<StarterLinkContext | undefined>(
     () => (lessonReturnUrl ? { lessonReturn: { url: lessonReturnUrl, label: lessonReturnLabel, hintHelper: lessonReturnHintHelper }, hint: starterHint, newTab: starterOpensNewTab } : undefined),
     [lessonReturnUrl, lessonReturnLabel, lessonReturnHintHelper, starterHint, starterOpensNewTab],
@@ -131,7 +134,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
     const same = (a?: string | null, b?: string | null) => (a ?? '') === (b ?? '')
     const previousRepoAttempt = startsFreshRepoAttempt ? null : latestSubmission
     const draftDiffers = draft && (usesTextSubmission
-      ? !same(draft.text, latestSubmission?.text)
+      ? !same(draft.text, latestSubmission?.text) || (pythonText && draft.notes !== undefined && !same(draft.notes, latestSubmission?.notes))
       : !same(draft.repoUrl, previousRepoAttempt?.repo_url) || !same(draft.prUrl, previousRepoAttempt?.pr_url) ||
         !same(draft.liveUrl, previousRepoAttempt?.live_url) || !same(draft.branch, previousRepoAttempt?.branch) ||
         !same(draft.commitSha, previousRepoAttempt?.commit_sha) || !same(draft.notes, previousRepoAttempt?.notes))
@@ -145,7 +148,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
       setLiveUrl(draft.liveUrl ?? '')
       setBranchName(draft.branch ?? '')
       setCommitSha(draft.commitSha ?? '')
-      setSubmissionNotes(draft.notes ?? '')
+      setSubmissionNotes(draft.notes ?? (pythonText ? latestSubmission?.notes ?? '' : ''))
       setShowAdvancedRepoFields(Boolean(draft.prUrl || draft.branch || draft.commitSha))
       setRestoredDraftAt(draft.savedAt)
       setHasEditedSubmissionDraft(true)
@@ -160,7 +163,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
     setLiveUrl(usesRepoArtifactSubmission ? previousRepoAttempt?.live_url ?? '' : '')
     setBranchName(usesRepoArtifactSubmission ? previousRepoAttempt?.branch ?? '' : '')
     setCommitSha(usesRepoArtifactSubmission ? previousRepoAttempt?.commit_sha ?? '' : '')
-    setSubmissionNotes(usesRepoArtifactSubmission ? previousRepoAttempt?.notes ?? '' : '')
+    setSubmissionNotes(pythonText ? latestSubmission?.notes ?? '' : usesRepoArtifactSubmission ? previousRepoAttempt?.notes ?? '' : '')
     setShowAdvancedRepoFields(Boolean(
       usesRepoArtifactSubmission && (
         previousRepoAttempt?.pr_url ||
@@ -171,7 +174,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
       )
     ))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [block.id, draftKey, hasEditedSubmissionDraft, isStaff, latestSubmission?.id, requiresLiveUrl, startsFreshRepoAttempt, usesRepoArtifactSubmission, usesTextSubmission])
+  }, [block.id, draftKey, hasEditedSubmissionDraft, isStaff, latestSubmission?.id, pythonText, requiresLiveUrl, startsFreshRepoAttempt, usesRepoArtifactSubmission, usesTextSubmission])
 
   const resetBlockIdRef = useRef(block.id)
   useEffect(() => {
@@ -195,7 +198,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
     }
     // A hard reload does not unmount React. Flush before the browser leaves,
     // including when the student reloads inside the 300ms debounce window.
-    if (v2) {
+    if (v2 || pythonText) {
       window.addEventListener('beforeunload', flush)
       window.addEventListener('pagehide', flush)
     }
@@ -204,13 +207,17 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
       window.removeEventListener('beforeunload', flush)
       window.removeEventListener('pagehide', flush)
     }
-  }, [v2])
+  }, [v2, pythonText])
+  // Use the same independent fields for autosave, failed saves and both POST and PATCH.
+  const textFields = useMemo(() => pythonText
+    ? { text: submissionText, notes: submissionNotes }
+    : { text: submissionText }, [pythonText, submissionText, submissionNotes])
   useEffect(() => {
     if (isStaff || !hasEditedSubmissionDraft || !(usesTextSubmission || usesRepoArtifactSubmission)) return
     const pending = {
       key: draftKey,
       draft: usesTextSubmission
-        ? { text: submissionText }
+        ? textFields
         : { repoUrl, prUrl, liveUrl, branch: branchName, commitSha, notes: submissionNotes },
     }
     pendingDraftRef.current = pending
@@ -219,7 +226,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
       if (pendingDraftRef.current === pending) pendingDraftRef.current = null
     }, 300)
     return () => window.clearTimeout(timer)
-  }, [branchName, commitSha, draftKey, hasEditedSubmissionDraft, isStaff, liveUrl, prUrl, repoUrl, submissionNotes, submissionText, usesRepoArtifactSubmission, usesTextSubmission])
+  }, [branchName, commitSha, draftKey, hasEditedSubmissionDraft, isStaff, liveUrl, prUrl, repoUrl, submissionNotes, textFields, usesRepoArtifactSubmission, usesTextSubmission])
 
   const discardDraft = () => {
     pendingDraftRef.current = null
@@ -300,7 +307,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
     setIsSubmitting(true)
     const payload = {
       cohort_id: cohortId,
-      ...(usesTextSubmission ? { text: submissionText } : {}),
+      ...(usesTextSubmission ? textFields : {}),
       ...(usesRepoArtifactSubmission ? {
         repo_url: repoUrl.trim(),
         pr_url: prUrl.trim(),
@@ -320,7 +327,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
       setSubmissionRetryable(res.errorKind === 'network' || res.errorKind === 'timeout' || res.errorKind === 'server')
       // Keep the draft on this device right away so a reload cannot lose it.
       writeSubmissionDraft(draftKey, usesTextSubmission
-        ? { text: submissionText }
+        ? textFields
         : { repoUrl, prUrl, liveUrl, branch: branchName, commitSha, notes: submissionNotes })
       toast.error(isSubmissionCheckpoint ? 'Your checkpoint was not sent yet.' : 'Your submission was not sent yet.')
     } else {
@@ -405,7 +412,12 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
             {sub.commit_sha && <p><span className="font-medium text-ink">Commit:</span> <span className="font-mono">{sub.commit_sha}</span></p>}
           </details>
         )}
-        {sub.notes && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]"><span className="font-medium text-ink">Notes:</span> {sub.notes}</p>}
+        {sub.notes && (pythonText ? (
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-ink">Your explanation</p>
+            <p className="whitespace-pre-wrap text-sm leading-6 text-ink-secondary [overflow-wrap:anywhere]">{sub.notes}</p>
+          </div>
+        ) : <p className="whitespace-pre-wrap [overflow-wrap:anywhere]"><span className="font-medium text-ink">Notes:</span> {sub.notes}</p>)}
       </div>
     )
   }
@@ -446,7 +458,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
     submissionNotes, setSubmissionNotes, showAdvancedRepoFields, setShowAdvancedRepoFields, isSubmitting, hasEditedSubmissionDraft,
     knowledgeCheck, selectedCheckOption, setSelectedCheckOption, checkingAnswer, checkError, setCheckError,
     ...video, isSubmissionCheckpoint,
-    isWorkBlock, detectedLang, runnerConfig, writtenSubmission, submissionType, usesManualExerciseCompletion,
+    isWorkBlock, detectedLang, runnerConfig, pythonRunner, writtenSubmission, submissionType, usesManualExerciseCompletion,
     usesGithubSyncSubmission, usesTextSubmission, usesRepoArtifactSubmission, requiresLiveUrl, workLocked, starterLinks,
     latestStatus, editAnswer, lockCopy,
     handleDraftChange, blockIcons, handleToggleComplete,

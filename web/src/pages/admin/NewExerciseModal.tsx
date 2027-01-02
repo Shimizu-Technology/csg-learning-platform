@@ -244,7 +244,7 @@ export function NewExerciseModal({
           <LiveUrlToggle value={submissionType} onChange={handleSubmissionTypeChange} />
           <p className="-mt-2 text-xs text-ink-muted">{submissionTypeHint(submissionType)}</p>
           {submissionType === 'text_submission' && (
-            <CodeRunnerSettings value={runnerConfig} onChange={setRunnerConfig} compact />
+            <CodeRunnerSettings filename={filename.trim() || undefined} value={runnerConfig} onChange={setRunnerConfig} compact />
           )}
 
           <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-line bg-surface-raised px-4 py-3">

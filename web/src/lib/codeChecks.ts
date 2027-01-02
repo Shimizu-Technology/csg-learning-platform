@@ -1,9 +1,10 @@
+import { runPythonSequence } from '../python/pythonRunner'
 import { CODE_RUNNER_TIMEOUT_MS, type CodeRunnerCheck, type CodeRunnerLanguage } from './codeRunner'
 
 /**
  * Automated code checks, run in this browser's code runner worker (never on the server).
  *
- * Each check runs the code and then the check in a fresh VM (codeRunner.worker.ts). The worker
+ * Each check uses fresh globals in Python, or a fresh VM for Ruby and JS. The worker
  * is shared, so runs queue one at a time; a check that runs too long has its worker replaced,
  * and the remaining checks continue on the new one. When the code itself never finishes, every
  * remaining check fails with the same timeout instead of waiting again.
@@ -11,6 +12,9 @@ import { CODE_RUNNER_TIMEOUT_MS, type CodeRunnerCheck, type CodeRunnerLanguage }
 export interface CodeCheckResult {
   id: string
   name: string
+  checkError?: boolean
+  skipped?: boolean
+  traceback?: string
   passed: boolean
   timedOut: boolean
   error: string | null
@@ -49,6 +53,9 @@ export interface RunCodeChecksOptions {
   checks: CodeRunnerCheck[]
   timeoutMs?: number
   signal?: AbortSignal
+  filename?: string
+  isolated?: boolean
+  onStatus?: (status: string) => void
 }
 
 /** Loading the Ruby or JavaScript runtime the first time can take a while on a slow connection. */
@@ -73,7 +80,7 @@ export function summarizeCodeChecks(results: CodeCheckResult[]): CodeChecksRun {
   const passed = results.filter((result) => result.passed).length
   return {
     passed,
-    failed: results.length - passed,
+    failed: results.filter(result => !result.passed && !result.skipped).length,
     total: results.length,
     timedOut: results.some((result) => result.timedOut),
     results,
@@ -92,7 +99,9 @@ export function failedCodeChecks(checks: CodeRunnerCheck[], reason: string, time
 }
 
 /** Runs `checks` against `code`. Never rejects: a broken runner fails the checks with its error. */
-export function runCodeChecks({ language, code, checks, timeoutMs = CODE_RUNNER_TIMEOUT_MS, signal }: RunCodeChecksOptions): Promise<CodeChecksRun> {
+export function runCodeChecks(options: RunCodeChecksOptions): Promise<CodeChecksRun> {
+  if (options.language === 'python') return pythonChecks(options)
+  const { language, code, checks, timeoutMs = CODE_RUNNER_TIMEOUT_MS, signal } = options
   if (signal?.aborted) return Promise.resolve(failedCodeChecks(checks, 'Cancelled.'))
   const run = queue
     .then(() => runQueued(language, code, checks, timeoutMs, signal))
@@ -102,6 +111,21 @@ export function runCodeChecks({ language, code, checks, timeoutMs = CODE_RUNNER_
     })
   queue = run
   return run
+}
+
+async function pythonChecks({ code, checks, filename, signal, timeoutMs, onStatus, isolated = false }: RunCodeChecksOptions) {
+  const results: CodeCheckResult[] = []
+  const runs = await runPythonSequence({ code, filename, signal, timeoutMs, onStatus }, checks.map(check => check.code), isolated)
+  for (const { stdout, stderr, durationMs, timedOut, stopChecks, skipped, checkError, traceback } of runs) {
+    if (signal?.aborted) return failedCodeChecks(checks, 'Cancelled.')
+    const { id, name } = checks[results.length]
+    results.push({ id, name, skipped, checkError, traceback: stopChecks ? stderr : traceback, passed: !skipped && !stderr, error: stderr || null, stdout, durationMs, timedOut })
+    if (stopChecks) {
+      results.push(...failedCodeChecks(checks.slice(results.length), stderr, timedOut).results)
+      break
+    }
+  }
+  return summarizeCodeChecks(results)
 }
 
 async function runQueued(language: CodeRunnerLanguage, code: string, checks: CodeRunnerCheck[], timeoutMs: number, signal?: AbortSignal): Promise<CodeChecksRun> {
@@ -232,7 +256,9 @@ function runOnWorker(
 }
 
 /** "3 of 3 checks passed" or "1 of 3 checks failed". */
-export function codeChecksSummary(run: Pick<CodeChecksRun, 'passed' | 'failed' | 'total'>): string {
+export function codeChecksSummary(run: Pick<CodeChecksRun, 'passed' | 'failed' | 'total'>, count: 'passed' | 'failed' = 'failed'): string {
   const noun = run.total === 1 ? 'check' : 'checks'
-  return run.failed === 0 ? `${run.passed} of ${run.total} ${noun} passed` : `${run.failed} of ${run.total} ${noun} failed`
+  const skipped = run.total - run.passed - run.failed
+  if (skipped) return `${run.passed} of ${run.total} ${noun} passed · ${skipped} not run`
+  return run.failed === 0 || count === 'passed' ? `${run.passed} of ${run.total} ${noun} passed` : `${run.failed} of ${run.total} ${noun} failed`
 }

@@ -20,7 +20,8 @@ vi.mock('../../contexts/AuthContext', async (importOriginal) => {
   }
 })
 vi.mock('./StudentContextDrawer', () => ({ StudentContextDrawer: () => null }))
-vi.mock('../shared/CodeRunner', () => ({ CodeRunner: () => null }))
+const runPanel = vi.hoisted(() => vi.fn(() => null))
+vi.mock('../shared/CodeRunner', () => ({ CodeRunner: runPanel }))
 const runCodeChecks = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/codeChecks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/codeChecks')>()),
@@ -121,6 +122,7 @@ let root: Root
 beforeEach(() => {
   confirm.mockReset().mockResolvedValue(true)
   runCodeChecks.mockReset()
+  runPanel.mockClear()
   window.localStorage.setItem('csg-editor-preferences:2', JSON.stringify({ mode: 'markdown', enterSends: true }))
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -224,6 +226,22 @@ describe('SubmissionReviewPanel GitHub controls', () => {
 })
 
 describe('SubmissionReviewPanel in-browser code checks', () => {
+  it('shows the Python explanation once and sends only source to Run and checks', async () => {
+    const text = 'print(7)'
+    const notes = 'Output: 7\n\nI checked the sum by hand.'
+    const checks = [{ id: 'seven', name: 'Total', code: 'assert_output("7")' }]
+    runCodeChecks.mockResolvedValue(summarizeCodeChecks([result('seven', 'Total', true)]))
+    await renderPanel(textSubmission({
+      filename: 'total.py', language_hint: 'python', text, notes,
+      submission_config: { runner: { enabled: true, language: 'python', checks } },
+    }))
+    await settle()
+    expect(container.textContent).toContain('Student explanation')
+    expect(container.textContent?.split(notes)).toHaveLength(2)
+    expect(runPanel.mock.calls.at(-1)?.at(0)).toMatchObject({ code: text, language: 'python' })
+    expect(runCodeChecks).toHaveBeenCalledWith(expect.objectContaining({ code: text, language: 'python', checks }))
+  })
+
   it('runs the exercise checks on the saved text and selects Pass without saving', async () => {
     runCodeChecks.mockResolvedValue(summarizeCodeChecks([result('c1', 'Adds numbers', true), result('c2', 'Handles zero', true)]))
     const gradeSpy = vi.spyOn(api, 'gradeSubmission')

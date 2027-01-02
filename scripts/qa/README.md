@@ -628,3 +628,92 @@ message containing `[timeout]` or `[error]` scripts that provider failure, and
 one containing `[slow]` takes 10 seconds, long enough to reload the page mid-turn
 (the panel shows "Thinking…" again, then the reply once).
 Nothing is sent to a provider and no key is needed.
+
+## Python recording fixture
+
+From the repo root, start a fresh local QA session with a unique database. Use
+the same shell for the fixture. This creates a synthetic five-exercise lesson
+with checks on the first four blocks and no checks on the last one.
+
+```sh
+export QA_DATABASE="csg_qa_python_recording_$$"
+export DATABASE_URL="postgresql://localhost/$QA_DATABASE" RAILS_ENV=test
+export PRIMARY_DATABASE_URL="$DATABASE_URL"
+(cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")') && scripts/qa/run start
+# Verify the target again before each new lesson.
+(cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")' && bundle exec ruby ../scripts/qa/python-runner-fixture.rb)
+# After recording or running the journey below
+(cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")') && scripts/qa/run clean
+```
+
+Open the printed lesson path on the local web origin. To adapt a single-file
+manifest, copy the string `files[0].content` directly to
+`submission_config.runner.starter_code` and use the filename on the block.
+
+Keep Python source in the editor. Put any requested output and prose in
+`Your explanation`. Drafts and submissions store these separately in `text`
+and `notes`. Run and checks only execute `text`.
+
+To test browser Back in full size, edits, staff review, redo and resubmission,
+install Playwright Chromium and WebKit in `web` and use a fresh fixture lesson.
+Before cleanup, run this from the repo root with your lifecycle session
+and the printed lesson path.
+
+```sh
+export QA_PYTHON_LESSON='/lessons/REPLACE_ME?cohort_id=1&qa_user=3'
+(cd web && DEV_LIFECYCLE_SESSION="$CODEX_THREAD_ID" QA_SPEC=python-explanation.spec.ts npx playwright test --config ../scripts/qa/playwright.config.ts)
+```
+
+The journey serves the matching Monaco files from the installed npm package
+through Playwright so a CDN outage cannot determine whether the editor loads.
+For the sandbox and staff batch review cases, run the following before cleanup.
+Copy the fixture’s four comma-separated cohort IDs in the printed order.
+The first queue covers failed, passed and skipped checks. **Escape attempt
+blocked** checks unavailable browser bindings, worker policy and unsaved
+staff feedback. **No cross-card bleed** compares the same answer in the
+last two queues, after a submission changes Python state and on its own.
+
+Playwright runs the same access submission twice. **Escape attempt blocked**
+uses the shipped worker unchanged. It verifies the Pyodide version binding,
+then checks both the grouped import and each browser binding separately.
+**Escape attempt blocked through the worker policy diagnostic** registers
+a test-only JavaScript module named `qa_policy` so Python can request a fixed
+report from inside that worker. The module accepts no URLs and does not ship
+with the app. Both cases verify that the review page markers and draft survive.
+
+```sh
+(cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")' && bundle exec ruby ../scripts/qa/python-review-fixture.rb)
+export QA_PYTHON_COHORTS=REPLACE_ME
+(cd web && DEV_LIFECYCLE_SESSION="$CODEX_THREAD_ID" QA_SPEC=python-isolation.spec.ts npx playwright test --config ../scripts/qa/playwright.config.ts)
+```
+
+The recording selectors are stable. Scope each action to the Python exercise
+using `[data-testid="code-workspace"][data-block-id="<id>"]`.
+
+| Test ID | What to record |
+| --- | --- |
+| `code-workspace` | Per-exercise wrapper with `data-block-id`, only for Python runner blocks |
+| `code-workspace-editor`, `code-workspace-filename` | Editor wrapper (Monaco or fallback) and file label |
+| `code-workspace-run`, `code-workspace-stop`, `code-workspace-run-checks` | Execution buttons. No checks means no Run checks button. |
+| `code-workspace-output`, `code-workspace-status` | Scrollable Output region and live status. Read `data-run-state` on status for `idle`, `loading`, `running`, `success`, `error`, `timeout` or `stopped`. |
+| `code-workspace-check` | One row per check with `data-check-id` and `data-check-status` of `passed`, `failed`, `not-run` or `error`. A broken check reports `error`, an assertion failure reports `failed`. |
+| `code-workspace-fullsize`, `code-workspace-more` | Full size and More, including the Tab key setting. Escape dismisses editor widgets and leaves the editor before exiting full size. |
+| `code-workspace-reset` | Reset starter code inside More. Enabled for an edited starter before first submission. |
+| `code-workspace-explanation` | Your explanation, including any requested output. Five rows initially, counter from 4,500, maximum 5,000 characters. |
+| `code-workspace-submit` | Submit code and explanation |
+
+## Python escape attempts
+
+`python-escape.spec.ts` runs learner Python in the unmodified shipped runtime, in the shared lesson worker and in a fresh staff-review frame, and attempts to reach JavaScript and the network. The attempts are the Function constructor through `pyodide_js`, the `js` module, `loadBinaryFile`, `open_url` and `pyfetch`, aimed at the app origin and at a loopback counter. A test-only probe prepended to the exact worker bundle also tries credentialed `fetch`, XHR, `importScripts`, `WebSocket`, `eval` and `Function`. Every request must be absent from both watchers, and a control fetch from the test page proves the watchers count. It needs only a Vite dev server, with no database or Rails:
+
+If a harness is already running (`.qa-local/state.json` exists), reuse its Vite server and leave that file alone. Never overwrite it, because it holds the harness's database and process ownership. Otherwise, create a Vite-only state file:
+
+```sh
+if [ -e .qa-local/state.json ]; then
+  echo "Reusing the running harness on port $(python3 -c 'import json; print(json.load(open(".qa-local/state.json"))["web_port"])')"
+else
+  mkdir -p .qa-local && printf '{"web_port": 5391}\n' > .qa-local/state.json
+  (cd web && npx vite --host 127.0.0.1 --port 5391 --strictPort) &   # claim it with dev-lifecycle; stop it and delete the file afterwards
+fi
+cd web && QA_SPEC=python-escape.spec.ts npx playwright test --config ../scripts/qa/playwright.config.ts
+```

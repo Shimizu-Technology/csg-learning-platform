@@ -3,12 +3,15 @@ import { ListChecks, Loader2, Play, Square, Terminal } from 'lucide-react'
 import { Button } from '../ui/Button'
 import type { CodeRunnerCheck, CodeRunnerLanguage } from '../../lib/codeRunner'
 import { useCodeChecks } from '../../lib/useCodeChecks'
+import { PythonCodeRunner, type PythonWorkspace } from './PythonCodeRunner'
 import { CodeChecksResults } from './CodeChecksResults'
 
 interface CodeRunnerProps {
   code: string
   language: CodeRunnerLanguage
   timeoutMs: number
+  filename?: string | null
+  workspace?: PythonWorkspace
   /** The exercise's automated checks: shows Run checks beside Run. */
   checks?: CodeRunnerCheck[]
 }
@@ -44,7 +47,11 @@ const EMPTY_STATE: RunState = {
   durationMs: null,
 }
 
-export function CodeRunner({ code, language, timeoutMs, checks = NO_CHECKS }: CodeRunnerProps) {
+export function CodeRunner(props: CodeRunnerProps) {
+  return props.language === 'python' ? <PythonCodeRunner {...props} /> : <BrowserCodeRunner {...props} />
+}
+
+function BrowserCodeRunner({ code, language, timeoutMs, checks = NO_CHECKS }: CodeRunnerProps) {
   const [runState, setRunState] = useState<RunState>(EMPTY_STATE)
   const codeChecks = useCodeChecks(language, checks)
   const checksAreCurrent = codeChecks.ranCode === code

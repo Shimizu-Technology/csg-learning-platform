@@ -17,7 +17,10 @@ interface CodeEditorProps {
   readOnly?: boolean
   minHeight?: number
   height?: string
-  /** Accessible name for the code editor when rendered as a textarea fallback. */
+  /** Use Monaco's pairing and indentation on phones too, with the usual load fallback. */
+  monacoOnTouch?: boolean
+  tabMovesFocusOverride?: boolean
+  onEditorActivity?: () => void
   ariaLabel?: string
   /** Shows the keyboard hint and Tab-behaviour toggle under an editable editor. */
   showKeyboardHelp?: boolean
@@ -97,6 +100,9 @@ export function CodeEditor({
   height,
   ariaLabel,
   showKeyboardHelp = false,
+  monacoOnTouch = false,
+  tabMovesFocusOverride,
+  onEditorActivity,
   busy = false,
   wordWrap = 'on',
 }: CodeEditorProps) {
@@ -110,10 +116,12 @@ export function CodeEditor({
   const pendingEchoesRef = useRef<string[]>([])
   const echoesOverflowedRef = useRef(false)
   const applyingExternalValueRef = useRef(false)
-  const [tabMovesFocus, setTabMovesFocus] = useState(false)
+  const [localTabMode, setTabMovesFocus] = useState(false)
+  const tabMovesFocus = tabMovesFocusOverride ?? localTabMode
+  const largePythonText = useMediaQuery('(max-width: 640px), (any-pointer: coarse)')
   const coarsePointer = useMediaQuery('(pointer: coarse)')
   const phoneViewport = useMediaQuery(PHONE_CODE_EDITOR_QUERY)
-  const desiredPreferPlain = coarsePointer || phoneViewport
+  const desiredPreferPlain = !monacoOnTouch && (coarsePointer || phoneViewport)
   const [activePreferPlain, setActivePreferPlain] = useState(desiredPreferPlain)
   const [mode, setMode] = useState<EditorMode>(() => {
     const status = getMonacoLoadStatus()
@@ -249,14 +257,18 @@ export function CodeEditor({
       pendingEchoesRef.current.length = 0
       echoesOverflowedRef.current = false
     })
+    // Monaco shares keybindings across editors. Scope commands so Escape in the
+    // first exercise cannot move focus to the last exercise's controls.
+    const owner = 'csgEditor' + textareaId.replace(/[^a-zA-Z0-9]/g, '')
+    editor.createContextKey(owner, true)
     const tabKey = editor.createContextKey<boolean>('csgTabMovesFocus', false)
     tabMovesFocusRef.current = tabKey
     tabKey.set(tabMovesFocus)
     // Keyboard users must never be trapped: Escape leaves the editor (when no
     // suggestion or find widget is open), and Tab can optionally move focus.
-    editor.addCommand(monaco.KeyCode.Escape, () => { leaveEditor() }, '!suggestWidgetVisible && !findWidgetVisible && !parameterHintsVisible && !renameInputVisible')
-    editor.addCommand(monaco.KeyCode.Tab, () => { focusOutside(containerRef.current, 1) }, 'csgTabMovesFocus && !suggestWidgetVisible')
-    editor.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.Tab, () => { focusOutside(containerRef.current, -1) }, 'csgTabMovesFocus && !suggestWidgetVisible')
+    editor.addCommand(monaco.KeyCode.Escape, () => { leaveEditor() }, `${owner} && !suggestWidgetVisible && !findWidgetVisible && !parameterHintsVisible && !renameInputVisible`)
+    editor.addCommand(monaco.KeyCode.Tab, () => { focusOutside(containerRef.current, 1) }, `${owner} && csgTabMovesFocus && !suggestWidgetVisible`)
+    editor.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.Tab, () => { focusOutside(containerRef.current, -1) }, `${owner} && csgTabMovesFocus && !suggestWidgetVisible`)
   }
 
   const handleTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -302,8 +314,16 @@ export function CodeEditor({
       <div
         ref={containerRef}
         data-code-editor=""
+        data-testid={monacoOnTouch && language === 'python' ? 'code-workspace-editor' : undefined}
+        onFocusCapture={onEditorActivity}
+        onInputCapture={onEditorActivity}
         onBlur={handleContainerBlur}
-        className="min-w-0 rounded-xl overflow-hidden border border-code-line bg-code-bg focus-within:border-focus focus-within:ring-2 focus-within:ring-focus"
+        onClick={monacoOnTouch && !busy && !readOnly ? (event) => {
+          const target = event.target as Element
+          if (target.closest('.find-widget, .suggest-widget')) return
+          if (target.closest('.view-lines, .editor-scrollable')) editorRef.current?.focus()
+        } : undefined}
+        className={`min-w-0 rounded-xl overflow-hidden border border-code-line bg-code-bg focus-within:border-focus focus-within:ring-2 focus-within:ring-focus${monacoOnTouch ? ' rounded-t-none [&_.iPadShowKeyboard]:hidden!' : ''}`}
         style={{ minHeight, height: height || minHeight }}
         aria-describedby={!usePlainTextarea ? describedBy : undefined}
       >
@@ -313,7 +333,17 @@ export function CodeEditor({
             aria-label={ariaLabel || `${languageLabel(language)} code`}
             aria-describedby={describedBy}
             value={value}
-            onChange={(event) => onChange?.(event.target.value)}
+            onChange={(event) => {
+              const target = event.currentTarget
+              const input = event.nativeEvent as InputEvent
+              // Touch keyboards can insert a newline without an Enter keydown.
+              if (language === 'python' && input.inputType === 'insertLineBreak' && !input.isComposing) {
+                const before = target.value.slice(0, target.selectionStart)
+                const header = /(?:^|\n)([ \t]*)(?:async +)?(?:if|elif|else|for|while|def|class|try|except|finally|with|match|case)\b[^\n]*:[ \t]*\n$/.exec(before)
+                if (header) target.setRangeText(header[1] + ' '.repeat(indentSize), target.selectionStart, target.selectionEnd, 'end')
+              }
+              onChange?.(target.value)
+            }}
             onKeyDown={handleTextareaKeyDown}
             readOnly={readOnly}
             disabled={busy}
@@ -321,7 +351,7 @@ export function CodeEditor({
             autoCorrect="off"
             spellCheck={false}
             wrap={wordWrap === 'off' ? 'off' : 'soft'}
-            className={`block h-full w-full min-w-0 resize-none bg-code-bg p-3 font-mono ${activePreferPlain ? 'text-base' : 'text-sm'} leading-relaxed text-code-ink focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${wordWrap === 'off' ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap'}`}
+            className={`block h-full w-full min-w-0 resize-none bg-code-bg p-3 font-mono ${activePreferPlain || (monacoOnTouch && largePythonText) ? 'text-base' : 'text-sm'} leading-relaxed text-code-ink focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${wordWrap === 'off' ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap'}`}
           />
         ) : mode === 'ready' ? (
           <MonacoErrorBoundary
@@ -350,11 +380,13 @@ export function CodeEditor({
               }}
               onMount={handleMount}
               options={{
+                ...(monacoOnTouch && { ariaLabel: ariaLabel || `${languageLabel(language)} code` }),
                 readOnly: readOnly || busy,
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
                 // 16px on touch screens keeps iOS from zooming the page when the editor is focused.
-                fontSize: prefersLargerText() ? 16 : 14,
+                fontSize: (monacoOnTouch ? largePythonText : prefersLargerText()) ? 16 : 14,
+                ...(monacoOnTouch && { glyphMargin: false, folding: false, lineNumbersMinChars: 3, lineDecorationsWidth: 8 }),
                 lineNumbers: 'on',
                 tabSize: indentSize,
                 insertSpaces: true,

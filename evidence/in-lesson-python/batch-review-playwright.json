@@ -1,0 +1,133 @@
+{
+  "source": "scripts/qa/python-isolation.spec.ts",
+  "stats": {
+    "startTime": "2027-01-02T06:29:27.742Z",
+    "duration": 185003.817,
+    "expected": 20,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "results": [
+    {
+      "project": "chromium-1280",
+      "test": "short exceptions, oversized exceptions and oversized assertions settle without timeouts",
+      "status": "passed",
+      "durationMs": 2768
+    },
+    {
+      "project": "chromium-1280",
+      "test": "opaque worker policy, timeouts and independent staff submissions",
+      "status": "passed",
+      "durationMs": 29139
+    },
+    {
+      "project": "chromium-390",
+      "test": "short exceptions, oversized exceptions and oversized assertions settle without timeouts",
+      "status": "passed",
+      "durationMs": 2510
+    },
+    {
+      "project": "chromium-390",
+      "test": "opaque worker policy, timeouts and independent staff submissions",
+      "status": "passed",
+      "durationMs": 40843
+    },
+    {
+      "project": "webkit-1280",
+      "test": "short exceptions, oversized exceptions and oversized assertions settle without timeouts",
+      "status": "passed",
+      "durationMs": 1840
+    },
+    {
+      "project": "webkit-1280",
+      "test": "opaque worker policy, timeouts and independent staff submissions",
+      "status": "passed",
+      "durationMs": 14149
+    },
+    {
+      "project": "webkit-390",
+      "test": "short exceptions, oversized exceptions and oversized assertions settle without timeouts",
+      "status": "passed",
+      "durationMs": 1302
+    },
+    {
+      "project": "webkit-390",
+      "test": "opaque worker policy, timeouts and independent staff submissions",
+      "status": "passed",
+      "durationMs": 14630
+    },
+    {
+      "project": "chromium-1280",
+      "test": "Escape attempt blocked",
+      "status": "passed",
+      "durationMs": 4930
+    },
+    {
+      "project": "chromium-1280",
+      "test": "Escape attempt blocked through the worker policy diagnostic",
+      "status": "passed",
+      "durationMs": 3979
+    },
+    {
+      "project": "chromium-1280",
+      "test": "No cross-card bleed",
+      "status": "passed",
+      "durationMs": 11675
+    },
+    {
+      "project": "chromium-390",
+      "test": "Escape attempt blocked",
+      "status": "passed",
+      "durationMs": 9926
+    },
+    {
+      "project": "chromium-390",
+      "test": "Escape attempt blocked through the worker policy diagnostic",
+      "status": "passed",
+      "durationMs": 4507
+    },
+    {
+      "project": "chromium-390",
+      "test": "No cross-card bleed",
+      "status": "passed",
+      "durationMs": 11960
+    },
+    {
+      "project": "webkit-1280",
+      "test": "Escape attempt blocked",
+      "status": "passed",
+      "durationMs": 3378
+    },
+    {
+      "project": "webkit-1280",
+      "test": "Escape attempt blocked through the worker policy diagnostic",
+      "status": "passed",
+      "durationMs": 3557
+    },
+    {
+      "project": "webkit-1280",
+      "test": "No cross-card bleed",
+      "status": "passed",
+      "durationMs": 7382
+    },
+    {
+      "project": "webkit-390",
+      "test": "Escape attempt blocked",
+      "status": "passed",
+      "durationMs": 3279
+    },
+    {
+      "project": "webkit-390",
+      "test": "Escape attempt blocked through the worker policy diagnostic",
+      "status": "passed",
+      "durationMs": 3328
+    },
+    {
+      "project": "webkit-390",
+      "test": "No cross-card bleed",
+      "status": "passed",
+      "durationMs": 6144
+    }
+  ]
+}

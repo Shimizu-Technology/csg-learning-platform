@@ -24,3 +24,15 @@ describe('code runner config', () => {
     expect(newCheckId([{ id: 'check-2', name: '', code: '' }, { id: 'x', name: '', code: '' }])).toBe('check-3')
   })
 })
+
+it('confirms changing away from Python and keeps that confirmation through later edits', () => {
+  const config = { runner: { language: 'python', enabled: true } }
+  const python = normalizeCodeRunnerConfig(config)
+  expect(python.language).toBe('python')
+  expect(buildSubmissionConfigWithRunner(config, python)).toEqual(config)
+  const changed = buildSubmissionConfigWithRunner(config, { ...python, language: 'ruby' })
+  expect(changed.confirm_python_change_to).toBe('ruby')
+  const edited = buildSubmissionConfigWithRunner(changed, { ...normalizeCodeRunnerConfig(changed), starterCode: 'puts 1' })
+  expect(edited.confirm_python_change_to).toBe('ruby')
+  expect(buildSubmissionConfigWithRunner(edited, python)).toEqual(config)
+})

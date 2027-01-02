@@ -1,4 +1,4 @@
-export type CodeRunnerLanguage = 'ruby' | 'javascript'
+export type CodeRunnerLanguage = 'ruby' | 'javascript' | 'python'
 
 /** An automated check: code that runs after the student's code and fails by raising. */
 export interface CodeRunnerCheck {
@@ -26,12 +26,12 @@ export const CODE_RUNNER_LIMITS = {
 } as const
 
 export function isRunnableLanguage(language: string): language is CodeRunnerLanguage {
-  return language === 'ruby' || language === 'javascript'
+  return language === 'python' || language === 'ruby' || language === 'javascript'
 }
 
 export function codeRunnerLanguageFromEditor(language: string): CodeRunnerLanguage | null {
-  if (language === 'ruby') return 'ruby'
-  if (language === 'javascript' || language === 'typescript') return 'javascript'
+  if (isRunnableLanguage(language)) return language
+  if (language === 'typescript') return 'javascript'
   return null
 }
 
@@ -87,8 +87,13 @@ export function buildSubmissionConfigWithRunner(
 ): Record<string, unknown> {
   const starterCode = runner.starterCode ?? ''
   const checks = runner.checks ?? []
+  const config = { ...existingConfig }
+  if (runner.language === 'python') delete config.confirm_python_change_to
+  else if (normalizeCodeRunnerConfig(existingConfig).language === 'python' || config.confirm_python_change_to) {
+    config.confirm_python_change_to = runner.language
+  }
   return {
-    ...(existingConfig || {}),
+    ...config,
     runner: {
       enabled: runner.enabled,
       language: runner.language,

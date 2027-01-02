@@ -101,3 +101,11 @@ describe('CodeRunnerSettings', () => {
     expect(container.textContent).not.toContain('1 of 1 check passed')
   })
 })
+
+it('tests starter code with the authored Python filename', async () => {
+  runCodeChecks.mockResolvedValue(summarizeCodeChecks([]))
+  await act(async () => root.render(<CodeRunnerSettings filename="budget.py" onChange={vi.fn()}
+    value={{ enabled: true, language: 'python', starterCode: 'print(7)', checks: [{ id: 'a', name: 'Clean', code: 'assert error is None' }] }} />))
+  await act(async () => button('Test checks').click())
+  expect(runCodeChecks).toHaveBeenCalledWith(expect.objectContaining({ filename: 'budget.py', isolated: true }))
+})

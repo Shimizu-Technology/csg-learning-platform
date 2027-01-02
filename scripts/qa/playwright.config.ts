@@ -4,13 +4,14 @@ const stateFile = new URL('../../.qa-local/state.json', import.meta.url)
 if (!existsSync(stateFile)) throw new Error('QA harness state is missing; run scripts/qa/run start first')
 const state = JSON.parse(readFileSync(stateFile, 'utf8'))
 const schoolSwitcher = process.env.QA_SPEC === 'school-switcher.spec.ts'
+const pythonExercise = ['python-explanation.spec.ts', 'python-isolation.spec.ts', 'python-escape.spec.ts'].includes(process.env.QA_SPEC ?? '')
 const gradingComposer = process.env.QA_SPEC === 'grading-composer.spec.ts'
 // p1.21, p1.23, p1.24 and p2.05 measure at 390×844 and 1280×800 in both engines.
 const hintConversations = ['study-helper-conversations.spec.ts', 'study-helper-ask-leon.spec.ts', 'study-helper-ask-leon-self-paced.spec.ts', 'study-helper-pilot-eval-case.spec.ts'].includes(process.env.QA_SPEC ?? '')
 // p1.22 measures the owner's weekly review at 390×844 and 1280×800.
 const hintReview = process.env.QA_SPEC === 'study-helper-review.spec.ts'
 const purchaseTerms = process.env.QA_SPEC === 'purchase-terms.spec.ts'
-const browsers = gradingComposer || ((schoolSwitcher || hintConversations) && process.env.QA_CHROMIUM_ONLY !== '1')
+const browsers = pythonExercise || gradingComposer || ((schoolSwitcher || hintConversations) && process.env.QA_CHROMIUM_ONLY !== '1')
   ? ['chromium', 'webkit'] as const
   : ['chromium'] as const
 const widths = process.env.QA_SPEC === 'recording-sections.spec.ts' ? [1280, 390, 430] : [1280, 390]
@@ -23,7 +24,7 @@ const projects = browsers.flatMap(browserName => widths.map(width => ({
     viewport: { width, height: (schoolSwitcher || gradingComposer || hintConversations || hintReview || purchaseTerms) && width === 1280 ? 800 : 844 },
     ...(browserName === 'chromium' && chromiumPath ? { launchOptions: { executablePath: chromiumPath } } : {}),
     ...(browserName === 'webkit' && webkitPath ? { launchOptions: { executablePath: webkitPath } } : {}),
-    ...(gradingComposer && width === 390 ? { hasTouch: true, isMobile: true } : {}),
+    ...((gradingComposer || pythonExercise) && width === 390 ? { hasTouch: true, isMobile: true } : {}),
   },
 })))
 if (gradingComposer) {

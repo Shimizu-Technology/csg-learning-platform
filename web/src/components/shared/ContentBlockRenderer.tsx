@@ -1,3 +1,4 @@
+import { observePythonExercise } from '../../lib/pythonPreload'
 import { githubRedoInstruction, GithubRedoIssue } from './GithubRedo'
 import { CheckCircle2, ChevronDown, ChevronUp, Circle, Code, RotateCcw } from 'lucide-react'
 import { SubmissionDraftGuard } from '../student/SubmissionDraftGuard'
@@ -71,7 +72,12 @@ export function ContentBlockRenderer(props: ContentBlockRendererProps) {
   }
 
   return (
-    <div className="app-surface overflow-hidden">
+    <div
+      className="app-surface overflow-hidden"
+      ref={controller.pythonRunner && !isStaff && !readOnly && controller.usesTextSubmission ? observePythonExercise : undefined}
+      data-testid={controller.pythonRunner ? 'code-workspace' : undefined}
+      data-block-id={controller.pythonRunner ? block.id : undefined}
+    >
       <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface-sunken/60 px-4 py-2">
         <div className="text-ink-muted">{blockIcons[block.block_type]}</div>
         <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
@@ -164,7 +170,7 @@ export function ContentBlockRenderer(props: ContentBlockRendererProps) {
 
         <KnowledgeCheckBlock {...props} controller={controller} />
 
-        {block.filename && !(studentExperience.v2 && controller.usesManualExerciseCompletion) && (
+        {block.filename && !controller.pythonRunner && !(studentExperience.v2 && controller.usesManualExerciseCompletion) && (
           <div className="mt-3 inline-flex max-w-full items-center gap-2 rounded-lg bg-surface-sunken px-3 py-1.5 text-sm text-ink-secondary [overflow-wrap:anywhere]">
             <Code className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="font-mono">{block.filename}</span>
