@@ -1,6 +1,13 @@
 import { ConsoleStdout, Fd, File, OpenFile, PreopenDirectory, WASI, wasi as wasiDefs } from '@bjorn3/browser_wasi_shim'
 import { RubyVM } from '@ruby/wasm-wasi'
 import type { QuickJSHandle, QuickJSWASMModule } from 'quickjs-emscripten'
+import {
+  buildRubyFileTable,
+  bundleJavaScriptProject,
+  RUBY_REQUIRE_RELATIVE_RESOLVER,
+  splitAuthoredInputLines,
+  type RuntimeFile,
+} from '@shimizu/hafa-runtime'
 import type { CodeRunnerCheck } from './codeRunner'
 
 /**
@@ -24,8 +31,16 @@ import type { CodeRunnerCheck } from './codeRunner'
 export interface SandboxCheckOutcome {
   passed: boolean
   timedOut: boolean
+  needsInput?: boolean
+  visibleExports?: string[]
   error: string | null
   stdout: string
+}
+
+export interface MultiFileCheckOptions {
+  files?: RuntimeFile[]
+  entryPath?: string
+  authoredInput?: string
 }
 
 export interface SandboxHooks {
@@ -158,6 +173,7 @@ const RUBY_HARNESS = String.raw`
   report = ->(word, detail = "") { syswrite.bind_call(report_io, "\n#{nonce} #{word} #{pack.bind_call([detail], "m0")}\n") }
   student_source = File.read("/csg/student.rb", encoding: "UTF-8")
   check_source = File.read("/csg/check.rb", encoding: "UTF-8")
+  entry_path = File.exist?("/csg/entry.txt") ? File.read("/csg/entry.txt", encoding: "UTF-8") : "student.rb"
   read_output = File.method(:binread)
 
   %w[set json date time pp prettyprint stringio ostruct securerandom digest forwardable singleton bigdecimal objspace continuation].each do |library|
@@ -165,6 +181,41 @@ const RUBY_HARNESS = String.raw`
   rescue LoadError
     nil
   end
+
+  hafa_files = File.exist?("/csg/files.json") ? JSON.parse(File.read("/csg/files.json", encoding: "UTF-8")) : { entry_path => student_source }
+  hafa_loaded = {}
+  authored_lines = File.exist?("/csg/authored_stdin.json") ? JSON.parse(File.read("/csg/authored_stdin.json", encoding: "UTF-8")) : []
+  authored_cursor = 0
+  needs_input_error = Class.new(Exception)
+  ${RUBY_REQUIRE_RELATIVE_RESOLVER}
+  resolve_rel = $hafa_code_resolve_path
+  $hafa_code_resolve_path = nil
+
+  read_authored_line = -> {
+    if authored_cursor >= authored_lines.length
+      Kernel.instance_method(:raise).bind_call(nil, needs_input_error, "Needs input")
+    end
+    line = authored_lines[authored_cursor]
+    authored_cursor += 1
+    "#{line}\n"
+  }
+
+  Kernel.module_eval do
+    define_method(:gets) { |*| read_authored_line.call }
+    define_method(:require_relative) do |rel_path|
+      caller_path = caller_locations(1, 1)&.first&.path.to_s
+      candidate = resolve_rel.call(caller_path, rel_path)
+      source = hafa_files[candidate]
+      Kernel.instance_method(:raise).bind_call(nil, LoadError, "cannot load such file -- #{rel_path}") unless source
+      return false if hafa_loaded[candidate]
+      hafa_loaded[candidate] = true
+      Binding.instance_method(:eval).bind_call(TOPLEVEL_BINDING, source, candidate, 1)
+      true
+    end
+    module_function :gets, :require_relative
+  end
+  STDIN.singleton_class.define_method(:gets) { |*| read_authored_line.call }
+  STDIN.singleton_class.freeze
 
   same = BasicObject.instance_method(:equal?)
   class_of = Kernel.instance_method(:class)
@@ -409,7 +460,7 @@ const RUBY_HARNESS = String.raw`
     NoMethodError, TypeError, ArgumentError, ZeroDivisionError, FloatDomainError, RangeError, IndexError, KeyError,
     StopIteration, LocalJumpError, FrozenError, SystemExit, SignalException, Interrupt, UncaughtThrowError,
     FiberError, ThreadError, IOError, EOFError, SecurityError, NoMatchingPatternError, NoMatchingPatternKeyError,
-    failure, context_class
+    failure, context_class, needs_input_error
   ].each(&:freeze)
   %i[Set Date DateTime BigDecimal StringIO OpenStruct JSON PP PrettyPrint Digest SecureRandom Forwardable Singleton].each do |name|
     Object.const_get(name).freeze if Object.const_defined?(name)
@@ -417,8 +468,11 @@ const RUBY_HARNESS = String.raw`
 
   report.("STUDENT_START")
   student_error = nil
+  needs_input = false
   begin
-    binding_eval.bind_call(toplevel, student_source, "student.rb", 1)
+    binding_eval.bind_call(toplevel, student_source, entry_path, 1)
+  rescue needs_input_error
+    needs_input = true
   rescue system_exit => error
     unless system_exit_success.bind_call(error)
       student_error = "Program exited with status #{system_exit_status.bind_call(error)}"
@@ -432,6 +486,10 @@ const RUBY_HARNESS = String.raw`
     nil
   end
   report.("STUDENT_DONE")
+  if needs_input
+    report.("NEEDS_INPUT", "Needs input")
+    return nil
+  end
   if student_error
     report.("STUDENT_ERROR", student_error)
     return nil
@@ -472,16 +530,23 @@ function decodeDetail(detail: string) {
 }
 
 /** Reads the harness's nonce-stamped lines out of stderr. */
-function readVerdict(stderr: string, nonce: string): { kind: 'pass' | 'fail' | 'student_error' | 'none'; detail: string } {
+function readVerdict(stderr: string, nonce: string): { kind: 'pass' | 'fail' | 'student_error' | 'needs_input' | 'none'; detail: string } {
   const lines = stderr.split('\n').filter((line) => line.startsWith(`${nonce} `)).map((line) => line.slice(nonce.length + 1).split(' '))
-  const terminal = lines.filter(([word]) => word === 'PASS' || word === 'FAIL' || word === 'STUDENT_ERROR')
+  const terminal = lines.filter(([word]) => word === 'PASS' || word === 'FAIL' || word === 'STUDENT_ERROR' || word === 'NEEDS_INPUT')
   // Exactly one verdict, and it is the harness's last word.
   if (terminal.length !== 1 || lines.at(-1) !== terminal[0]) return { kind: 'none', detail: '' }
   const [word, detail = ''] = terminal[0]
-  return { kind: word === 'PASS' ? 'pass' : word === 'FAIL' ? 'fail' : 'student_error', detail: decodeDetail(detail) }
+  const kind = word === 'PASS' ? 'pass' : word === 'FAIL' ? 'fail' : word === 'NEEDS_INPUT' ? 'needs_input' : 'student_error'
+  return { kind, detail: decodeDetail(detail) }
 }
 
-export async function runRubyCheck(module: WebAssembly.Module, studentCode: string, check: CodeRunnerCheck, hooks: SandboxHooks = {}): Promise<SandboxCheckOutcome> {
+export async function runRubyCheck(
+  module: WebAssembly.Module,
+  studentCode: string,
+  check: CodeRunnerCheck,
+  hooks: SandboxHooks = {},
+  options: MultiFileCheckOptions = {},
+): Promise<SandboxCheckOutcome> {
   const nonce = randomNonce()
   let pending = ''
   const watch = (text: string) => {
@@ -493,10 +558,24 @@ export async function runRubyCheck(module: WebAssembly.Module, studentCode: stri
       else if (line === `${nonce} STUDENT_DONE `) hooks.onPhase?.('check')
     }
   }
+  const entryPath = options.entryPath ?? 'student.rb'
+  const { entryPath: safeEntry, fileMap } = buildRubyFileTable(options.files ?? [], entryPath, studentCode)
+  const authoredLines = splitAuthoredInputLines(options.authoredInput)
   let sandbox: RubySandbox | null = null
   let crash: string | null = null
   try {
-    sandbox = await rubySandbox(module, { 'student.rb': studentCode, 'check.rb': check.code }, nonce, watch)
+    sandbox = await rubySandbox(
+      module,
+      {
+        'student.rb': fileMap[safeEntry] ?? studentCode,
+        'check.rb': check.code,
+        'entry.txt': safeEntry,
+        'files.json': JSON.stringify(fileMap),
+        'authored_stdin.json': JSON.stringify(authoredLines),
+      },
+      nonce,
+      watch,
+    )
     sandbox.vm.eval(RUBY_HARNESS)
   } catch (error: unknown) {
     crash = error instanceof Error && error.message.includes(JS_BRIDGE_DISABLED) ? JS_BRIDGE_DISABLED : error instanceof Error ? error.message : String(error)
@@ -504,6 +583,7 @@ export async function runRubyCheck(module: WebAssembly.Module, studentCode: stri
   const stdout = sandbox?.stdout() ?? ''
   const verdict = readVerdict(sandbox?.stderr() ?? '', nonce)
   if (verdict.kind === 'pass') return { passed: true, timedOut: false, error: null, stdout }
+  if (verdict.kind === 'needs_input') return { passed: false, timedOut: false, needsInput: true, error: 'Needs input', stdout }
   if (verdict.kind === 'fail') return { passed: false, timedOut: false, error: verdict.detail || 'Assertion failed', stdout }
   if (verdict.kind === 'student_error') return { passed: false, timedOut: false, error: studentErrorMessage(verdict.detail), stdout }
   return { passed: false, timedOut: false, error: crash === JS_BRIDGE_DISABLED ? studentErrorMessage(JS_BRIDGE_DISABLED) : NO_VERDICT, stdout }
@@ -632,7 +712,23 @@ function isQuickJsInterrupt(value: unknown) {
     String((value as { message?: unknown }).message).includes('interrupted'))
 }
 
-export function runJavaScriptCheck(quickjs: QuickJSWASMModule, studentCode: string, check: CodeRunnerCheck, timeoutMs: number, hooks: SandboxHooks = {}): SandboxCheckOutcome {
+const RESERVED_CHECK_PARAMS = new Set([
+  'assert', 'assertEqual', 'assertIncludes', 'output', 'exports', 'default',
+  'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'delete',
+  'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function',
+  'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super', 'switch',
+  'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield',
+  'let', 'static', 'await', 'arguments', 'eval',
+])
+
+export function runJavaScriptCheck(
+  quickjs: QuickJSWASMModule,
+  studentCode: string,
+  check: CodeRunnerCheck,
+  timeoutMs: number,
+  hooks: SandboxHooks = {},
+  options: MultiFileCheckOptions = {},
+): SandboxCheckOutcome {
   let deadline = Date.now() + timeoutMs
   const resetDeadline = () => {
     deadline = Date.now() + timeoutMs
@@ -681,18 +777,54 @@ export function runJavaScriptCheck(quickjs: QuickJSWASMModule, studentCode: stri
     if ('error' in helpers) return fail(helpers.error, false)
     const helperArgs = ['assert', 'assertEqual', 'assertIncludes'].map((name) => keep(vm.getProp(helpers.value, name)))
 
+    const bundled = bundleJavaScriptProject(options.files ?? [], options.entryPath ?? 'student.js', studentCode)
+
     resetDeadline()
     hooks.onPhase?.('student')
-    const student = evaluate(studentCode, 'student.js')
+    const student = evaluate(bundled.code, bundled.entryPath)
     if ('error' in student) return fail(student.error, true)
 
     resetDeadline()
     hooks.onPhase?.('check')
     const output = keep(vm.newString(stdout.join('')))
-    const checkFunction = evaluate(`(function (assert, assertEqual, assertIncludes, output) {\n${check.code}\n})`, 'check.js')
+    let visibleExports: string[] | undefined
+    let checkParamNames = 'assert, assertEqual, assertIncludes, output'
+    const callArgs: QuickJSHandle[] = [...helperArgs, output]
+
+    if (bundled.isModuleBundle) {
+      // Multi-file ESM bundle evaluates to the entry module's exports object.
+      // Expose `exports` (including `exports.default`) plus safe named exports directly.
+      const keysFn = evaluate('(function (obj) { return obj && typeof obj === "object" ? Object.keys(obj) : []; })', 'export-keys.js')
+      const allExportKeys: string[] = []
+      if (!('error' in keysFn)) {
+        const keyCall = vm.callFunction(keysFn.value, vm.undefined, [student.value])
+        if (!keyCall.error) {
+          const dumped = vm.dump(keyCall.value)
+          keyCall.value.dispose()
+          if (Array.isArray(dumped)) {
+            for (const key of dumped) {
+              if (typeof key === 'string') allExportKeys.push(key)
+            }
+          }
+        } else {
+          keyCall.error.dispose()
+        }
+      }
+      visibleExports = allExportKeys
+      const boundNames = allExportKeys.filter(
+        (key) => /^[A-Za-z_$][\w$]*$/.test(key) && !RESERVED_CHECK_PARAMS.has(key),
+      )
+      checkParamNames = ['assert', 'assertEqual', 'assertIncludes', 'output', 'exports', ...boundNames].join(', ')
+      callArgs.push(student.value)
+      for (const name of boundNames) {
+        callArgs.push(keep(vm.getProp(student.value, name)))
+      }
+    }
+
+    const checkFunction = evaluate(`(function (${checkParamNames}) {\n${check.code}\n})`, 'check.js')
     if ('error' in checkFunction) return fail(checkFunction.error, false)
     // The verdict is the host's: whether calling the check (and any returned promise microtasks) threw or rejected.
-    const call = vm.callFunction(checkFunction.value, vm.undefined, [...helperArgs, output])
+    const call = vm.callFunction(checkFunction.value, vm.undefined, callArgs)
     if (call.error) {
       const error = vm.dump(call.error)
       call.error.dispose()
@@ -719,7 +851,7 @@ export function runJavaScriptCheck(quickjs: QuickJSWASMModule, studentCode: stri
     if (!promiseState.notAPromise && promiseState.value !== returnValue) {
       promiseState.value.dispose()
     }
-    return { passed: true, timedOut: false, error: null, stdout: stdout.join('') }
+    return { passed: true, timedOut: false, error: null, stdout: stdout.join(''), ...(visibleExports ? { visibleExports } : {}) }
   } finally {
     handles.reverse().forEach((handle) => handle.alive && handle.dispose())
     vm.dispose()
