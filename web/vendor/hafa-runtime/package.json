@@ -1,0 +1,27 @@
+{
+  "name": "@shimizu/hafa-runtime",
+  "version": "0.1.0-proto.1",
+  "private": true,
+  "description": "Interim stand-in for the shared runtime package, adapted from the public runtime-test prototype. Replaced by the engine-v0.2.x release.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./protocol": "./src/protocol.ts",
+    "./limits": "./src/limits.ts",
+    "./file-staging": "./src/fileStaging.ts",
+    "./stdin": "./src/stdin.ts",
+    "./traceback": "./src/traceback.ts",
+    "./frame-protocol": "./src/frameProtocol.ts",
+    "./workers/python": "./src/workers/python.ts",
+    "./workers/ruby": "./src/workers/ruby.ts",
+    "./workers/javascript": "./src/workers/javascript.ts"
+  },
+  "peerDependencies": {
+    "@bjorn3/browser_wasi_shim": "^0.4.2",
+    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
+    "@ruby/wasm-wasi": "^2.9.3-2.9.4",
+    "pyodide": "314.0.3",
+    "quickjs-emscripten": "^0.32.0"
+  }
+}
