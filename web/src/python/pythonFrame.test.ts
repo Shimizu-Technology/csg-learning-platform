@@ -21,7 +21,8 @@ it('accepts only exact replies from the current opaque document with the active 
   send(result, window)
   send(result, frame.contentWindow, location.origin)
   for (const bad of [null, { ...result, id: 'old' }, { ...result, stdout: 7 }, { ...result, type: 'started' },
-    { ...result, skipped: 'true' }, { ...result, extra: 1 }, { ...result, stderr: 'x'.repeat(200001) }]) send(bad)
+    { ...result, skipped: 'true' }, { ...result, extra: 1 }]) send(bad)
+  for (const field of ['stdout', 'stderr', 'traceback']) send({ ...result, [field]: 'x'.repeat(200001) })
   expect(receive).not.toHaveBeenCalled()
   send(result)
   expect(receive).toHaveBeenCalledOnce()

@@ -93,16 +93,47 @@ async function observePolicy(page: Page, baseURL: string, batch?: BatchProbe) {
   }
 }
 
-test('opaque worker policy, timeouts and independent staff submissions', async ({ page, baseURL }) => {
-  const verifyPolicy = await observePolicy(page, baseURL!)
+async function openRunner(page: Page) {
   // Use the dev server module directly, with no app state or credentials.
   await page.goto('/src/python/pythonRunner.ts')
-  const run = (code: string, isolated = false) => page.evaluate(async ({ code, isolated }) => {
+  return (code: string, isolated = false, check?: string) => page.evaluate(async ({ code, isolated, check }) => {
     const load = (url: string) => import(/* @vite-ignore */ url)
     await load('/@vite/client')
     const runtime = await load('/src/python/pythonRunner.ts')
-    return runtime.runPython({ code }, isolated)
-  }, { code, isolated })
+    return runtime.runPython({ code, check }, isolated)
+  }, { code, isolated, check })
+}
+
+test('short exceptions, oversized exceptions and oversized assertions settle without timeouts', async ({ page }) => {
+  const run = await openRunner(page)
+  const short = await run('raise ValueError("small")')
+  expect(short.timedOut).toBe(false)
+  expect(short.stderr.trimEnd().endsWith('ValueError: small')).toBe(true)
+
+  const oversized = 'raise ValueError("x" * 200001)'
+  const large = await run(oversized)
+  expect(large.timedOut).toBe(false)
+  expect(large.stderr.includes('ValueError: xxx')).toBe(true)
+  expect(large.stderr.length).toBe(200_000)
+  expect(large.stderr.endsWith('…(truncated)')).toBe(true)
+
+  const checked = await run(oversized, false, 'assert error is None, "y" * 200001')
+  expect(checked.timedOut).toBe(false)
+  expect(checked.traceback === large.stderr).toBe(true)
+  expect(checked.stderr.length).toBe(200_000)
+  expect(checked.stderr.startsWith('yyy')).toBe(true)
+  expect(checked.stderr.endsWith('…(truncated)')).toBe(true)
+
+  const printed = await run('print("z" * 200001)')
+  expect(printed.timedOut).toBe(false)
+  expect(printed.stdout.endsWith('…(truncated)')).toBe(true)
+  expect(printed.stdout.length).toBe(100_000)
+  expect(await run('print(1)')).toMatchObject({ stdout: '1\n', stderr: '', timedOut: false })
+})
+
+test('opaque worker policy, timeouts and independent staff submissions', async ({ page, baseURL }) => {
+  const verifyPolicy = await observePolicy(page, baseURL!)
+  const run = await openRunner(page)
   expect(await run('import pyodide_js\nprint(7)')).toMatchObject({ stdout: '7\n', stderr: '' })
   const frame = page.locator('iframe[title="Python runtime"]')
   await expect(frame).toHaveAttribute('sandbox', 'allow-scripts')

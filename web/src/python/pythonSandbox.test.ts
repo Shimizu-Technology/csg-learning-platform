@@ -159,3 +159,35 @@ it('flushes buffered stderr even when stdout was closed', () => {
     .toEqual({ stdout: '', stderr: 'warning' })
   expect(run('print(6)', 'next.py', 'assert_output("7")').stderr).toBe('Expected 7, got 6')
 })
+
+it('preserves a short exception and bounds an oversized exception for the frame', () => {
+  const short = run('raise ValueError("small")', 'short.py')
+  expect(short.stderr.trimEnd()).toMatch(/ValueError: small$/)
+  expect(short.stderr).not.toContain('…(truncated)')
+  const large = run('raise ValueError("x" * 200001)', 'large.py')
+  expect(large.stderr).toContain('File "large.py", line 1')
+  expect(large.stderr).toContain('ValueError: xxx')
+  expect(large.stderr.length).toBe(200_000)
+  expect(large.stderr.endsWith('…(truncated)')).toBe(true)
+})
+
+it('bounds the returned traceback without changing the error read by checks', () => {
+  const result = run('raise ValueError("x" * 200001)', 'large.py', 'assert error == "ValueError: " + "x" * 200001')
+  expect(result.stderr).toBe('')
+  expect(result.traceback?.length).toBe(200_000)
+  expect(result.traceback?.endsWith('…(truncated)')).toBe(true)
+})
+
+it('truncates oversized assertion messages without splitting Unicode characters', () => {
+  const { stderr } = run('print(1)', 'check.py', 'assert False, "x" + "𝛑" * 100001')
+  expect(stderr.length).toBeLessThanOrEqual(200_000)
+  expect(stderr.endsWith('𝛑…(truncated)')).toBe(true)
+})
+
+it.each(['stdout', 'stderr'] as const)('marks clipped %s and keeps the next run clean', stream => {
+  const result = run(`import sys\nprint("a" * 200001, file=sys.${stream})`, 'print.py')
+  expect(result[stream].endsWith('…(truncated)')).toBe(true)
+  expect(result.stdout.length).toBeLessThanOrEqual(100_000)
+  expect(result.stderr).toContain('Output is too long.')
+  expect(run('print(1)', 'next.py')).toEqual({ stdout: '1\n', stderr: '' })
+})

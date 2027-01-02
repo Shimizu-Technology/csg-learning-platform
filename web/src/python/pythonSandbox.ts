@@ -2,6 +2,9 @@
 import type { PyodideInterface } from 'pyodide'
 import { cleanPythonTraceback, PYTHON_PROJECT_ROOT } from './pythonTraceback'
 import { pythonFilename } from './pythonFilename'
+import { pythonResultText } from './pythonLimits'
+
+const OUTPUT_LIMIT = 100_000
 
 const SETUP = `
 import ast, builtins, linecache, os, shutil, sys, types
@@ -106,20 +109,26 @@ export function createPythonSandbox(py: PyodideInterface) {
     let skipped = false
     let checkError = false
     let traceback = ''
-    let limited = false
-    function stream(write: (text: string) => void) {
+    let limited: 'stdout' | 'stderr' | undefined
+    let remaining = OUTPUT_LIMIT
+    function stream(channel: 'stdout' | 'stderr') {
       const decoder = new TextDecoder()
       return {
         isatty: true,
         write(buffer: Uint8Array) {
-          if (stdout.length + stderr.length + buffer.length > 100_000) limited = true
-          if (!limited && !checking) write(decoder.decode(buffer, { stream: true }))
+          if (limited || checking) return buffer.length
+          const bytes = buffer.subarray(0, remaining)
+          if (bytes.length < buffer.length) limited = channel
+          remaining -= bytes.length
+          const text = decoder.decode(bytes, { stream: true })
+          if (channel === 'stdout') stdout += text
+          else stderr += text
           return buffer.length
         },
       }
     }
-    py.setStdout(stream(text => { stdout += text }))
-    py.setStderr(stream(text => { stderr += text }))
+    py.setStdout(stream('stdout'))
+    py.setStderr(stream('stderr'))
     try {
       py.FS.writeFile(path, code)
       // exec uses file semantics (including a final expression without print).
@@ -158,6 +167,17 @@ export function createPythonSandbox(py: PyodideInterface) {
       restore()
       restore.destroy()
     }
-    return { stdout, ...(checkError && { checkError }), ...(skipped && { skipped }), ...(traceback && { traceback }), stderr: limited ? 'Output is too long. Try printing less.' : stderr }
+    // Bound only the reply. Checks above can still inspect the full exception.
+    if (limited) {
+      if (limited === 'stderr') stderr = pythonResultText(stderr, OUTPUT_LIMIT, true)
+      stderr = 'Output is too long. Try printing less.' + (stderr ? '\n' + stderr : '')
+    }
+    return {
+      stdout: pythonResultText(stdout, OUTPUT_LIMIT, limited === 'stdout'),
+      stderr: pythonResultText(stderr),
+      ...(checkError && { checkError }),
+      ...(skipped && { skipped }),
+      ...(traceback && { traceback: pythonResultText(traceback) }),
+    }
   }
 }

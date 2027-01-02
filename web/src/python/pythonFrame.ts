@@ -1,3 +1,4 @@
+import { PYTHON_RESULT_TEXT_LIMIT } from './pythonLimits'
 import type { PythonRequest } from './pythonRunner'
 
 declare const __HAFA_PYODIDE_ASSET_DIRECTORY__: string
@@ -14,7 +15,7 @@ export function validReply(value: unknown, id: string): value is Reply {
   if (data.id !== id) return false
   const keys = Object.keys(data)
   if (data.type === 'started' || data.type === 'checking' || data.type === 'failed') return keys.length === 2
-  const text = (s: unknown) => typeof s === 'string' && s.length <= 200_000
+  const text = (s: unknown) => typeof s === 'string' && s.length <= PYTHON_RESULT_TEXT_LIMIT
   return data.type === 'result' && text(data.stdout) && text(data.stderr)
     && keys.every(key => ['type', 'id', 'stdout', 'stderr', 'traceback', 'skipped', 'checkError'].includes(key))
     && (!('traceback' in data) || text(data.traceback))
