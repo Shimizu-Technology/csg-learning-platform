@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock, XCircle } from 'lucide-react'
+import { CheckCircle2, Clock, MinusCircle, XCircle } from 'lucide-react'
 import { codeChecksSummary, type CodeChecksRun } from '../../lib/codeChecks'
 
 /** One line per check: pass, fail or timed out, with the failure message. */
@@ -6,8 +6,10 @@ export function CodeChecksList({ run, className = '' }: { run: CodeChecksRun; cl
   return (
     <ul aria-label="Check results" className={`divide-y divide-line rounded-xl border border-line bg-surface-sunken ${className}`}>
       {run.results.map((result) => (
-        <li key={result.id} data-check-result={result.passed ? 'passed' : result.timedOut ? 'timed_out' : 'failed'} className="flex min-w-0 items-start gap-2 px-3 py-2 text-sm">
-          {result.passed ? (
+        <li key={result.id} data-check-result={result.skipped ? 'skipped' : result.passed ? 'passed' : result.timedOut ? 'timed_out' : 'failed'} className="flex min-w-0 items-start gap-2 px-3 py-2 text-sm">
+          {result.skipped ? (
+            <MinusCircle className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+          ) : result.passed ? (
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success-ink" aria-hidden="true" />
           ) : result.timedOut ? (
             <Clock className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" aria-hidden="true" />
@@ -16,9 +18,10 @@ export function CodeChecksList({ run, className = '' }: { run: CodeChecksRun; cl
           )}
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-ink [overflow-wrap:anywhere]">
-              <span className="sr-only">{result.passed ? 'Passed: ' : result.timedOut ? 'Timed out: ' : 'Failed: '}</span>
+              <span className="sr-only">{result.skipped ? '' : result.passed ? 'Passed: ' : result.timedOut ? 'Timed out: ' : 'Failed: '}</span>
               {result.name}
             </p>
+            {result.skipped && <p className="mt-0.5 text-xs text-ink-secondary">Not run: fix the error first</p>}
             {result.error && <p className="mt-0.5 whitespace-pre-wrap font-mono text-xs leading-5 text-ink-secondary [overflow-wrap:anywhere]">{result.error}</p>}
           </div>
         </li>
@@ -29,7 +32,7 @@ export function CodeChecksList({ run, className = '' }: { run: CodeChecksRun; cl
 
 /** The summary line ("3 of 3 checks passed") with the per-check list under it. */
 export function CodeChecksResults({ run }: { run: CodeChecksRun }) {
-  const allPassed = run.failed === 0
+  const allPassed = run.passed === run.total
   return (
     <div className="space-y-2" data-code-checks={allPassed ? 'passed' : 'failed'}>
       <p role="status" className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold ${allPassed ? 'border-success-line bg-success-soft text-success-ink' : 'border-danger-line bg-danger-soft text-danger-ink'}`}>

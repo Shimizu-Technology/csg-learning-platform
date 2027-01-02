@@ -182,7 +182,7 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
   const autoSelected = useCallback((submission: BatchReviewSubmission, state: CheckState | undefined) => {
     const suggestion = submission.grade_suggestion
     const githubPasses = Boolean(suggestion && canSelectSuggestedGrade(suggestion, scale) && suggestedPassingGrade(suggestion) === grade)
-    const browserPasses = state?.status === 'done' && state.run.failed === 0 && state.run.total > 0
+    const browserPasses = state?.status === 'done' && state.run.passed === state.run.total && state.run.total > 0
     return githubPasses || browserPasses
   }, [scale, grade])
 
@@ -313,7 +313,7 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
         setChecks((current) => ({ ...current, [submission.id]: { status: 'running' } }))
         let run: CodeChecksRun
         try {
-          run = await runCodeChecks({ language: runner.language, code: submission.text ?? '', checks: runnerChecks, signal: controller.signal })
+          run = await runCodeChecks({ language: runner.language, filename: exercise?.filename ?? undefined, code: submission.text ?? '', checks: runnerChecks, signal: controller.signal })
         } catch (error: unknown) {
           run = failedCodeChecks(runnerChecks, error instanceof Error ? error.message : 'The code runner failed.')
         }
@@ -335,7 +335,7 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
       controller.abort()
       setChecks({})
     }
-  }, [submissions, checkable, runner.language, runnerChecks, autoSelected])
+  }, [submissions, checkable, exercise?.filename, runner.language, runnerChecks, autoSelected])
 
   function toggle(id: number, value: boolean) {
     touched.current.add(id)
@@ -624,8 +624,8 @@ function BatchCard({
             {checkState?.status === 'queued' && <Badge tone="neutral"><ListChecks className="h-3.5 w-3.5" aria-hidden="true" />Checks queued</Badge>}
             {checkState?.status === 'running' && <Badge tone="pending"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />Running checks</Badge>}
             {run && (
-              <Badge tone={run.failed === 0 ? 'success' : 'danger'}>
-                {run.failed === 0 ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> : <XCircle className="h-3.5 w-3.5" aria-hidden="true" />}
+              <Badge tone={run.passed === run.total ? 'success' : 'danger'}>
+                {run.passed === run.total ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> : <XCircle className="h-3.5 w-3.5" aria-hidden="true" />}
                 {codeChecksSummary(run)}
               </Badge>
             )}
@@ -653,7 +653,7 @@ function BatchCard({
               {submission.commit_sha && <span className="font-mono text-xs text-ink-muted">{submission.commit_sha.slice(0, 7)}</span>}
             </div>
           )}
-          {run && run.failed > 0 && (
+          {run && run.passed < run.total && (
             <details className="text-xs">
               <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-ink-secondary">Check details</summary>
               <CodeChecksList run={run} />

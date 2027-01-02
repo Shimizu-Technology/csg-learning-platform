@@ -18,6 +18,7 @@ interface CodeRunnerSettingsProps {
 }
 
 const CHECK_HINTS: Record<CodeRunnerLanguage, { helpers: string[]; example: string }> = {
+  python: { helpers: ['source', 'error', 'assert_output(expected)', 'assert condition, "message"', 'assert_equal(expected, actual)', 'assert_includes(collection, item)', 'output'], example: 'assert_equal(10, add(4, 6))' },
   ruby: { helpers: ['assert_equal(expected, actual)', 'assert(condition)', 'output'], example: 'assert_equal 10, add(4, 6)' },
   javascript: { helpers: ['assertEqual(expected, actual)', 'assert(condition)', 'output'], example: 'assertEqual(10, add(4, 6))' },
 }
@@ -65,7 +66,7 @@ export function CodeRunnerSettings({ value, onChange, compact = false }: CodeRun
             Enable browser code runner
           </span>
           <span className="mt-1 block text-xs leading-5 text-ink-muted">
-            Students can run Ruby or JavaScript in the browser for practice. Automated checks help you review; they never grade or submit work.
+            Students can run Python, Ruby or JavaScript in the browser for practice. Automated checks help you review; they never grade or submit work.
           </span>
         </span>
       </label>
@@ -79,6 +80,7 @@ export function CodeRunnerSettings({ value, onChange, compact = false }: CodeRun
               onChange={(event) => update({ language: event.target.value as CodeRunnerLanguage })}
               className="app-control w-full"
             >
+              <option value="python">Python</option>
               <option value="ruby">Ruby</option>
               <option value="javascript">JavaScript</option>
             </select>
@@ -92,7 +94,7 @@ export function CodeRunnerSettings({ value, onChange, compact = false }: CodeRun
               maxLength={CODE_RUNNER_LIMITS.starterCode}
               rows={5}
               spellCheck={false}
-              placeholder={value.language === 'ruby' ? 'def add(a, b)\n  # write your code here\nend' : 'function add(a, b) {\n  // write your code here\n}'}
+              placeholder={value.language === 'python' ? 'def add(a, b):\n    pass' : value.language === 'ruby' ? 'def add(a, b)\n  # write your code here\nend' : 'function add(a, b) {\n  // write your code here\n}'}
               className="app-control block w-full font-mono text-xs leading-5"
             />
             <span className="mt-1 block text-xs text-ink-muted">Students start from this until they save a draft or submit.</span>
@@ -115,6 +117,7 @@ export function CodeRunnerSettings({ value, onChange, compact = false }: CodeRun
                 </span>
               ))}{' '}
               (what the code printed). Example: <code className="rounded bg-line/60 px-1 font-mono text-ink-secondary">{hint.example}</code>
+              {value.language === 'python' && " Use source for the original code and error for the last traceback line, or None on success. Only checks that read error run after a Python error."}
               {value.language === 'ruby' && ". Ruby's built-in classes are frozen while checks run, so code that reopens String or Integer fails them."}
             </p>
             {checks.map((check, index) => (
@@ -185,7 +188,7 @@ export function CodeRunnerSettings({ value, onChange, compact = false }: CodeRun
                 onClick={() => void codeChecks.start(codeToTest)}
               >
                 {codeChecks.running ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ListChecks className="h-4 w-4" aria-hidden="true" />}
-                {codeChecks.running ? 'Testing checks…' : 'Test checks'}
+                {codeChecks.running ? codeChecks.status || 'Testing checks…' : 'Test checks'}
               </Button>
               {!codeToTest.trim() && <p className="text-xs text-ink-muted">Add starter code or test code to try the checks.</p>}
               {codeChecks.run && <CodeChecksResults run={codeChecks.run} />}

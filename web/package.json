@@ -47,6 +47,7 @@
     "lucide-react": "^0.575.0",
     "marked": "^18.0.0",
     "posthog-js": "^1.365.4",
+    "pyodide": "314.0.3",
     "quickjs-emscripten": "^0.32.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

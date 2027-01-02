@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { CheckCircle2, ListChecks, Loader2, RefreshCw, RotateCcw } from 'lucide-react'
 import type { CodeRunnerCheck, CodeRunnerLanguage } from '../../lib/codeRunner'
+import { codeChecksSummary } from '../../lib/codeChecks'
 import { useCodeChecks } from '../../lib/useCodeChecks'
 import { gradeLabel } from '../../lib/glossary'
 import type { GradingScale } from '../../lib/gradingScale'
@@ -18,6 +19,7 @@ export function checksSuggestedGrade(scale: GradingScale | null | undefined): 'P
  * suggested grade only chooses it; Save is still the instructor's.
  */
 export function RunnerChecksCard({
+  filename,
   submissionId,
   code,
   language,
@@ -27,6 +29,7 @@ export function RunnerChecksCard({
   disabled,
   onSelectSuggested,
 }: {
+  filename?: string | null
   submissionId: number
   code: string
   language: CodeRunnerLanguage
@@ -36,7 +39,7 @@ export function RunnerChecksCard({
   disabled: boolean
   onSelectSuggested: (grade: 'P' | 'B') => void
 }) {
-  const { running, run: lastRun, ranCode, start } = useCodeChecks(language, checks)
+  const { status, running, run: lastRun, ranCode, start } = useCodeChecks(language, checks, filename ?? undefined)
   useEffect(() => {
     void start(code)
   }, [submissionId, code, start])
@@ -44,12 +47,12 @@ export function RunnerChecksCard({
   const run = !running && ranCode === code ? lastRun : null
 
   const suggested = checksSuggestedGrade(gradingScale)
-  const allPassed = Boolean(run && run.failed === 0)
+  const allPassed = Boolean(run && run.passed === run.total)
   const headline = !run
-    ? `Running ${checks.length} ${checks.length === 1 ? 'check' : 'checks'} in your browser…`
+    ? status || `Running ${checks.length} ${checks.length === 1 ? 'check' : 'checks'} in your browser…`
     : allPassed
       ? `All ${run.total} ${run.total === 1 ? 'check' : 'checks'} passed · ${gradeLabel(suggested)} suggested`
-      : `${run.failed} of ${run.total} ${run.total === 1 ? 'check' : 'checks'} failed · Review for Redo`
+      : `${codeChecksSummary(run)} · Review for Redo`
   const tone = !run ? 'border-line' : allPassed ? 'border-info-line' : 'border-warning-line'
 
   return (

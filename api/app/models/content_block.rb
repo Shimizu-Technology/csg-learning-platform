@@ -37,6 +37,8 @@ class ContentBlock < ApplicationRecord
   before_validation :reset_study_helper_setting_if_non_exercise
   before_validation :clear_course_review_work_if_non_exercise
   validate :submission_runner_is_valid
+  validate :python_runner_change_confirmed, on: :update
+  before_save :discard_runner_confirmation
   validate :study_helper_setting_allowed_for_block_type
   validate :study_helper_final_project_allowed_for_block_type
   validate :course_review_work_allowed_for_block_type
@@ -102,7 +104,7 @@ class ContentBlock < ApplicationRecord
   # Every key is optional. Checks run in the student's and the instructor's
   # browsers (never on the server); the grading screen always runs these, the
   # author's canonical checks, against the saved submission text.
-  RUNNER_LANGUAGES = %w[ruby javascript].freeze
+  RUNNER_LANGUAGES = %w[ruby javascript python].freeze
   RUNNER_KEYS = %w[enabled language starter_code checks].freeze
   RUNNER_CHECK_KEYS = %w[id name code].freeze
   RUNNER_MAX_CHECKS = 20
@@ -522,6 +524,22 @@ class ContentBlock < ApplicationRecord
     self.submission_config = config.merge("runner" => runner)
   end
 
+  # Older mobile editors write Ruby for any language they don't recognize.
+  # Reject the whole edit so incompatible starter code and checks aren't saved either.
+  def python_runner_change_confirmed
+    previous = submission_config_in_database
+    return unless previous.is_a?(Hash) && previous["runner"].is_a?(Hash) && previous["runner"]["language"] == "python"
+    language = runner_config["language"]
+    return if language == "python"
+    return if RUNNER_LANGUAGES.include?(language) && submission_config["confirm_python_change_to"] == language
+
+    errors.add(:submission_config, "uses Python. Change the runner language in the web lesson editor.")
+  end
+
+  def discard_runner_confirmation
+    self.submission_config = submission_config.except("confirm_python_change_to") if submission_config.key?("confirm_python_change_to")
+  end
+
   def submission_runner_is_valid
     unless submission_config.is_a?(Hash)
       errors.add(:submission_config, "must be an object")
@@ -540,7 +558,7 @@ class ContentBlock < ApplicationRecord
       errors.add(:submission_config, "runner enabled must be true or false")
     end
     if runner.key?("language") && !RUNNER_LANGUAGES.include?(runner["language"])
-      errors.add(:submission_config, "runner language must be ruby or javascript")
+      errors.add(:submission_config, "runner language must be ruby, javascript or python")
     end
     if runner.key?("starter_code")
       starter = runner["starter_code"]

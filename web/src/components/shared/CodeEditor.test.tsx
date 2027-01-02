@@ -389,6 +389,30 @@ describe('CodeEditor resilience and fallbacks', () => {
     container.remove()
   })
 
+  it('uses Monaco for touch Python runners, retaining four-space tab stops', async () => {
+    mediaState.phone = true
+    mediaState.coarse = true
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(<CodeEditor value="" language="python" monacoOnTouch />))
+    expect(editorProps.at(-1)?.options).toMatchObject({ tabSize: 4, insertSpaces: true, detectIndentation: false })
+    act(() => root.unmount())
+  })
+
+  it('indents Python block headers on a touch newline but leaves paste alone', async () => {
+    mediaState.phone = true
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    const onChange = vi.fn()
+    await act(async () => root.render(<CodeEditor value="" onChange={onChange} language="python" />))
+    const textarea = container.querySelector('textarea')!
+    for (const inputType of ['insertLineBreak', 'insertFromPaste']) {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '    if ready:\n')
+      act(() => { textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType })) })
+      expect(onChange).toHaveBeenLastCalledWith(inputType === 'insertLineBreak' ? '    if ready:\n        ' : '    if ready:\n')
+    }
+    act(() => root.unmount())
+  })
+
   it('uses the textarea immediately without loading Monaco on coarse pointer or phone viewports', async () => {
     loaderState.status = 'idle'
     mediaState.coarse = true

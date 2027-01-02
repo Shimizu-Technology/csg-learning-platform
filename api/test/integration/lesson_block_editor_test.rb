@@ -167,6 +167,26 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
     assert student_blocks.none? { |item| item.key?("study_helper_setting") }
   end
 
+  test "an old mobile save cannot replace Python, but a confirmed web edit can" do
+    @exercise.update!(submission_config: { runner: { enabled: true, language: "python" } })
+    replacement = { runner: { enabled: true, language: "ruby" } }
+    as_user(@admin) do
+      patch "/api/v1/lessons/#{@lesson.id}/editor", params: {
+        editor: { base_updated_at: @lesson.reload.updated_at.iso8601(6), title: @lesson.title,
+                  exercise: { id: @exercise.id, submission_config: replacement } }
+      }, headers: auth_headers, as: :json
+    end
+    assert_response :unprocessable_entity
+    assert_match(/web lesson editor/, response.body)
+    assert_equal "python", @exercise.reload.runner_config["language"]
+
+    body = payload
+    body[:blocks].find { |block| block[:id] == @exercise.id }[:submission_config] = replacement.merge(confirm_python_change_to: "ruby")
+    put_editor(@admin, body)
+    assert_response :success
+    assert_equal replacement.deep_stringify_keys, @exercise.reload.submission_config
+  end
+
   test "saves runner starter code and checks, and refuses a malformed runner with 422" do
     runner = { enabled: true, language: "javascript", starter_code: "function ticketPrice(age) {}",
                checks: [ { id: "kids", name: "Kids pay 5", code: "assertEqual(5, ticketPrice(8))" } ] }

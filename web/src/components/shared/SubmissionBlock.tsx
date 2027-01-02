@@ -1,3 +1,4 @@
+import { pythonFilename } from '../../python/pythonFilename'
 import { ViewerTimeText } from './ViewerTimeText'
 import { CheckCircle2, ChevronDown, ChevronUp, Code, History, Lock, RotateCcw, Send } from 'lucide-react'
 import { activeRunnerChecks, CODE_RUNNER_TIMEOUT_MS } from '../../lib/codeRunner'
@@ -18,6 +19,8 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
   const { v2, setRevisionOpen, reviewMode, reviewResponseTime, submissions, latestSubmission, hasRedoRequest, canEditSubmission, submissionText, setSubmissionText, repoUrl, setRepoUrl, prUrl, setPrUrl, liveUrl, setLiveUrl, branchName, setBranchName, commitSha, setCommitSha, submissionNotes, setSubmissionNotes, showAdvancedRepoFields, setShowAdvancedRepoFields, isSubmitting, isSubmissionCheckpoint, isWorkBlock, detectedLang, runnerConfig, writtenSubmission, submissionType, usesGithubSyncSubmission, usesTextSubmission, usesRepoArtifactSubmission, requiresLiveUrl, workLocked, latestStatus, editAnswer, lockCopy, handleDraftChange, handleSubmit, submissionArtifacts, submissionStatusMessage } = controller
   const { submissionTextRevision, resetStarterCode } = controller
   const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName, courseReview, studentPreview, submissionsLocked, aiGradingNoticeActive } = props
+  const pythonRunner = runnerConfig.enabled && runnerConfig.language === 'python'
+  const editorFilename = pythonRunner ? pythonFilename(block.filename) : block.filename
   const starterCode = runnerConfig.enabled ? runnerConfig.starterCode ?? '' : ''
   // Only before the first submission: later attempts start from the student's own work.
   const canResetStarter = Boolean(starterCode) && !latestSubmission && submissionText !== starterCode && !workLocked && !isSubmitting
@@ -167,10 +170,10 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 <h3 className="text-sm font-semibold text-ink">
                   {hasRedoRequest ? 'Revise and resubmit' : block.submissions && block.submissions.length > 0 ? 'Revise your answer' : 'Write your solution'}
                 </h3>
-                {block.filename && (
+                {editorFilename && (
                   <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-line/60 px-2 py-1 font-mono text-xs text-ink-secondary [overflow-wrap:anywhere]">
                     <Code className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    {block.filename}
+                    {editorFilename}
                   </span>
                 )}
               </div>
@@ -192,6 +195,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   resetKey={submissionTextRevision}
                   onChange={(value) => handleDraftChange(() => setSubmissionText(value))}
                   language={detectedLang}
+                  monacoOnTouch={pythonRunner}
                   minHeight={240}
                   wordWrap={v2 ? 'off' : 'on'}
                   readOnly={workLocked}
@@ -212,6 +216,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 <CodeRunner
                   code={submissionText}
                   language={runnerConfig.language}
+                  filename={editorFilename}
                   timeoutMs={CODE_RUNNER_TIMEOUT_MS}
                   checks={activeRunnerChecks(runnerConfig)}
                 />

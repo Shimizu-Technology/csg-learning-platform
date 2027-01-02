@@ -940,6 +940,7 @@ export function SubmissionReviewPanel({
           submissionId={submission.id}
           code={submission.text}
           language={runner.language}
+          filename={submission.filename}
           checks={runnerChecks}
           gradingScale={submission.grading_scale}
           selectedGrade={selectedGrade}
@@ -1080,6 +1081,7 @@ export function SubmissionReviewPanel({
               <CodeRunner
                 code={submission.text}
                 language={runner.language}
+                filename={submission.filename}
                 timeoutMs={CODE_RUNNER_TIMEOUT_MS}
               />
             )}

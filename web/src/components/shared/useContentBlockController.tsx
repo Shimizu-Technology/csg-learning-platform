@@ -86,9 +86,10 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
   const isSubmissionCheckpoint = block.block_type === 'checkpoint' && !knowledgeCheck &&
     ['text_submission', 'repo_url_submission', 'repo_and_live_url_submission'].includes(block.submission_type || '')
   const isWorkBlock = isExerciseType || isSubmissionCheckpoint
-  const detectedLang = detectLanguage(block.filename, block.metadata?.language)
-  const runnerFallbackLanguage = codeRunnerLanguageFromEditor(detectedLang) || 'ruby'
+  const fileLanguage = detectLanguage(block.filename, block.metadata?.language)
+  const runnerFallbackLanguage = codeRunnerLanguageFromEditor(fileLanguage) || 'ruby'
   const runnerConfig = normalizeCodeRunnerConfig(block.submission_config, runnerFallbackLanguage)
+  const detectedLang = runnerConfig.enabled && runnerConfig.language === 'python' ? 'python' : fileLanguage
   // A written answer (the exercise names a Markdown file or language) gets the two-mode editor;
   // code keeps the code editor, where Rich mode would escape the source and the runner needs it raw.
   const writtenSubmission = namedLanguage(block.filename, block.metadata?.language) === 'markdown' && !runnerConfig.enabled
@@ -104,7 +105,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
   const lessonReturnLabel = lessonReturn?.label
   const lessonReturnHintHelper = lessonReturn?.hintHelper
   // "Paste it here" only when this learner has an open text box to paste into.
-  const starterHint = usesTextSubmission && canEditSubmission && !isStaff && !workLocked ? 'submit' : 'practice'
+  const starterHint = !(runnerConfig.enabled && runnerConfig.language === 'python') && usesTextSubmission && canEditSubmission && !isStaff && !workLocked ? 'submit' : 'practice'
   const starterLinks = useMemo<StarterLinkContext | undefined>(
     () => (lessonReturnUrl ? { lessonReturn: { url: lessonReturnUrl, label: lessonReturnLabel, hintHelper: lessonReturnHintHelper }, hint: starterHint, newTab: starterOpensNewTab } : undefined),
     [lessonReturnUrl, lessonReturnLabel, lessonReturnHintHelper, starterHint, starterOpensNewTab],

@@ -17,7 +17,8 @@ interface CodeEditorProps {
   readOnly?: boolean
   minHeight?: number
   height?: string
-  /** Accessible name for the code editor when rendered as a textarea fallback. */
+  /** Use Monaco's pairing and indentation on phones too, with the usual load fallback. */
+  monacoOnTouch?: boolean
   ariaLabel?: string
   /** Shows the keyboard hint and Tab-behaviour toggle under an editable editor. */
   showKeyboardHelp?: boolean
@@ -97,6 +98,7 @@ export function CodeEditor({
   height,
   ariaLabel,
   showKeyboardHelp = false,
+  monacoOnTouch = false,
   busy = false,
   wordWrap = 'on',
 }: CodeEditorProps) {
@@ -113,7 +115,7 @@ export function CodeEditor({
   const [tabMovesFocus, setTabMovesFocus] = useState(false)
   const coarsePointer = useMediaQuery('(pointer: coarse)')
   const phoneViewport = useMediaQuery(PHONE_CODE_EDITOR_QUERY)
-  const desiredPreferPlain = coarsePointer || phoneViewport
+  const desiredPreferPlain = !monacoOnTouch && (coarsePointer || phoneViewport)
   const [activePreferPlain, setActivePreferPlain] = useState(desiredPreferPlain)
   const [mode, setMode] = useState<EditorMode>(() => {
     const status = getMonacoLoadStatus()
@@ -249,14 +251,18 @@ export function CodeEditor({
       pendingEchoesRef.current.length = 0
       echoesOverflowedRef.current = false
     })
+    // Monaco shares keybindings across editors. Scope commands so Escape in the
+    // first exercise cannot move focus to the last exercise's controls.
+    const owner = 'csgEditor' + textareaId.replace(/[^a-zA-Z0-9]/g, '')
+    editor.createContextKey(owner, true)
     const tabKey = editor.createContextKey<boolean>('csgTabMovesFocus', false)
     tabMovesFocusRef.current = tabKey
     tabKey.set(tabMovesFocus)
     // Keyboard users must never be trapped: Escape leaves the editor (when no
     // suggestion or find widget is open), and Tab can optionally move focus.
-    editor.addCommand(monaco.KeyCode.Escape, () => { leaveEditor() }, '!suggestWidgetVisible && !findWidgetVisible && !parameterHintsVisible && !renameInputVisible')
-    editor.addCommand(monaco.KeyCode.Tab, () => { focusOutside(containerRef.current, 1) }, 'csgTabMovesFocus && !suggestWidgetVisible')
-    editor.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.Tab, () => { focusOutside(containerRef.current, -1) }, 'csgTabMovesFocus && !suggestWidgetVisible')
+    editor.addCommand(monaco.KeyCode.Escape, () => { leaveEditor() }, `${owner} && !suggestWidgetVisible && !findWidgetVisible && !parameterHintsVisible && !renameInputVisible`)
+    editor.addCommand(monaco.KeyCode.Tab, () => { focusOutside(containerRef.current, 1) }, `${owner} && csgTabMovesFocus && !suggestWidgetVisible`)
+    editor.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.Tab, () => { focusOutside(containerRef.current, -1) }, `${owner} && csgTabMovesFocus && !suggestWidgetVisible`)
   }
 
   const handleTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -313,7 +319,17 @@ export function CodeEditor({
             aria-label={ariaLabel || `${languageLabel(language)} code`}
             aria-describedby={describedBy}
             value={value}
-            onChange={(event) => onChange?.(event.target.value)}
+            onChange={(event) => {
+              const target = event.currentTarget
+              const input = event.nativeEvent as InputEvent
+              // Touch keyboards can insert a newline without an Enter keydown.
+              if (language === 'python' && input.inputType === 'insertLineBreak' && !input.isComposing) {
+                const before = target.value.slice(0, target.selectionStart)
+                const header = /(?:^|\n)([ \t]*)(?:async +)?(?:if|elif|else|for|while|def|class|try|except|finally|with|match|case)\b[^\n]*:[ \t]*\n$/.exec(before)
+                if (header) target.setRangeText(header[1] + ' '.repeat(indentSize), target.selectionStart, target.selectionEnd, 'end')
+              }
+              onChange?.(target.value)
+            }}
             onKeyDown={handleTextareaKeyDown}
             readOnly={readOnly}
             disabled={busy}
@@ -350,6 +366,7 @@ export function CodeEditor({
               }}
               onMount={handleMount}
               options={{
+                ariaLabel: ariaLabel || `${languageLabel(language)} code`,
                 readOnly: readOnly || busy,
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
