@@ -666,12 +666,15 @@ export QA_PYTHON_LESSON='/lessons/REPLACE_ME?cohort_id=1&qa_user=3'
 The journey serves the matching Monaco files from the installed npm package
 through Playwright so a CDN outage cannot determine whether the editor loads.
 For the sandbox and staff batch review cases, run the following before cleanup.
-Use the cohort number printed by the fixture. The synthetic work includes
-a deliberate error, a wrong answer, and a check for leaked module state.
+Copy the fixture’s four comma-separated cohort IDs in the printed order.
+The first queue covers failed, passed and skipped checks. **Escape attempt
+blocked** checks unavailable browser bindings, worker policy and unsaved
+staff feedback. **No cross-card bleed** compares the same answer in the
+last two queues, after a submission changes Python state and on its own.
 
 ```sh
 (cd api && bin/rails runner 'c=ActiveRecord::Base.connection_db_config; p [c.host,c.database]; abort unless c.host=="localhost" && c.database==ENV.fetch("QA_DATABASE")' && bundle exec ruby ../scripts/qa/python-review-fixture.rb)
-export QA_PYTHON_COHORT=REPLACE_ME
+export QA_PYTHON_COHORTS=REPLACE_ME
 (cd web && DEV_LIFECYCLE_SESSION="$CODEX_THREAD_ID" QA_SPEC=python-isolation.spec.ts npx playwright test --config ../scripts/qa/playwright.config.ts)
 ```
 

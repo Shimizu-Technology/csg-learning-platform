@@ -1,90 +1,163 @@
-import { expect, test } from '../../web/node_modules/@playwright/test/index.mjs'
+import { expect, test, type Page, type Locator } from '../../web/node_modules/@playwright/test/index.mjs'
 import { checkedLifecycle } from './ownership.mjs'
 
-const cohort = process.env.QA_PYTHON_COHORT
+const cohorts = process.env.QA_PYTHON_COHORTS
 const session = process.env.DEV_LIFECYCLE_SESSION
-if (!cohort || !/^\d+$/.test(cohort) || !session) throw new Error('Set QA_PYTHON_COHORT and DEV_LIFECYCLE_SESSION.')
+if (!cohorts || !/^\d+(,\d+){3}$/.test(cohorts) || !session) throw new Error('Set QA_PYTHON_COHORTS and DEV_LIFECYCLE_SESSION.')
+const [mixed, restricted, paired, alone] = cohorts.split(',')
+
+test.beforeEach(async ({}, info) => {
+  test.setTimeout(120_000)
+  checkedLifecycle(session, 'claim', 'python-isolation-' + info.project.name)
+})
+test.afterEach(async ({ page }, info) => {
+  await page.close()
+  checkedLifecycle(session, 'release', 'python-isolation-' + info.project.name)
+})
+
+async function openBatch(page: Page, cohort: string, count: number) {
+  await page.goto(`/admin/grading?cohort_id=${cohort}&qa_user=2`)
+  await page.getByRole('button', { name: 'Batch review' }).click()
+  const view = page.getByRole('region', { name: 'Batch review' })
+  await expect(view.locator('[data-batch-submission]')).toHaveCount(count)
+  return view
+}
 
 // The trusted test harness checks the actual worker environment. No test bridge
 // or extra privileges ship with the worker. The API stand-in never leaves loopback.
-test('opaque worker policy, timeouts and independent staff submissions', async ({ page, baseURL }, info) => {
-  test.setTimeout(120_000)
-  const owner = 'python-isolation-' + info.project.name
-  checkedLifecycle(session, 'claim', owner)
-  try {
-    const blocked = [baseURL + '/api/v1/qa-blocked', 'https://qa-api.invalid/qa-blocked']
-    const reached: string[] = []
-    for (const url of blocked) await page.route(url, route => {
-      reached.push(url)
-      return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, body: 'unexpected' })
-    })
-    const policy = page.waitForEvent('console', { predicate: message => message.text().startsWith('QA policy ') })
-    await page.route('**/assets/pyodide/*/python-*.mjs', async route => {
-      const response = await route.fetch()
-      expect(response.headers()['access-control-allow-origin']).toBe('*')
-      const diagnostics = `(async () => {
-        const result = {
-          origin: self.origin, window: typeof window, parent: typeof parent,
-          document: typeof document, cookies: typeof cookieStore, storage: typeof localStorage
-        }
-        try { Function('return 1') } catch (e) { result.dynamicCode = e.name }
-        try { await new Promise((resolve, reject) => {
-          const request = indexedDB.open('qa-isolation')
-          request.onerror = () => reject(request.error)
-          request.onsuccess = resolve
-        }) } catch (e) { result.database = e.name }
-        for (const url of ${JSON.stringify(blocked)}) {
-          try { await fetch(url) } catch (e) { result[url] = e.name }
-        }
-        console.warn('QA policy ' + JSON.stringify(result))
-      })();\n`
-      await route.fulfill({ response, body: diagnostics + await response.text() })
-    }, { times: 1 })
-
-    // Use the dev server module directly, with no app state or credentials.
-    await page.goto('/src/python/pythonRunner.ts')
-    const run = (code: string, isolated = false) => page.evaluate(async ({ code, isolated }) => {
-      const load = (url: string) => import(/* @vite-ignore */ url)
-      await load('/@vite/client')
-      const runtime = await load('/src/python/pythonRunner.ts')
-      return runtime.runPython({ code }, isolated)
-    }, { code, isolated })
-    expect(await run('import pyodide_js\nprint(7)')).toMatchObject({ stdout: '7\n', stderr: '' })
-    const frame = page.locator('iframe[title="Python runtime"]')
-    await expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+async function observePolicy(page: Page, baseURL: string, ready = Promise.resolve()) {
+  const blocked = [baseURL + '/api/v1/qa-blocked', 'https://qa-api.invalid/qa-blocked']
+  const reached: string[] = []
+  for (const url of blocked) await page.route(url, route => {
+    reached.push(url)
+    return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, body: 'unexpected' })
+  })
+  const policy = page.waitForEvent('console', { predicate: message => message.text().startsWith('QA policy ') })
+  await page.route('**/assets/pyodide/*/python-*.mjs', async route => {
+    await ready
+    const response = await route.fetch()
+    expect(response.headers()['access-control-allow-origin']).toBe('*')
+    const diagnostics = `(async () => {
+      const result = {
+        origin: self.origin, window: typeof window, parent: typeof parent,
+        document: typeof document, cookies: typeof cookieStore, storage: typeof localStorage
+      }
+      try { Function('return 1') } catch (e) { result.dynamicCode = e.name }
+      try { await new Promise((resolve, reject) => {
+        const request = indexedDB.open('qa-isolation')
+        request.onerror = () => reject(request.error)
+        request.onsuccess = resolve
+      }) } catch (e) { result.database = e.name }
+      for (const url of ${JSON.stringify(blocked)}) {
+        try { await fetch(url, { credentials: 'omit' }) } catch (e) { result[url] = e.name }
+      }
+      console.warn('QA policy ' + JSON.stringify(result))
+    })();\n`
+    await route.fulfill({ response, body: diagnostics + await response.text() })
+  }, { times: 1 })
+  return async () => {
     expect(JSON.parse((await policy).text().slice('QA policy '.length))).toMatchObject({
       origin: 'null', window: 'undefined', parent: 'undefined', document: 'undefined',
       cookies: 'undefined', storage: 'undefined', dynamicCode: 'EvalError', database: 'SecurityError',
       [blocked[0]]: 'TypeError', [blocked[1]]: 'TypeError',
     })
     expect(reached).toEqual([])
-    expect((await run('while True: pass')).timedOut).toBe(true)
-    await expect(frame).toHaveCount(0)
-    expect((await run('print(8)')).stdout).toBe('8\n')
-    expect((await run('import math\nmath.qa_marker = 42\nprint(6)', true)).stdout).toBe('6\n')
-    await expect(frame).toHaveCount(0)
-    expect((await run('import math\nprint(hasattr(math, "qa_marker"))', true)).stdout).toBe('False\n')
-    await expect(frame).toHaveCount(0)
+  }
+}
 
-    await page.goto(`/admin/grading?cohort_id=${cohort}&qa_user=2`)
-    const batch = page.getByRole('button', { name: 'Batch review' })
-    await batch.waitFor()
+test('opaque worker policy, timeouts and independent staff submissions', async ({ page, baseURL }) => {
+  const verifyPolicy = await observePolicy(page, baseURL!)
+  // Use the dev server module directly, with no app state or credentials.
+  await page.goto('/src/python/pythonRunner.ts')
+  const run = (code: string, isolated = false) => page.evaluate(async ({ code, isolated }) => {
+    const load = (url: string) => import(/* @vite-ignore */ url)
+    await load('/@vite/client')
+    const runtime = await load('/src/python/pythonRunner.ts')
+    return runtime.runPython({ code }, isolated)
+  }, { code, isolated })
+  expect(await run('import pyodide_js\nprint(7)')).toMatchObject({ stdout: '7\n', stderr: '' })
+  const frame = page.locator('iframe[title="Python runtime"]')
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+  await verifyPolicy()
+  expect((await run('while True: pass')).timedOut).toBe(true)
+  await expect(frame).toHaveCount(0)
+  expect((await run('print(8)')).stdout).toBe('8\n')
+  expect((await run('import math\nmath.qa_marker = 42\nprint(6)', true)).stdout).toBe('6\n')
+  await expect(frame).toHaveCount(0)
+  expect((await run('import math\nprint(hasattr(math, "qa_marker"))', true)).stdout).toBe('False\n')
+  await expect(frame).toHaveCount(0)
+
+  const workers = new Set<string>()
+  page.on('worker', worker => { if (worker.url().startsWith('blob:null/')) workers.add(worker.url()) })
+  const view = await openBatch(page, mixed, 3)
+  const cards = view.locator('[data-batch-submission]')
+  await expect(view.getByText('Checks are a guide; read the code.')).toBeVisible()
+  for (const [index, summary] of ['1 of 1 check failed', '1 of 1 check passed', '1 not run'].entries()) {
+    const card = cards.filter({ hasText: 'Sample Test ' + index })
+    await expect(card).toContainText(summary, { timeout: 30000 })
+    await expect(card).toHaveAttribute('data-batch-selected', String(index === 1))
+  }
+  await expect(frame).toHaveCount(0)
+  expect(workers.size).toBe(3)
+})
+
+test.describe('Staff Batch Review', () => {
+  test('Escape attempt blocked', async ({ page, baseURL }) => {
+    // Pause the first asset until the reviewer has unsaved work in this tab.
+    let start!: () => void
+    const ready = new Promise<void>(resolve => { start = resolve })
+    const verifyPolicy = await observePolicy(page, baseURL!, ready)
+    const view = await openBatch(page, restricted, 1)
+    const card = view.locator('[data-batch-submission]')
+    const feedback = view.getByRole('textbox', { name: /Feedback for every approved submission/ })
+    await expect(card).toContainText('Running checks')
+    await feedback.fill('QA review in progress')
+    await page.evaluate(() => {
+      document.documentElement.dataset.qaReview = 'present'
+      localStorage.setItem('qa-review', 'present')
+      document.cookie = 'qa-review=present; Path=/; SameSite=Strict'
+    })
+    const markers = () => page.evaluate(() => ({
+      url: location.href,
+      document: document.documentElement.dataset.qaReview,
+      storage: localStorage.getItem('qa-review'),
+      cookie: document.cookie.split('; ').includes('qa-review=present'),
+    }))
+    const before = await markers()
+    expect(before).toMatchObject({ document: 'present', storage: 'present', cookie: true })
+    start()
+    // Exact stdout requires all five negative imports, including fetch and cookieStore.
+    await expect(card).toContainText('1 of 1 check passed', { timeout: 30_000 })
+    await verifyPolicy()
+    await expect(page.locator('iframe[title="Python runtime"]')).toHaveCount(0)
+    expect(await markers()).toEqual(before)
+    await expect(feedback).toHaveValue('QA review in progress')
+  })
+
+  test('No cross-card bleed', async ({ page }) => {
+    async function result(card: Locator) {
+      const summary = card.getByText('1 of 1 check passed', { exact: true })
+      await expect(summary).toBeVisible({ timeout: 30_000 })
+      await expect(card).toHaveAttribute('data-batch-selected', 'true')
+      await expect(page.locator('iframe[title="Python runtime"]')).toHaveCount(0)
+      return {
+        source: await card.locator('pre code').innerText(),
+        summary: await summary.innerText(),
+        selected: await card.getAttribute('data-batch-selected'),
+      }
+    }
+    const baseline = await openBatch(page, alone, 1)
+    const expected = await result(baseline.locator('[data-batch-submission]'))
     const workers = new Set<string>()
     page.on('worker', worker => { if (worker.url().startsWith('blob:null/')) workers.add(worker.url()) })
-    await batch.click()
-    const view = page.getByRole('region', { name: 'Batch review' })
+    const view = await openBatch(page, paired, 2)
     const cards = view.locator('[data-batch-submission]')
-    await expect(cards).toHaveCount(3)
-    await expect(view.getByText('Checks are a guide; read the code.')).toBeVisible()
-    for (const [index, summary] of ['1 of 1 check failed', '1 of 1 check passed', '1 not run'].entries()) {
-      const card = cards.filter({ hasText: 'Sample Test ' + index })
-      await expect(card).toContainText(summary, { timeout: 30000 })
-      await expect(card).toHaveAttribute('data-batch-selected', String(index === 1))
-    }
-    await expect(frame).toHaveCount(0)
-    expect(workers.size).toBe(3)
-  } finally {
-    await page.close()
-    checkedLifecycle(session, 'release', owner)
-  }
+    await expect(cards.first()).toContainText('Sample Test 0')
+    await expect(cards.first()).toContainText('Running checks')
+    await expect(cards.last()).toContainText('Checks queued')
+    await expect(cards.first()).toContainText('1 of 1 check failed', { timeout: 30_000 })
+    await expect(cards.first()).toHaveAttribute('data-batch-selected', 'false')
+    expect(await result(cards.last())).toEqual(expected)
+    expect(workers.size).toBe(2)
+  })
 })
